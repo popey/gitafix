@@ -6,9 +6,9 @@ import (
 	"net/http"
 	"time"
 
-	"bugswipe/database"
-	"bugswipe/github"
-	"bugswipe/models"
+	"gitafix/database"
+	"gitafix/github"
+	"gitafix/models"
 )
 
 func GetPreferences(w http.ResponseWriter, r *http.Request) {
@@ -50,8 +50,8 @@ func GetPreferences(w http.ResponseWriter, r *http.Request) {
 			HumanLanguages:     []string{"en"}, // Default to English
 			Frameworks:         []string{},
 			Organizations:      []string{},
-			IssueAgePreference: 0,  // 0 = no age filter
-			MinRepoStars:       0,  // 0 = no stars filter
+			IssueAgePreference: 0, // 0 = no age filter
+			MinRepoStars:       0, // 0 = no stars filter
 			TagWeights:         map[string]float64{},
 		}
 	} else {

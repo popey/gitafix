@@ -5,8 +5,8 @@ import (
 	"log"
 	"net/http"
 
-	"bugswipe/database"
-	"bugswipe/models"
+	"gitafix/database"
+	"gitafix/models"
 )
 
 type SaveRequest struct {

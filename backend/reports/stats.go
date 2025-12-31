@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"bugswipe/database"
+	"gitafix/database"
 )
 
 // StatsReport holds all the analytics data
@@ -25,8 +25,8 @@ type StatsReport struct {
 	SaveRate         float64
 
 	// Content metrics
-	TotalIssues     int
-	OpenIssues      int
+	TotalIssues      int
+	OpenIssues       int
 	IssuesByLanguage map[string]int
 
 	// Top lists
@@ -62,17 +62,17 @@ type UserStats struct {
 }
 
 type LanguageStats struct {
-	Language  string
-	Saves     int
-	Skips     int
-	SaveRate  float64
+	Language string
+	Saves    int
+	Skips    int
+	SaveRate float64
 }
 
 // GenerateReport creates a full stats report
 func GenerateReport() (*StatsReport, error) {
 	report := &StatsReport{
-		GeneratedAt:      time.Now(),
-		IssuesByLanguage: make(map[string]int),
+		GeneratedAt:       time.Now(),
+		IssuesByLanguage:  make(map[string]int),
 		UserLanguagePrefs: make(map[string]int),
 	}
 
@@ -292,7 +292,7 @@ func GenerateReport() (*StatsReport, error) {
 func (r *StatsReport) ToMarkdown() string {
 	var sb strings.Builder
 
-	sb.WriteString("# BugSwipe Stats Report\n\n")
+	sb.WriteString("# gitafix Stats Report\n\n")
 	sb.WriteString(fmt.Sprintf("**Generated:** %s\n\n", r.GeneratedAt.Format("2006-01-02 15:04:05 MST")))
 
 	// Usage Overview
@@ -426,7 +426,7 @@ func (r *StatsReport) ToMarkdown() string {
 	}
 
 	sb.WriteString("---\n")
-	sb.WriteString("*Report generated automatically by BugSwipe*\n")
+	sb.WriteString("*Report generated automatically by gitafix*\n")
 
 	return sb.String()
 }

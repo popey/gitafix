@@ -1,4 +1,4 @@
-module bugswipe
+module gitafix
 
 go 1.25.4
 

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"bugswipe/database"
+	"gitafix/database"
 )
 
 // IssueState represents the state of a GitHub issue

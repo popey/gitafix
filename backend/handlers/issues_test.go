@@ -7,8 +7,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"bugswipe/database"
-	"bugswipe/models"
+	"gitafix/database"
+	"gitafix/models"
 
 	"github.com/go-chi/chi/v5"
 )

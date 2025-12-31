@@ -1,7 +1,7 @@
 {
   "app": {
-    "name": "BugSwipe",
-    "tagline": "Tinder for GitHub issues"
+    "name": "Git a Fix",
+    "tagline": "Tinder for Git issues"
   },
   "nav": {
     "about": "About",
@@ -22,10 +22,10 @@
     "moreActions": "More actions"
   },
   "welcome": {
-    "title": "Welcome to BugSwipe",
+    "title": "Welcome to Git a Fix (beta)",
     "subtitle": "Find your first (or next) open source contribution",
     "whatIs": "What is this?",
-    "whatIsDesc": "BugSwipe helps you discover beginner-friendly GitHub issues. Swipe through issues like a dating app to build a list of bugs you want to tackle.",
+    "whatIsDesc": "'Git a Fix' helps you discover beginner-friendly issues in Git repositories. Swipe through them like a dating app to build a list of issues you would like to tackle.",
     "howItWorks": "How it works",
     "swipeLeft": "Swipe left to skip",
     "swipeRight": "Swipe right to save",
@@ -35,10 +35,10 @@
   },
   "onboarding": {
     "aboutYou": "About you",
-    "selectLanguages": "Select the languages you can read",
+    "selectLanguages": "Select the languages you can read, so we can filter out those you cannot",
     "connectAccounts": "Connect accounts (optional)",
     "whatEnjoy": "What do you enjoy?",
-    "selectContributions": "Select the types of contributions you'd like to make",
+    "selectContributions": "Select all the types of contributions you'd like to make, to help us find appropriate issues",
     "languagesKnow": "Languages you know?",
     "selectUpTo": "Select up to {max} languages ({current}/{max})",
     "frameworks": "Frameworks?",
@@ -157,9 +157,9 @@
     }
   },
   "about": {
-    "title": "About BugSwipe",
+    "title": "About Git a Fix",
     "whatIs": "What is this?",
-    "whatIsDesc": "BugSwipe is like Tinder for GitHub issues. Swipe through beginner-friendly open source issues to find your first contribution.",
+    "whatIsDesc": "'Git a Fix' is like Tinder for Git issues. Swipe through beginner-friendly open source issues to find your first contribution.",
     "howItWorks": "How it works",
     "swipeLeft": "Swipe left to skip",
     "swipeRight": "Swipe right to save",
@@ -169,7 +169,7 @@
     "keySave": "Save issue",
     "keyDetails": "Open details",
     "keyClose": "Close details",
-    "keyboardNote": "In detail view, Skip/Save advances to the next issue so you can browse entirely with buttons.",
+    "keyboardNote": "In detail view, Skip/Save advances to the next issue so you can browse with buttons rather than swiping.",
     "whyContribute": "Why contribute to open source?",
     "whyLearn": "Work on real codebases with real users",
     "whyPortfolio": "Show employers you can ship code",
@@ -195,7 +195,7 @@
     "blocksExplain": "Use the menu (⋮) to block repos or orgs you never want to see again.",
     "manageFavoritesBlocks": "Manage your favorites and blocks from the Profile page.",
     "yourData": "Your data",
-    "yourDataDesc": "BugSwipe stores minimal data to provide recommendations:",
+    "yourDataDesc": "Git a Fix stores minimal data to provide recommendations:",
     "dataId": "A random number, not tied to you",
     "dataPrefs": "Languages and frameworks you selected",
     "dataHistory": "Which issues you skipped or saved",

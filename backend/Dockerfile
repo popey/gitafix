@@ -9,7 +9,7 @@ RUN go mod download
 
 COPY . .
 
-RUN CGO_ENABLED=1 go build -o bugswipe .
+RUN CGO_ENABLED=1 go build -o gitafix .
 
 FROM alpine:3.19
 
@@ -17,13 +17,13 @@ RUN apk add --no-cache sqlite-libs ca-certificates
 
 WORKDIR /app
 
-COPY --from=builder /app/bugswipe .
+COPY --from=builder /app/gitafix .
 
 RUN mkdir -p /app/data
 
-ENV DATABASE_PATH=/app/data/bugswipe.db
+ENV DATABASE_PATH=/app/data/gitafix.db
 ENV PORT=5015
 
 EXPOSE 5015
 
-CMD ["./bugswipe"]
+CMD ["./gitafix"]

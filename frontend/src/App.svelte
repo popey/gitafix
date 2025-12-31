@@ -160,7 +160,7 @@
   <div class="app">
     <header>
       <button class="logo" on:click={() => view.set('swipe')}>
-        BugSwipe
+        Git a Fix
       </button>
       <nav>
         <button

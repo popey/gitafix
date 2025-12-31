@@ -197,7 +197,7 @@
       githubProfile = profile;
       githubLookupState = 'success';
 
-      // Pre-fill languages from GitHub (they're already BugSwipe IDs)
+      // Pre-fill languages from GitHub (they're already gitafix IDs)
       if (profile.languages && profile.languages.length > 0) {
         selectedLanguages = [...profile.languages];
       }

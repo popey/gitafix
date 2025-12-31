@@ -10,9 +10,9 @@ import (
 	"strconv"
 	"strings"
 
-	"bugswipe/database"
-	"bugswipe/github"
-	"bugswipe/models"
+	"gitafix/database"
+	"gitafix/github"
+	"gitafix/models"
 )
 
 // UUID validation pattern

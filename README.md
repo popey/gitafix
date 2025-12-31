@@ -1,8 +1,8 @@
-# BugSwipe
+# gitafix
 
 > Tinder for GitHub Issues - swipe to find your next open source contribution
 
-BugSwipe helps developers discover beginner-friendly GitHub issues through a card-based swipe interface. Swipe right to save issues you want to tackle, left to skip. No decision paralysis - just quick binary choices.
+gitafix helps developers discover beginner-friendly GitHub issues through a card-based swipe interface. Swipe right to save issues you want to tackle, left to skip. No decision paralysis - just quick binary choices.
 
 ## Features
 
@@ -103,7 +103,7 @@ Blocked repos and orgs will never appear in your swipe feed again. Manage your l
 
 ## Privacy
 
-BugSwipe stores minimal data:
+gitafix stores minimal data:
 
 | Data | Purpose | Storage |
 |------|---------|---------|
@@ -118,7 +118,7 @@ All stats are viewable in the Profile page. Use "Reset Account" to delete your l
 
 ## Issue Serving Algorithm
 
-BugSwipe uses a smart algorithm to serve relevant issues:
+gitafix uses a smart algorithm to serve relevant issues:
 
 ### Priority Scoring
 
@@ -129,7 +129,7 @@ Issues are scored based on label quality:
 
 ### Known Repos Boost
 
-When you add your GitHub username, BugSwipe fetches your activity:
+When you add your GitHub username, gitafix fetches your activity:
 - **Starred repos** - repos you've starred
 - **Forked repos** - repos you've forked
 - **Contributed repos** - repos where you've opened PRs (last 2 years)
@@ -173,7 +173,7 @@ All filter settings auto-save when changed. The "Issue Pool" stats on the Profil
 ## Project Structure
 
 ```
-BugSwipe/
+gitafix/
 ├── backend/
 │   ├── main.go              # Entry point
 │   ├── handlers/            # API handlers
