@@ -5,7 +5,7 @@ import (
 	"log"
 	"net/http"
 
-	"bugswipe/database"
+	"gitafix/database"
 )
 
 // Item types for favorites and blocks

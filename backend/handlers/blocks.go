@@ -5,7 +5,7 @@ import (
 	"log"
 	"net/http"
 
-	"bugswipe/database"
+	"gitafix/database"
 )
 
 // BlockItem represents a blocked repo or org

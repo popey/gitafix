@@ -1,6 +1,6 @@
 {
   "app": {
-    "name": "BugSwipe",
+    "name": "gitafix",
     "tagline": "Tinder for GitHub issues"
   },
   "nav": {
@@ -22,10 +22,10 @@
     "moreActions": "More actions"
   },
   "welcome": {
-    "title": "Welcome to BugSwipe",
+    "title": "Welcome to gitafix",
     "subtitle": "Find your first (or next) open source contribution",
     "whatIs": "What is this?",
-    "whatIsDesc": "BugSwipe helps you discover beginner-friendly GitHub issues. Swipe through issues like a dating app to build a list of bugs you want to tackle.",
+    "whatIsDesc": "gitafix helps you discover beginner-friendly GitHub issues. Swipe through issues like a dating app to build a list of bugs you want to tackle.",
     "howItWorks": "How it works",
     "swipeLeft": "Swipe left to skip",
     "swipeRight": "Swipe right to save",
@@ -157,9 +157,9 @@
     }
   },
   "about": {
-    "title": "About BugSwipe",
+    "title": "About gitafix",
     "whatIs": "What is this?",
-    "whatIsDesc": "BugSwipe is like Tinder for GitHub issues. Swipe through beginner-friendly open source issues to find your first contribution.",
+    "whatIsDesc": "gitafix is like Tinder for GitHub issues. Swipe through beginner-friendly open source issues to find your first contribution.",
     "howItWorks": "How it works",
     "swipeLeft": "Swipe left to skip",
     "swipeRight": "Swipe right to save",
@@ -195,7 +195,7 @@
     "blocksExplain": "Use the menu (⋮) to block repos or orgs you never want to see again.",
     "manageFavoritesBlocks": "Manage your favorites and blocks from the Profile page.",
     "yourData": "Your data",
-    "yourDataDesc": "BugSwipe stores minimal data to provide recommendations:",
+    "yourDataDesc": "gitafix stores minimal data to provide recommendations:",
     "dataId": "A random number, not tied to you",
     "dataPrefs": "Languages and frameworks you selected",
     "dataHistory": "Which issues you skipped or saved",

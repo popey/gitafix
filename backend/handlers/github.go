@@ -8,8 +8,8 @@ import (
 	"regexp"
 	"time"
 
-	"bugswipe/github"
-	"bugswipe/models"
+	"gitafix/github"
+	"gitafix/models"
 
 	"github.com/go-chi/chi/v5"
 )

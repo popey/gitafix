@@ -9,12 +9,12 @@ import (
 	"path/filepath"
 	"time"
 
-	"bugswipe/config"
-	"bugswipe/database"
-	"bugswipe/github"
-	"bugswipe/handlers"
-	appmiddleware "bugswipe/middleware"
-	"bugswipe/reports"
+	"gitafix/config"
+	"gitafix/database"
+	"gitafix/github"
+	"gitafix/handlers"
+	appmiddleware "gitafix/middleware"
+	"gitafix/reports"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
@@ -37,7 +37,7 @@ func main() {
 	// Initialize database
 	dbPath := os.Getenv("DATABASE_PATH")
 	if dbPath == "" {
-		dbPath = "./data/bugswipe.db"
+		dbPath = "./data/gitafix.db"
 	}
 
 	if err := database.Initialize(dbPath); err != nil {
@@ -142,7 +142,7 @@ func main() {
 		port = "5010"
 	}
 
-	log.Printf("Starting BugSwipe server on port %s", port)
+	log.Printf("Starting gitafix server on port %s", port)
 	if err := http.ListenAndServe(":"+port, r); err != nil {
 		log.Fatalf("Server failed: %v", err)
 	}

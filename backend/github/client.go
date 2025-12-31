@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"bugswipe/config"
-	"bugswipe/database"
+	"gitafix/config"
+	"gitafix/database"
 
 	"github.com/abadojack/whatlanggo"
 )
@@ -98,8 +98,8 @@ var defaultLanguages = []string{
 	"Go",
 	"Java",
 	"Ruby",
-	"C",       // "C / C++" in onboarding
-	"C++",     // "C / C++" in onboarding
+	"C",   // "C / C++" in onboarding
+	"C++", // "C / C++" in onboarding
 	"C#",
 	"PHP",
 	"Swift",
@@ -490,7 +490,7 @@ var ErrUserNotFound = fmt.Errorf("github user not found")
 // ErrRateLimited indicates GitHub API rate limit exceeded
 var ErrRateLimited = fmt.Errorf("github api rate limited")
 
-// languageMap maps GitHub language names to BugSwipe IDs
+// languageMap maps GitHub language names to gitafix IDs
 var languageMap map[string]string
 
 // InitLanguageMap builds the reverse lookup from config
@@ -516,8 +516,8 @@ func InitLanguageMap() {
 	log.Printf("Initialized language map with %d GitHub languages", len(languageMap))
 }
 
-// mapGitHubLanguageToBugSwipeID converts a GitHub language to BugSwipe ID
-func mapGitHubLanguageToBugSwipeID(githubLang string) string {
+// mapGitHubLanguageTogitafixID converts a GitHub language to gitafix ID
+func mapGitHubLanguageTogitafixID(githubLang string) string {
 	if languageMap == nil {
 		InitLanguageMap()
 	}
@@ -667,7 +667,7 @@ func fetchUserEvents(client *http.Client, token, username string) ([]GitHubEvent
 	return events, nil
 }
 
-// detectLanguagesFromRepos extracts unique BugSwipe language IDs from repos
+// detectLanguagesFromRepos extracts unique gitafix language IDs from repos
 func detectLanguagesFromRepos(repos []GitHubRepo) []string {
 	// Count language occurrences
 	langCount := make(map[string]int)
@@ -675,9 +675,9 @@ func detectLanguagesFromRepos(repos []GitHubRepo) []string {
 		if repo.Language == "" {
 			continue
 		}
-		bugswipeID := mapGitHubLanguageToBugSwipeID(repo.Language)
-		if bugswipeID != "" {
-			langCount[bugswipeID]++
+		gitafixID := mapGitHubLanguageTogitafixID(repo.Language)
+		if gitafixID != "" {
+			langCount[gitafixID]++
 		}
 	}
 
@@ -826,4 +826,3 @@ func CacheProfile(result *UserProfileResult) error {
 
 	return err
 }
-

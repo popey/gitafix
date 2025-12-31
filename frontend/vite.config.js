@@ -6,13 +6,13 @@ export default defineConfig({
   publicDir: 'static',
   server: {
     hmr: {
-        host: 'bugswipe.popey.com',
+        host: 'gitafix.com',
         protocol: 'wss',
         clientPort: 443,
       },
     port: 8088,
     host: '0.0.0.0',
-    allowedHosts: ['bugswipe.popey.com'],
+    allowedHosts: ['gitafix.com'],
     proxy: {
       '/api': {
         target: 'http://backend:5015',

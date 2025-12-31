@@ -6,7 +6,7 @@ import (
 	"log"
 	"net/http"
 
-	"bugswipe/database"
+	"gitafix/database"
 )
 
 // StatsResponse contains user statistics and issue counts
@@ -24,10 +24,10 @@ type SwipeCounts struct {
 
 // IssueCounts tracks issue availability
 type IssueCounts struct {
-	Total       int `json:"total"`        // All open issues in database
-	Filtered    int `json:"filtered"`     // Open issues matching user's language filters
-	Available   int `json:"available"`    // Filtered issues user hasn't swiped yet
-	Saved       int `json:"saved"`        // Issues user has saved (right swipes)
+	Total     int `json:"total"`     // All open issues in database
+	Filtered  int `json:"filtered"`  // Open issues matching user's language filters
+	Available int `json:"available"` // Filtered issues user hasn't swiped yet
+	Saved     int `json:"saved"`     // Issues user has saved (right swipes)
 }
 
 // GetStats returns user statistics and remaining issue counts

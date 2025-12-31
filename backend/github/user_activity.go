@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"bugswipe/database"
+	"gitafix/database"
 )
 
 // Relationship types for user_known_repos
@@ -27,7 +27,6 @@ type StarredRepo struct {
 	Fork     bool   `json:"fork"`
 	Archived bool   `json:"archived"`
 }
-
 
 // PRSearchResult represents search results for PRs
 type PRSearchResult struct {

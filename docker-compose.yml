@@ -8,7 +8,7 @@ services:
       - ./config.json:/app/config.json:ro
     environment:
       - GITHUB_TOKEN=${GITHUB_TOKEN}
-      - DATABASE_PATH=/app/data/bugswipe.db
+      - DATABASE_PATH=/app/data/gitafix.db
       - CONFIG_PATH=/app/config.json
     restart: unless-stopped
 

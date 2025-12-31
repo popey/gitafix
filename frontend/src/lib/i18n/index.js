@@ -109,7 +109,7 @@ export async function setLocale(loc) {
 
   // Persist preference
   if (typeof localStorage !== 'undefined') {
-    localStorage.setItem('bugswipe_locale', loc);
+    localStorage.setItem('gitafix_locale', loc);
   }
 
   return true;
@@ -118,7 +118,7 @@ export async function setLocale(loc) {
 // Get saved locale preference
 export function getSavedLocale() {
   if (typeof localStorage !== 'undefined') {
-    return localStorage.getItem('bugswipe_locale');
+    return localStorage.getItem('gitafix_locale');
   }
   return null;
 }

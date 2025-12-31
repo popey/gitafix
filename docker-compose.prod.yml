@@ -4,10 +4,10 @@ services:
     ports:
       - "5010:5010"
     volumes:
-      - bugswipe-data:/app/data
+      - gitafix-data:/app/data
     environment:
       - GITHUB_TOKEN=${GITHUB_TOKEN}
-      - DATABASE_PATH=/app/data/bugswipe.db
+      - DATABASE_PATH=/app/data/gitafix.db
     restart: always
     healthcheck:
       test: ["CMD", "wget", "-q", "--spider", "http://localhost:5010/api/health"]
@@ -24,4 +24,4 @@ services:
     restart: always
 
 volumes:
-  bugswipe-data:
+  gitafix-data:

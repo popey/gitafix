@@ -20,10 +20,10 @@ function getOrCreateDeviceId() {
   try {
     if (typeof localStorage === 'undefined') return generateUUID();
 
-    let deviceId = localStorage.getItem('bugswipe_device_id');
+    let deviceId = localStorage.getItem('gitafix_device_id');
     if (!deviceId) {
       deviceId = generateUUID();
-      localStorage.setItem('bugswipe_device_id', deviceId);
+      localStorage.setItem('gitafix_device_id', deviceId);
     }
     return deviceId;
   } catch (e) {
@@ -37,14 +37,14 @@ export const view = writable('swipe'); // 'swipe' | 'saved' | 'profile'
 
 // Check if onboarding is complete
 const storedOnboarding = typeof localStorage !== 'undefined'
-  ? localStorage.getItem('bugswipe_onboarding_complete')
+  ? localStorage.getItem('gitafix_onboarding_complete')
   : null;
 
 export const onboardingComplete = writable(storedOnboarding === 'true');
 
 // User preferences from onboarding
 const storedPrefs = typeof localStorage !== 'undefined'
-  ? localStorage.getItem('bugswipe_preferences')
+  ? localStorage.getItem('gitafix_preferences')
   : null;
 
 export const userPreferences = writable(
@@ -61,7 +61,7 @@ export async function completeOnboarding(preferences) {
   userPreferences.set(preferences);
 
   if (typeof localStorage !== 'undefined') {
-    localStorage.setItem('bugswipe_preferences', JSON.stringify(preferences));
+    localStorage.setItem('gitafix_preferences', JSON.stringify(preferences));
   }
 
   // Sync to backend BEFORE marking onboarding complete
@@ -85,7 +85,7 @@ export async function completeOnboarding(preferences) {
   // Mark onboarding complete AFTER preferences are synced
   onboardingComplete.set(true);
   if (typeof localStorage !== 'undefined') {
-    localStorage.setItem('bugswipe_onboarding_complete', 'true');
+    localStorage.setItem('gitafix_onboarding_complete', 'true');
   }
 }
 
@@ -94,8 +94,8 @@ export function resetOnboarding() {
   userPreferences.set({ skills: [], languages: [], frameworks: [], humanLanguages: ['en'], githubUsername: null });
 
   if (typeof localStorage !== 'undefined') {
-    localStorage.removeItem('bugswipe_onboarding_complete');
-    localStorage.removeItem('bugswipe_preferences');
+    localStorage.removeItem('gitafix_onboarding_complete');
+    localStorage.removeItem('gitafix_preferences');
   }
 }
 
@@ -104,7 +104,7 @@ export function resetUser() {
   const newDeviceId = generateUUID();
   try {
     if (typeof localStorage !== 'undefined') {
-      localStorage.setItem('bugswipe_device_id', newDeviceId);
+      localStorage.setItem('gitafix_device_id', newDeviceId);
     }
   } catch (e) {
     console.error('Failed to save device ID:', e);

@@ -1,5 +1,5 @@
-// BugSwipe Service Worker
-const CACHE_NAME = 'bugswipe-v6';
+// gitafix Service Worker
+const CACHE_NAME = 'gitafix-v6';
 
 // Assets to cache on install
 const STATIC_ASSETS = [

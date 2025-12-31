@@ -1,6 +1,6 @@
 {
-  "name": "BugSwipe - Tinder for GitHub Issues",
-  "short_name": "BugSwipe",
+  "name": "gitafix - Tinder for GitHub Issues",
+  "short_name": "gitafix",
   "description": "Swipe through beginner-friendly open source issues and find your next contribution",
   "start_url": "/",
   "display": "standalone",

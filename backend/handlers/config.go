@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 
-	"bugswipe/config"
+	"gitafix/config"
 )
 
 // GetConfig returns the application configuration for the frontend
