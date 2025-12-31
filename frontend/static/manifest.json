@@ -1,0 +1,24 @@
+{
+  "name": "BugSwipe - Tinder for GitHub Issues",
+  "short_name": "BugSwipe",
+  "description": "Swipe through beginner-friendly open source issues and find your next contribution",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#121212",
+  "theme_color": "#121212",
+  "orientation": "portrait",
+  "icons": [
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

@@ -1,0 +1,160 @@
+{
+  "languages": [
+    {"id": "python", "label": "Python", "color": "#3776ab", "github_name": "Python"},
+    {"id": "javascript", "label": "JavaScript", "color": "#f7df1e", "github_name": "JavaScript"},
+    {"id": "typescript", "label": "TypeScript", "color": "#3178c6", "github_name": "TypeScript"},
+    {"id": "java", "label": "Java", "color": "#b07219", "github_name": "Java"},
+    {"id": "csharp", "label": "C#", "color": "#178600", "github_name": "C#"},
+    {"id": "cpp", "label": "C / C++", "color": "#f34b7d", "github_names": ["C", "C++"]},
+    {"id": "php", "label": "PHP", "color": "#4f5d95", "github_name": "PHP"},
+    {"id": "go", "label": "Go", "color": "#00add8", "github_name": "Go"},
+    {"id": "rust", "label": "Rust", "color": "#dea584", "github_name": "Rust"},
+    {"id": "ruby", "label": "Ruby", "color": "#cc342d", "github_name": "Ruby"},
+    {"id": "swift", "label": "Swift", "color": "#fa7343", "github_name": "Swift"},
+    {"id": "kotlin", "label": "Kotlin", "color": "#a97bff", "github_name": "Kotlin"},
+    {"id": "dart", "label": "Dart", "color": "#00b4ab", "github_name": "Dart"},
+    {"id": "scala", "label": "Scala", "color": "#c22d40", "github_name": "Scala"},
+    {"id": "r", "label": "R", "color": "#198ce7", "github_name": "R"},
+    {"id": "shell", "label": "Shell / Bash", "color": "#89e051", "github_names": ["Shell", "Bash"]},
+    {"id": "lua", "label": "Lua", "color": "#000080", "github_name": "Lua"},
+    {"id": "perl", "label": "Perl", "color": "#0298c3", "github_name": "Perl"},
+    {"id": "haskell", "label": "Haskell", "color": "#5e5086", "github_name": "Haskell"},
+    {"id": "elixir", "label": "Elixir", "color": "#6e4a7e", "github_name": "Elixir"},
+    {"id": "clojure", "label": "Clojure", "color": "#db5855", "github_name": "Clojure"},
+    {"id": "julia", "label": "Julia", "color": "#a270ba", "github_name": "Julia"},
+    {"id": "fsharp", "label": "F#", "color": "#b845fc", "github_name": "F#"},
+    {"id": "erlang", "label": "Erlang", "color": "#b83998", "github_name": "Erlang"},
+    {"id": "ocaml", "label": "OCaml", "color": "#3be133", "github_name": "OCaml"},
+    {"id": "zig", "label": "Zig", "color": "#ec915c", "github_name": "Zig"},
+    {"id": "nim", "label": "Nim", "color": "#ffc200", "github_name": "Nim"},
+    {"id": "objectivec", "label": "Objective-C", "color": "#438eff", "github_name": "Objective-C"}
+  ],
+  "frameworks": {
+    "python": [
+      {"id": "django", "label": "Django"},
+      {"id": "fastapi", "label": "FastAPI"},
+      {"id": "flask", "label": "Flask"},
+      {"id": "pytorch", "label": "PyTorch"},
+      {"id": "tensorflow", "label": "TensorFlow"},
+      {"id": "pandas", "label": "Pandas"},
+      {"id": "numpy", "label": "NumPy"},
+      {"id": "celery", "label": "Celery"}
+    ],
+    "javascript": [
+      {"id": "react", "label": "React"},
+      {"id": "vue", "label": "Vue"},
+      {"id": "svelte", "label": "Svelte"},
+      {"id": "node", "label": "Node.js"},
+      {"id": "nextjs", "label": "Next.js"},
+      {"id": "express", "label": "Express"},
+      {"id": "electron", "label": "Electron"}
+    ],
+    "typescript": [
+      {"id": "react-ts", "label": "React"},
+      {"id": "angular", "label": "Angular"},
+      {"id": "nestjs", "label": "NestJS"},
+      {"id": "nextjs-ts", "label": "Next.js"},
+      {"id": "deno", "label": "Deno"}
+    ],
+    "rust": [
+      {"id": "actix", "label": "Actix"},
+      {"id": "rocket", "label": "Rocket"},
+      {"id": "tokio", "label": "Tokio"},
+      {"id": "axum", "label": "Axum"},
+      {"id": "bevy", "label": "Bevy"}
+    ],
+    "go": [
+      {"id": "gin", "label": "Gin"},
+      {"id": "echo", "label": "Echo"},
+      {"id": "fiber", "label": "Fiber"},
+      {"id": "chi", "label": "Chi"}
+    ],
+    "java": [
+      {"id": "spring", "label": "Spring Boot"},
+      {"id": "quarkus", "label": "Quarkus"},
+      {"id": "micronaut", "label": "Micronaut"},
+      {"id": "android", "label": "Android"}
+    ],
+    "kotlin": [
+      {"id": "android-kt", "label": "Android"},
+      {"id": "ktor", "label": "Ktor"},
+      {"id": "compose", "label": "Jetpack Compose"}
+    ],
+    "ruby": [
+      {"id": "rails", "label": "Rails"},
+      {"id": "sinatra", "label": "Sinatra"},
+      {"id": "hanami", "label": "Hanami"}
+    ],
+    "php": [
+      {"id": "laravel", "label": "Laravel"},
+      {"id": "symfony", "label": "Symfony"},
+      {"id": "wordpress", "label": "WordPress"}
+    ],
+    "swift": [
+      {"id": "swiftui", "label": "SwiftUI"},
+      {"id": "uikit", "label": "UIKit"},
+      {"id": "vapor", "label": "Vapor"}
+    ],
+    "dart": [
+      {"id": "flutter", "label": "Flutter"}
+    ],
+    "csharp": [
+      {"id": "dotnet", "label": ".NET Core"},
+      {"id": "unity", "label": "Unity"},
+      {"id": "blazor", "label": "Blazor"}
+    ],
+    "elixir": [
+      {"id": "phoenix", "label": "Phoenix"},
+      {"id": "livewire", "label": "LiveView"}
+    ],
+    "scala": [
+      {"id": "akka", "label": "Akka"},
+      {"id": "playframework", "label": "Play Framework"}
+    ],
+    "haskell": [
+      {"id": "yesod", "label": "Yesod"},
+      {"id": "servant", "label": "Servant"}
+    ],
+    "lua": [
+      {"id": "love2d", "label": "LÖVE"},
+      {"id": "neovim", "label": "Neovim plugins"}
+    ],
+    "clojure": [
+      {"id": "ring", "label": "Ring"},
+      {"id": "reagent", "label": "Reagent"}
+    ]
+  },
+  "skills": [
+    {"id": "code", "label": "Coding fixes", "icon": "💻"},
+    {"id": "docs", "label": "Documentation", "icon": "📝"},
+    {"id": "testing", "label": "Testing / QA", "icon": "🧪"},
+    {"id": "review", "label": "Code review", "icon": "👀"},
+    {"id": "triage", "label": "Bug triage", "icon": "🔍"},
+    {"id": "design", "label": "UI / Design", "icon": "🎨"},
+    {"id": "i18n", "label": "Translations", "icon": "🌍"},
+    {"id": "a11y", "label": "Accessibility", "icon": "♿"},
+    {"id": "devops", "label": "DevOps / CI", "icon": "🔧"},
+    {"id": "security", "label": "Security", "icon": "🔒"}
+  ],
+  "humanLanguages": [
+    {"id": "en", "label": "English"},
+    {"id": "zh", "label": "Chinese"},
+    {"id": "es", "label": "Spanish"},
+    {"id": "pt", "label": "Portuguese"},
+    {"id": "fr", "label": "French"},
+    {"id": "de", "label": "German"},
+    {"id": "ja", "label": "Japanese"},
+    {"id": "ko", "label": "Korean"},
+    {"id": "ru", "label": "Russian"},
+    {"id": "it", "label": "Italian"},
+    {"id": "nl", "label": "Dutch"},
+    {"id": "pl", "label": "Polish"},
+    {"id": "tr", "label": "Turkish"},
+    {"id": "ar", "label": "Arabic"},
+    {"id": "hi", "label": "Hindi"}
+  ],
+  "limits": {
+    "maxLanguages": 5,
+    "maxFrameworksPerLanguage": 5
+  }
+}
