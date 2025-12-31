@@ -5,17 +5,12 @@ export default defineConfig({
   plugins: [svelte()],
   publicDir: 'static',
   server: {
-    hmr: {
-        host: 'gitafix.com',
-        protocol: 'wss',
-        clientPort: 443,
-      },
     port: 8088,
     host: '0.0.0.0',
-    allowedHosts: ['gitafix.com'],
+    allowedHosts: ['tessl8', 'tessl8.tail0bcf0.ts.net'],
     proxy: {
       '/api': {
-        target: 'http://backend:5015',
+        target: 'http://localhost:5010',
         changeOrigin: true
       }
     }
