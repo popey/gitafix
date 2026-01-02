@@ -4,7 +4,7 @@
   import { userId, resetUser, userPreferences } from '../stores/user.js';
   import { resetIssues } from '../stores/issues.js';
   import { favorites, blocks } from '../stores/favorites.js';
-  import { t } from '../i18n/index.js';
+  import { t, locale, locales, setLocale } from '../i18n/index.js';
 
   const dispatch = createEventDispatcher();
 
@@ -246,6 +246,13 @@
     }
   }
 
+  async function handleLocaleChange(event) {
+    const newLocale = event.target.value;
+    // Reset select to current locale while loading (in case it fails)
+    event.target.value = $locale;
+    await setLocale(newLocale);
+  }
+
   function handleKeydown(event) {
     if (event.key === 'Enter') {
       addLanguage();
@@ -306,6 +313,18 @@
       </div>
     </section>
 
+    <section class="section">
+      <h3>{$t('profile.appLanguage')}</h3>
+      <p class="hint">{$t('profile.appLanguageHint')}</p>
+      <div class="filter-item">
+        <select value={$locale} on:change={handleLocaleChange}>
+          {#each Object.entries(locales) as [code, name]}
+            <option value={code}>{name}</option>
+          {/each}
+        </select>
+      </div>
+    </section>
+
     {#if $userPreferences.githubUsername}
       <section class="section">
         <h3>{$t('profile.connectedAccounts')}</h3>
@@ -339,7 +358,7 @@
             class:selected={humanLanguages.includes(lang.id)}
             on:click={() => toggleHumanLanguage(lang.id)}
           >
-            {lang.label}
+            {$t('humanLanguages.' + lang.id) || lang.label}
           </button>
         {/each}
       </div>

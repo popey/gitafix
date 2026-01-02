@@ -1,19 +1,40 @@
 import { writable, derived, get } from 'svelte/store';
 
-// Available locales
+// Available locales - keys must match filenames (without .json)
+// Display names shown in language selector
 export const locales = {
-  en: 'English',
-  es: 'Español',
-  fr: 'Français',
-  de: 'Deutsch',
-  zh: '中文',
-  ja: '日本語',
-  pt: 'Português',
-  ko: '한국어'
+  'cy': 'Cymraeg',
+  'de': 'Deutsch',
+  'es': 'Español',
+  'en-GB': 'English (UK)',
+  'en-US': 'English (US)',
+  'fr': 'Français',
+  'id': 'Bahasa Indonesia',
+  'ja': '日本語',
+  'ko': '한국어',
+  'pl': 'Polski',
+  'pt-BR': 'Português (Brasil)',
+  'pt-PT': 'Português (Portugal)',
+  'ru': 'Русский',
+  'uk': 'Українська',
+  'vi': 'Tiếng Việt',
+  'zh-CN': '中文 (简体)',
+  'zh-TW': '中文 (繁體)'
+};
+
+// Default fallback locale
+const DEFAULT_LOCALE = 'en-GB';
+
+// Map base language codes to their default regional variant
+// Used when browser reports 'en' but we have 'en-GB' and 'en-US'
+const baseToRegional = {
+  'en': 'en-GB',
+  'pt': 'pt-PT',
+  'zh': 'zh-CN'
 };
 
 // Current locale
-export const locale = writable('en');
+export const locale = writable(DEFAULT_LOCALE);
 
 // Translations store
 const translations = writable({});
@@ -26,40 +47,78 @@ export async function loadTranslations(loc) {
     return true;
   } catch (e) {
     console.warn(`Failed to load translations for ${loc}:`, e);
-    // Fall back to English if available
-    if (loc !== 'en') {
+    // Fall back to default if this isn't already it
+    if (loc !== DEFAULT_LOCALE) {
       try {
-        const en = await import('./locales/en.json');
-        translations.update(t => ({ ...t, [loc]: en.default }));
+        const fallback = await import(`./locales/${DEFAULT_LOCALE}.json`);
+        translations.update(t => ({ ...t, [loc]: fallback.default }));
       } catch (e2) {
-        console.error('Failed to load English fallback:', e2);
+        console.error(`Failed to load fallback locale ${DEFAULT_LOCALE}:`, e2);
       }
     }
     return false;
   }
 }
 
-// Initialize with browser language or default to English
-export async function initLocale(preferredLocales = []) {
-  // Priority: user preference > browser language > English
-  const browserLang = typeof navigator !== 'undefined'
-    ? navigator.language?.split('-')[0]
-    : 'en';
+// Find the best matching locale for a given language code
+function findBestLocale(lang) {
+  if (!lang) return null;
 
-  const candidates = [...preferredLocales, browserLang, 'en'];
+  // Normalize: en_GB -> en-GB
+  const normalized = lang.replace('_', '-');
 
-  for (const loc of candidates) {
-    if (locales[loc]) {
-      await loadTranslations(loc);
-      locale.set(loc);
+  // Exact match (e.g., 'en-GB' matches 'en-GB')
+  if (locales[normalized]) {
+    return normalized;
+  }
+
+  // Case-insensitive match (e.g., 'en-gb' matches 'en-GB')
+  const lowerLang = normalized.toLowerCase();
+  for (const loc of Object.keys(locales)) {
+    if (loc.toLowerCase() === lowerLang) {
       return loc;
     }
   }
 
-  // Default to English
-  await loadTranslations('en');
-  locale.set('en');
-  return 'en';
+  // Base language match (e.g., 'en' -> 'en-GB' via baseToRegional)
+  const baseLang = normalized.split('-')[0].toLowerCase();
+  if (baseToRegional[baseLang]) {
+    return baseToRegional[baseLang];
+  }
+
+  // Find any locale starting with this base (e.g., 'pt' finds 'pt-BR' or 'pt-PT')
+  for (const loc of Object.keys(locales)) {
+    if (loc.toLowerCase().startsWith(baseLang + '-') || loc.toLowerCase() === baseLang) {
+      return loc;
+    }
+  }
+
+  return null;
+}
+
+// Initialize with browser language or default
+export async function initLocale(preferredLocales = []) {
+  // Get browser languages (navigator.languages is more complete than navigator.language)
+  const browserLangs = typeof navigator !== 'undefined'
+    ? [...(navigator.languages || []), navigator.language].filter(Boolean)
+    : [];
+
+  // Priority: saved preference > browser languages > default
+  const candidates = [...preferredLocales, ...browserLangs, DEFAULT_LOCALE];
+
+  for (const lang of candidates) {
+    const matched = findBestLocale(lang);
+    if (matched) {
+      await loadTranslations(matched);
+      locale.set(matched);
+      return matched;
+    }
+  }
+
+  // Fallback to default
+  await loadTranslations(DEFAULT_LOCALE);
+  locale.set(DEFAULT_LOCALE);
+  return DEFAULT_LOCALE;
 }
 
 // Translation function - gets nested keys like 'onboarding.welcome.title'
@@ -72,7 +131,7 @@ export const t = derived(
   [locale, translations],
   ([$locale, $translations]) => {
     return (key, params = {}) => {
-      const trans = $translations[$locale] || $translations['en'] || {};
+      const trans = $translations[$locale] || $translations[DEFAULT_LOCALE] || {};
       let text = getNestedValue(trans, key);
 
       if (text === undefined) {

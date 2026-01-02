@@ -1,7 +1,7 @@
 <script>
   import { createEventDispatcher, onMount } from 'svelte';
   import { getConfig, lookupGitHubProfile } from '../api/client.js';
-  import { t } from '../i18n/index.js';
+  import { t, locale, locales, setLocale } from '../i18n/index.js';
 
   const dispatch = createEventDispatcher();
 
@@ -265,6 +265,13 @@
                   step === 2 ? selectedSkills.length > 0 :
                   step === 3 ? totalSelectedLanguages > 0 :
                   true;
+
+  async function handleLocaleChange(event) {
+    const newLocale = event.target.value;
+    // Reset select to current locale while loading (in case it fails)
+    event.target.value = $locale;
+    await setLocale(newLocale);
+  }
 </script>
 
 <div class="onboarding">
@@ -282,6 +289,13 @@
   {#if step === 0}
     <!-- Welcome screen -->
     <div class="step welcome-step">
+      <div class="locale-selector">
+        <select value={$locale} on:change={handleLocaleChange}>
+          {#each Object.entries(locales) as [code, name]}
+            <option value={code}>{name}</option>
+          {/each}
+        </select>
+      </div>
       <div class="welcome-icon">👋</div>
       <h1>{$t('welcome.title')}</h1>
       <p class="subtitle">{$t('welcome.subtitle')}</p>
@@ -326,7 +340,7 @@
               class:selected={selectedHumanLanguages.includes(lang.id)}
               on:click={() => toggleHumanLanguage(lang.id)}
             >
-              {lang.label}
+              {$t('humanLanguages.' + lang.id) || lang.label}
             </button>
           {/each}
         </div>
@@ -1077,9 +1091,41 @@
     color: var(--text-secondary);
   }
 
+  /* Locale selector in welcome step */
+  .locale-selector {
+    position: absolute;
+    top: 0;
+    right: 0;
+  }
+
+  .locale-selector select {
+    padding: 8px 32px 8px 12px;
+    background: var(--bg-secondary);
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    color: var(--text-secondary);
+    font-size: 14px;
+    cursor: pointer;
+    appearance: none;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath fill='%23888' d='M6 8L1 3h10z'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 10px center;
+  }
+
+  .locale-selector select:hover {
+    border-color: var(--text-muted);
+    color: var(--text-primary);
+  }
+
+  .locale-selector select:focus {
+    outline: none;
+    border-color: var(--text-secondary);
+  }
+
   /* Welcome screen styles */
   .welcome-step {
     text-align: center;
+    position: relative;
   }
 
   .welcome-icon {
