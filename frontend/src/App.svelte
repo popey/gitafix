@@ -106,14 +106,7 @@
     issueListLoading = true;
     issueListItems = [];
 
-    const titles = {
-      all: 'All Issues',
-      skipped: 'Skipped Issues',
-      saved: 'Saved Issues',
-      available: 'Available Issues',
-      filtered: 'Filtered Issues'
-    };
-    issueListTitle = titles[type] || 'Issues';
+    issueListTitle = $t(`issueList.title.${type}`) || $t('savedList.title');
 
     try {
       let response;
@@ -159,7 +152,10 @@
   }
 </script>
 
-{#if !$onboardingComplete}
+{#if !i18nReady}
+  <!-- Wait for translations to load -->
+  <div class="app loading-screen"></div>
+{:else if !$onboardingComplete}
   <div class="app onboarding-screen">
     <main>
       <Onboarding on:complete={handleOnboardingComplete} />
@@ -169,14 +165,14 @@
   <div class="app">
     <header>
       <button class="logo" on:click={() => view.set('swipe')}>
-        Git a Fix
+        {$t('app.name')}
       </button>
       <nav>
         <button
           class="theme-toggle"
           on:click={toggleTheme}
-          aria-label="Toggle theme"
-          title={$theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+          aria-label={$t('nav.toggleTheme')}
+          title={$theme === 'dark' ? $t('nav.switchToLight') : $t('nav.switchToDark')}
         >
           {#if $theme === 'dark'}
             <svg viewBox="0 0 24 24" fill="currentColor" width="18" height="18">
@@ -191,7 +187,7 @@
         <button
           class:active={$view === 'about'}
           on:click={() => view.set($view === 'about' ? 'swipe' : 'about')}
-          aria-label="About"
+          aria-label={$t('nav.about')}
         >
           <svg viewBox="0 0 24 24" fill="currentColor" width="20" height="20">
             <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z"/>
@@ -200,7 +196,7 @@
         <button
           class:active={$view === 'saved'}
           on:click={() => view.set($view === 'saved' ? 'swipe' : 'saved')}
-          aria-label="Saved issues"
+          aria-label={$t('nav.saved')}
         >
           <svg viewBox="0 0 24 24" fill="currentColor" width="20" height="20">
             <path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/>
@@ -209,7 +205,7 @@
         <button
           class:active={$view === 'profile'}
           on:click={() => view.set($view === 'profile' ? 'swipe' : 'profile')}
-          aria-label="Profile"
+          aria-label={$t('nav.profile')}
         >
           <svg viewBox="0 0 24 24" fill="currentColor" width="20" height="20">
             <path d="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z"/>
@@ -267,7 +263,8 @@
     box-sizing: border-box;
   }
 
-  .app.onboarding-screen {
+  .app.onboarding-screen,
+  .app.loading-screen {
     background: var(--bg-primary);
   }
 

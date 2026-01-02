@@ -116,7 +116,7 @@
 
     // Length check (Stuart-proofing)
     if (input.length > 50) {
-      languageError = 'Language name too long (max 50 characters)';
+      languageError = $t('profile.validation.languageTooLong');
       return;
     }
 
@@ -128,9 +128,10 @@
       // Try to find a close match for helpful error message
       const closeMatch = validLanguages.find(v => v.startsWith(inputLower) || inputLower.startsWith(v));
       if (closeMatch) {
-        languageError = `Unknown language "${input}". Did you mean "${closeMatch.charAt(0).toUpperCase() + closeMatch.slice(1)}"?`;
+        const suggestion = closeMatch.charAt(0).toUpperCase() + closeMatch.slice(1);
+        languageError = $t('profile.validation.unknownLanguageDidYouMean', { input, suggestion });
       } else {
-        languageError = `Unknown language "${input}". Check spelling or use exact GitHub language name.`;
+        languageError = $t('profile.validation.unknownLanguage', { input });
       }
       return;
     }
@@ -143,7 +144,7 @@
       languageInput = '';
       await savePreferences();
     } else {
-      languageError = 'Language already added';
+      languageError = $t('profile.validation.languageAlreadyAdded');
     }
   }
 
@@ -183,7 +184,7 @@
 
     // Length check
     if (input.length > 100) {
-      frameworkError = 'Framework name too long (max 100 characters)';
+      frameworkError = $t('profile.validation.frameworkTooLong');
       return;
     }
 
@@ -195,9 +196,9 @@
       // Try to find a close match for helpful error message
       const closeMatch = validFrameworks.find(v => v.startsWith(inputLower) || inputLower.startsWith(v));
       if (closeMatch) {
-        frameworkError = `Unknown framework "${input}". Did you mean "${closeMatch}"?`;
+        frameworkError = $t('profile.validation.unknownFrameworkDidYouMean', { input, suggestion: closeMatch });
       } else {
-        frameworkError = `Unknown framework "${input}". Check spelling or try a common framework name.`;
+        frameworkError = $t('profile.validation.unknownFramework', { input });
       }
       return;
     }
@@ -207,7 +208,7 @@
       frameworkInput = '';
       await savePreferences();
     } else {
-      frameworkError = 'Framework already added';
+      frameworkError = $t('profile.validation.frameworkAlreadyAdded');
     }
   }
 

@@ -12,11 +12,11 @@
   <div class="toast" class:saved={$toast.direction === 'right'} class:skipped={$toast.direction === 'left'}>
     <span class="toast-text">
       <span class="toast-action">
-        {$toast.direction === 'right' ? 'Saved:' : 'Skipped:'}
+        {$toast.direction === 'right' ? $t('swipeToast.saved') : $t('swipeToast.skipped')}
       </span>
       <span class="toast-title">{truncate($toast.issue?.title)}</span>
     </span>
-    <button class="toast-undo" on:click={handleUndo}>Undo</button>
+    <button class="toast-undo" on:click={handleUndo}>{$t('common.undo')}</button>
     <button class="toast-dismiss" on:click={dismissToast} aria-label="Dismiss">×</button>
   </div>
 {/if}

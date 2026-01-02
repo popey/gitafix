@@ -66,14 +66,14 @@
         labels,
         datasets: [
           {
-            label: 'Saves',
+            label: $t('siteStats.saves'),
             data: saves,
             backgroundColor: 'rgba(52, 211, 153, 0.8)',
             borderColor: 'rgb(52, 211, 153)',
             borderWidth: 1
           },
           {
-            label: 'Skips',
+            label: $t('siteStats.skips'),
             data: skips,
             backgroundColor: 'rgba(248, 113, 113, 0.8)',
             borderColor: 'rgb(248, 113, 113)',

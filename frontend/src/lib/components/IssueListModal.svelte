@@ -1,8 +1,9 @@
 <script>
   import { createEventDispatcher } from 'svelte';
+  import { t } from '../i18n/index.js';
 
   export let isOpen = false;
-  export let title = 'Issues';
+  export let title = '';
   export let issues = [];
   export let loading = false;
 
@@ -34,23 +35,23 @@
   <div class="modal-container">
     <div class="modal-header">
       <h3>{title} ({issues.length})</h3>
-      <button class="close-btn" on:click={close}>Close</button>
+      <button class="close-btn" on:click={close}>{$t('common.close')}</button>
     </div>
     <div class="modal-scroll">
       {#if loading}
-        <div class="loading">Loading...</div>
+        <div class="loading">{$t('common.loading')}</div>
       {:else if issues.length === 0}
-        <div class="empty">No issues found</div>
+        <div class="empty">{$t('common.noResults')}</div>
       {:else}
         <table class="issues-table">
           <thead>
             <tr>
-              <th>ID</th>
-              <th>Language</th>
-              <th>Repo</th>
-              <th>Title</th>
-              <th>Created</th>
-              <th>Link</th>
+              <th>{$t('issueList.headers.id')}</th>
+              <th>{$t('issueList.headers.language')}</th>
+              <th>{$t('issueList.headers.repo')}</th>
+              <th>{$t('issueList.headers.title')}</th>
+              <th>{$t('issueList.headers.created')}</th>
+              <th>{$t('issueList.headers.link')}</th>
             </tr>
           </thead>
           <tbody>
@@ -61,7 +62,7 @@
                 <td>{issue.repo}</td>
                 <td>{truncate(issue.title, 40)}</td>
                 <td>{formatDate(issue.created_at)}</td>
-                <td><a href={issue.url} target="_blank" rel="noopener">Open</a></td>
+                <td><a href={issue.url} target="_blank" rel="noopener">{$t('common.open')}</a></td>
               </tr>
             {/each}
           </tbody>

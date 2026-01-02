@@ -270,7 +270,7 @@
 <div class="onboarding">
   {#if !configLoaded}
     <div class="loading">
-      <p>Loading...</p>
+      <p>{$t('common.loading')}</p>
     </div>
   {:else}
   <div class="progress">

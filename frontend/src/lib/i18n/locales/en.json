@@ -6,7 +6,10 @@
   "nav": {
     "about": "About",
     "saved": "Saved issues",
-    "profile": "Profile"
+    "profile": "Profile",
+    "toggleTheme": "Toggle theme",
+    "switchToLight": "Switch to light mode",
+    "switchToDark": "Switch to dark mode"
   },
   "common": {
     "loading": "Loading...",
@@ -19,7 +22,10 @@
     "continue": "Continue",
     "add": "Add",
     "or": "or",
-    "moreActions": "More actions"
+    "moreActions": "More actions",
+    "undo": "Undo",
+    "open": "Open",
+    "noResults": "No results found"
   },
   "welcome": {
     "title": "Welcome to Git a Fix (beta)",
@@ -78,6 +84,27 @@
     "skip": "SKIP",
     "save": "SAVE",
     "info": "INFO"
+  },
+  "swipeToast": {
+    "saved": "Saved:",
+    "skipped": "Skipped:"
+  },
+  "issueList": {
+    "title": {
+      "all": "All Issues",
+      "skipped": "Skipped Issues",
+      "saved": "Saved Issues",
+      "available": "Available Issues",
+      "filtered": "Filtered Issues"
+    },
+    "headers": {
+      "id": "ID",
+      "language": "Language",
+      "repo": "Repo",
+      "title": "Title",
+      "created": "Created",
+      "link": "Link"
+    }
   },
   "savedList": {
     "title": "Saved Issues",
@@ -154,6 +181,16 @@
       "month": "This month",
       "quarter": "This quarter",
       "year": "This year"
+    },
+    "validation": {
+      "languageTooLong": "Language name too long (max 50 characters)",
+      "unknownLanguage": "Unknown language \"{input}\". Check spelling or use exact GitHub language name.",
+      "unknownLanguageDidYouMean": "Unknown language \"{input}\". Did you mean \"{suggestion}\"?",
+      "languageAlreadyAdded": "Language already added",
+      "frameworkTooLong": "Framework name too long (max 100 characters)",
+      "unknownFramework": "Unknown framework \"{input}\". Check spelling or try a common framework name.",
+      "unknownFrameworkDidYouMean": "Unknown framework \"{input}\". Did you mean \"{suggestion}\"?",
+      "frameworkAlreadyAdded": "Framework already added"
     }
   },
   "about": {
