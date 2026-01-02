@@ -13,6 +13,7 @@
   let loading = true;
   let saving = false;
   let showDeleteConfirm = false;
+  let activeTab = 'stats'; // 'stats' | 'settings'
 
   let languageInput = '';
   let languageError = '';
@@ -47,6 +48,10 @@
 
   function handleShowIssueList(type) {
     dispatch('showIssueList', { type });
+  }
+
+  function handleShowSiteStats() {
+    dispatch('showSiteStats');
   }
 
   function handleDeleteData() {
@@ -268,9 +273,28 @@
 <div class="profile">
   <h2>{$t('profile.title')}</h2>
 
+  <!-- Tabs -->
+  <div class="tabs">
+    <button
+      class="tab"
+      class:active={activeTab === 'stats'}
+      on:click={() => activeTab = 'stats'}
+    >
+      {$t('profileTabs.stats')}
+    </button>
+    <button
+      class="tab"
+      class:active={activeTab === 'settings'}
+      on:click={() => activeTab = 'settings'}
+    >
+      {$t('profileTabs.settings')}
+    </button>
+  </div>
+
   {#if loading}
     <div class="loading">{$t('profile.loading')}</div>
-  {:else}
+  {:else if activeTab === 'settings'}
+    <!-- Settings Tab Content -->
     <section class="section">
       <h3>{$t('profile.userInfo')}</h3>
       <div class="info-card">
@@ -494,6 +518,14 @@
       {/if}
     </section>
 
+    <section class="section danger-section">
+      <h3>{$t('profile.resetAccount')}</h3>
+      <p class="hint">{$t('profile.resetAccountHint')}</p>
+      <button class="delete-btn" on:click={handleDeleteData}>{$t('profile.resetAccount')}</button>
+    </section>
+
+  {:else if activeTab === 'stats'}
+    <!-- Stats Tab Content -->
     <section class="section">
       <h3>{$t('profile.swipeStats')}</h3>
       <div class="stats-grid">
@@ -531,10 +563,11 @@
       </div>
     </section>
 
-    <section class="section danger-section">
-      <h3>{$t('profile.resetAccount')}</h3>
-      <p class="hint">{$t('profile.resetAccountHint')}</p>
-      <button class="delete-btn" on:click={handleDeleteData}>{$t('profile.resetAccount')}</button>
+    <section class="section">
+      <button class="site-stats-link" on:click={handleShowSiteStats}>
+        {$t('siteStats.viewSiteStats')}
+        <i class="fa-solid fa-arrow-right"></i>
+      </button>
     </section>
   {/if}
 </div>
@@ -567,7 +600,7 @@
 
   h2 {
     font-size: 28px;
-    margin-bottom: 24px;
+    margin-bottom: 16px;
     color: var(--text-primary);
   }
 
@@ -575,6 +608,36 @@
     font-size: 18px;
     color: var(--text-primary);
     margin-bottom: 8px;
+  }
+
+  .tabs {
+    display: flex;
+    gap: 8px;
+    margin-bottom: 24px;
+    border-bottom: 1px solid var(--border-color);
+    padding-bottom: 12px;
+  }
+
+  .tab {
+    padding: 10px 20px;
+    background: none;
+    border: none;
+    border-radius: 8px;
+    color: var(--text-secondary);
+    font-size: 15px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: all 0.2s;
+  }
+
+  .tab:hover {
+    background: var(--bg-tertiary);
+    color: var(--text-primary);
+  }
+
+  .tab.active {
+    background: var(--text-primary);
+    color: var(--bg-primary);
   }
 
   .loading {
@@ -1023,5 +1086,36 @@
     font-size: 15px;
     background: var(--bg-card);
     border-radius: 10px;
+  }
+
+  .site-stats-link {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    width: 100%;
+    padding: 16px 24px;
+    background: var(--bg-card);
+    border: 2px solid var(--border-color);
+    border-radius: 12px;
+    color: var(--text-primary);
+    font-size: 16px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: all 0.2s;
+  }
+
+  .site-stats-link:hover {
+    border-color: var(--text-muted);
+    background: var(--bg-tertiary);
+  }
+
+  .site-stats-link i {
+    font-size: 14px;
+    transition: transform 0.2s;
+  }
+
+  .site-stats-link:hover i {
+    transform: translateX(4px);
   }
 </style>

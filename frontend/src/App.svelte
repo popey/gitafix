@@ -8,6 +8,7 @@
   import Onboarding from './lib/components/Onboarding.svelte';
   import IssueListModal from './lib/components/IssueListModal.svelte';
   import SwipeToast from './lib/components/SwipeToast.svelte';
+  import GlobalStats from './lib/components/GlobalStats.svelte';
   import { view, onboardingComplete, completeOnboarding, userId } from './lib/stores/user.js';
   import { currentIssue, swipe } from './lib/stores/issues.js';
   import { removeSavedIssue } from './lib/stores/saved.js';
@@ -148,6 +149,14 @@
     showIssueList = false;
     issueListItems = [];
   }
+
+  function handleShowSiteStats() {
+    view.set('stats');
+  }
+
+  function handleBackFromStats() {
+    view.set('profile');
+  }
 </script>
 
 {#if !$onboardingComplete}
@@ -215,9 +224,11 @@
       {:else if $view === 'saved'}
         <SavedList onShowDetails={handleShowSavedDetails} />
       {:else if $view === 'profile'}
-        <Profile on:showIssueList={handleShowIssueList} />
+        <Profile on:showIssueList={handleShowIssueList} on:showSiteStats={handleShowSiteStats} />
       {:else if $view === 'about'}
         <About />
+      {:else if $view === 'stats'}
+        <GlobalStats on:back={handleBackFromStats} />
       {/if}
     </main>
 

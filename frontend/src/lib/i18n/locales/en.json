@@ -237,5 +237,51 @@
     "orgs": "Blocked Orgs",
     "confirmTitle": "Block {name}?",
     "confirmMessage": "You won't see any issues from this {type} again."
+  },
+  "profileTabs": {
+    "settings": "Settings",
+    "stats": "Stats"
+  },
+  "siteStats": {
+    "title": "Site Stats",
+    "viewSiteStats": "View site-wide stats",
+    "period": {
+      "today": "Today",
+      "week": "This Week",
+      "month": "This Month",
+      "year": "This Year",
+      "all": "All Time"
+    },
+    "usageOverview": "Usage Overview",
+    "totalUsers": "Total Users",
+    "activeToday": "Active Today",
+    "activeThisWeek": "Active This Week",
+    "totalSwipes": "Total Swipes",
+    "swipesInPeriod": "Swipes",
+    "totalSaves": "Total Saves",
+    "savesInPeriod": "Saves",
+    "saveRate": "Save Rate",
+    "contentOverview": "Content Overview",
+    "totalIssues": "Total Issues",
+    "openIssues": "Open Issues",
+    "issuesByLanguage": "Issues by Language",
+    "mostSavedIssues": "Most Saved Issues",
+    "mostSkippedIssues": "Most Skipped Issues",
+    "mostPopularRepos": "Most Popular Repos",
+    "mostBlockedRepos": "Most Blocked",
+    "mostFavoritedRepos": "Most Favorited",
+    "languageSaveRates": "Language Save Rates",
+    "mostActiveUsers": "Most Active Users",
+    "issue": "Issue",
+    "repo": "Repo",
+    "language": "Language",
+    "count": "Count",
+    "saves": "Saves",
+    "skips": "Skips",
+    "swipes": "Swipes",
+    "userId": "User ID",
+    "loading": "Loading stats...",
+    "error": "Failed to load stats",
+    "noData": "No data available for this period"
   }
 }

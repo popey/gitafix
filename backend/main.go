@@ -134,6 +134,9 @@ func main() {
 		r.Get("/admin/issues/saved", handlers.GetSavedIssuesDump)
 		r.Get("/admin/issues/available", handlers.GetAvailableIssues)
 		r.Get("/admin/issues/filtered", handlers.GetFilteredIssues)
+
+		// Site-wide stats (public)
+		r.Get("/admin/stats", handlers.GetAdminStats)
 	})
 
 	// Start server

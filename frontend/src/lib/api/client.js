@@ -198,3 +198,12 @@ export async function removeBlock(userId, itemType, itemName) {
     })
   });
 }
+
+/**
+ * Get site-wide statistics with optional time filtering
+ * @param {string} period - 'today', 'week', 'month', 'year', or 'all'
+ * @returns {Promise<object>} Site-wide stats including usage, top issues, repos, etc.
+ */
+export async function getAdminStats(period = 'all') {
+  return fetchJSON(`/admin/stats?period=${period}`);
+}
