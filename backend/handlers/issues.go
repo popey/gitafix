@@ -489,12 +489,13 @@ func diversifyIssues(issues []models.Issue, limit int) []models.Issue {
 // This handles the mismatch between frontend IDs (cpp, csharp) and
 // GitHub's language names (C++, C#) stored in the database
 var languageIDToGitHub = map[string][]string{
-	"cpp":        {"C", "C++"},
+	"c":          {"C"},
+	"cpp":        {"C++"},
 	"csharp":     {"C#"},
 	"fsharp":     {"F#"},
 	"shell":      {"Shell", "Bash"},
 	"objectivec": {"Objective-C"},
-	// Legacy label format
+	// Legacy label format (for existing users with old preferences)
 	"C / C++":      {"C", "C++"},
 	"Shell / Bash": {"Shell", "Bash"},
 }
