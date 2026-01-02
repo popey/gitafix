@@ -13,9 +13,14 @@
   let selectedSkills = [];
   let selectedLanguages = [];
   let selectedFrameworks = {}; // Now keyed by language: { python: ['django'], rust: ['tokio'] }
-  let selectedHumanLanguages = ['en']; // Default to English
+  let selectedHumanLanguages = [getBaseLanguage($locale)]; // Default to current app language
   let customLanguage = ''; // For "Other" option
   let customLanguages = []; // Custom languages added by user
+
+  // Extract base language code from locale (e.g., 'en-GB' -> 'en', 'de' -> 'de')
+  function getBaseLanguage(loc) {
+    return loc?.split('-')[0] || 'en';
+  }
 
   // GitHub account state
   let githubUsername = '';
@@ -59,11 +64,17 @@
     { id: 'en', label: 'English' },
     { id: 'zh', label: 'Chinese' },
     { id: 'es', label: 'Spanish' },
+    { id: 'pt', label: 'Portuguese' },
     { id: 'fr', label: 'French' },
     { id: 'de', label: 'German' },
     { id: 'ja', label: 'Japanese' },
-    { id: 'pt', label: 'Portuguese' },
+    { id: 'ko', label: 'Korean' },
     { id: 'ru', label: 'Russian' },
+    { id: 'pl', label: 'Polish' },
+    { id: 'uk', label: 'Ukrainian' },
+    { id: 'vi', label: 'Vietnamese' },
+    { id: 'id', label: 'Indonesian' },
+    { id: 'cy', label: 'Welsh' },
   ];
 
   onMount(async () => {
@@ -271,6 +282,12 @@
     // Reset select to current locale while loading (in case it fails)
     event.target.value = $locale;
     await setLocale(newLocale);
+
+    // Update reading language selection to match the new app language
+    const baseLang = getBaseLanguage(newLocale);
+    if (!selectedHumanLanguages.includes(baseLang)) {
+      selectedHumanLanguages = [baseLang];
+    }
   }
 </script>
 

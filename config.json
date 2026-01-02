@@ -147,12 +147,11 @@
     {"id": "ja", "label": "Japanese"},
     {"id": "ko", "label": "Korean"},
     {"id": "ru", "label": "Russian"},
-    {"id": "it", "label": "Italian"},
-    {"id": "nl", "label": "Dutch"},
     {"id": "pl", "label": "Polish"},
-    {"id": "tr", "label": "Turkish"},
-    {"id": "ar", "label": "Arabic"},
-    {"id": "hi", "label": "Hindi"}
+    {"id": "uk", "label": "Ukrainian"},
+    {"id": "vi", "label": "Vietnamese"},
+    {"id": "id", "label": "Indonesian"},
+    {"id": "cy", "label": "Welsh"}
   ],
   "limits": {
     "maxLanguages": 5,
