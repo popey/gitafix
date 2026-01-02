@@ -208,7 +208,7 @@ func GetIssues(w http.ResponseWriter, r *http.Request) {
 			AND i.id NOT IN (
 				SELECT issue_id FROM swipe_history WHERE user_id = ?
 			)
-			ORDER BY priority_score DESC, i.created_at DESC
+			ORDER BY priority_score DESC, RANDOM()
 			LIMIT ?
 		`
 		// Fetch more to allow for diversity filtering
@@ -273,7 +273,7 @@ func GetIssues(w http.ResponseWriter, r *http.Request) {
 			AND i.id NOT IN (
 				SELECT issue_id FROM swipe_history WHERE user_id = ?
 			)
-			ORDER BY priority_score DESC, i.created_at DESC
+			ORDER BY priority_score DESC, RANDOM()
 			LIMIT ?
 		`
 		// Fetch more to allow for diversity filtering
@@ -429,41 +429,70 @@ func SeedIssuesIfEmpty() error {
 	return github.FetchAndStoreIssues()
 }
 
-// diversifyIssues reorders issues to avoid consecutive issues from the same repo
-// while preserving overall priority ordering as much as possible.
+// diversifyIssues reorders issues to maximize diversity:
+// - Avoids consecutive issues from the same repo
+// - Limits each repo to maxPerRepo issues in the result
 // It returns at most `limit` issues.
 func diversifyIssues(issues []models.Issue, limit int) []models.Issue {
 	if len(issues) == 0 {
 		return issues
 	}
 
+	const maxPerRepo = 2 // Maximum issues from same repo in one batch
+
 	result := make([]models.Issue, 0, limit)
 	used := make([]bool, len(issues))
+	repoCount := make(map[string]int) // Track how many issues we've taken from each repo
 	lastRepo := ""
 
-	// First pass: greedily select issues avoiding same repo consecutively
+	// Greedily select issues:
+	// - Different from last repo (avoid consecutive)
+	// - Under maxPerRepo limit for that repo
 	for len(result) < limit {
 		found := false
 		for i, issue := range issues {
 			if used[i] {
 				continue
 			}
-			// Skip if same repo as last selected (unless we have no other choice)
+			// Skip if same repo as last selected
 			if issue.Repo == lastRepo {
+				continue
+			}
+			// Skip if we've already taken maxPerRepo from this repo
+			if repoCount[issue.Repo] >= maxPerRepo {
 				continue
 			}
 			result = append(result, issue)
 			used[i] = true
+			repoCount[issue.Repo]++
 			lastRepo = issue.Repo
 			found = true
 			break
 		}
 		if !found {
-			// No diverse issue found, take the first available (even if same repo)
+			// Relaxed pass: allow same repo as last, but still respect maxPerRepo
+			for i, issue := range issues {
+				if used[i] {
+					continue
+				}
+				if repoCount[issue.Repo] >= maxPerRepo {
+					continue
+				}
+				result = append(result, issue)
+				used[i] = true
+				repoCount[issue.Repo]++
+				lastRepo = issue.Repo
+				found = true
+				break
+			}
+		}
+		if !found {
+			// Final pass: take anything available (when all repos hit maxPerRepo)
 			for i, issue := range issues {
 				if !used[i] {
 					result = append(result, issue)
 					used[i] = true
+					repoCount[issue.Repo]++
 					lastRepo = issue.Repo
 					break
 				}
