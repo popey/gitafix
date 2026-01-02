@@ -485,14 +485,29 @@ func diversifyIssues(issues []models.Issue, limit int) []models.Issue {
 	return result
 }
 
-// expandLanguages expands combined language options to individual languages
-// e.g., "C / C++" from onboarding becomes both "C" and "C++"
+// languageIDToGitHub maps config IDs to GitHub language names
+// This handles the mismatch between frontend IDs (cpp, csharp) and
+// GitHub's language names (C++, C#) stored in the database
+var languageIDToGitHub = map[string][]string{
+	"cpp":        {"C", "C++"},
+	"csharp":     {"C#"},
+	"fsharp":     {"F#"},
+	"shell":      {"Shell", "Bash"},
+	"objectivec": {"Objective-C"},
+	// Legacy label format
+	"C / C++":      {"C", "C++"},
+	"Shell / Bash": {"Shell", "Bash"},
+}
+
+// expandLanguages expands language IDs to GitHub language names
+// e.g., "cpp" becomes ["C", "C++"], "csharp" becomes ["C#"]
 func expandLanguages(languages []string) []string {
 	expanded := make([]string, 0, len(languages)*2)
 	for _, lang := range languages {
-		if lang == "C / C++" {
-			expanded = append(expanded, "C", "C++")
+		if githubNames, ok := languageIDToGitHub[lang]; ok {
+			expanded = append(expanded, githubNames...)
 		} else {
+			// No mapping needed - use as-is (e.g., "Python", "JavaScript")
 			expanded = append(expanded, lang)
 		}
 	}
@@ -611,13 +626,13 @@ func GetFilteredIssues(w http.ResponseWriter, r *http.Request) {
 			ORDER BY i.created_at DESC
 		`, userID, userID)
 	} else {
-		// Apply language filter
+		// Apply language filter (case-insensitive)
 		expanded := expandLanguages(userLanguages)
 		placeholders := make([]string, len(expanded))
 		args := make([]interface{}, 0, len(expanded)+2)
 		args = append(args, userID, userID)
 		for i, lang := range expanded {
-			placeholders[i] = "?"
+			placeholders[i] = "LOWER(?)"
 			args = append(args, lang)
 		}
 
@@ -629,7 +644,7 @@ func GetFilteredIssues(w http.ResponseWriter, r *http.Request) {
 			WHERE COALESCE(i.state, 'open') = 'open'
 				AND i.id NOT IN (SELECT issue_id FROM swipe_history WHERE user_id = ?)
 				AND i.id NOT IN (SELECT issue_id FROM saved_issues WHERE user_id = ?)
-				AND i.language IN (%s)
+				AND LOWER(i.language) IN (%s)
 			ORDER BY i.created_at DESC
 		`, strings.Join(placeholders, ","))
 
