@@ -207,3 +207,17 @@ export async function removeBlock(userId, itemType, itemName) {
 export async function getAdminStats(period = 'all') {
   return fetchJSON(`/admin/stats?period=${period}`);
 }
+
+/**
+ * Flag an issue as inappropriate
+ * @param {string} userId
+ * @param {number} issueId
+ * @param {string[]} reasons - Array of reason codes: 'wrong_language', 'wrong_framework', 'not_beginner', 'stale', 'not_open_source'
+ * @returns {Promise<{success: boolean}>}
+ */
+export async function flagIssue(userId, issueId, reasons) {
+  return fetchJSON(`/issues/${issueId}/flag?user_id=${userId}`, {
+    method: 'POST',
+    body: JSON.stringify({ reasons })
+  });
+}

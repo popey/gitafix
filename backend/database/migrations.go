@@ -132,6 +132,18 @@ func RunMigrations() error {
 			FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_user_blocks_user ON user_blocks(user_id)`,
+		// Issue flags - user reports of inappropriate issues (admin-only visibility)
+		`CREATE TABLE IF NOT EXISTS issue_flags (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			user_id TEXT NOT NULL,
+			issue_id INTEGER NOT NULL,
+			reasons TEXT NOT NULL,
+			created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+			UNIQUE(user_id, issue_id),
+			FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+			FOREIGN KEY (issue_id) REFERENCES issues(id)
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_issue_flags_issue ON issue_flags(issue_id)`,
 	}
 
 	for _, migration := range migrations {

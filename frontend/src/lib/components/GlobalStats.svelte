@@ -442,35 +442,6 @@
     margin-bottom: 12px;
   }
 
-  .period-selector {
-    display: flex;
-    gap: 8px;
-    margin-bottom: 24px;
-    flex-wrap: wrap;
-  }
-
-  .period-btn {
-    padding: 8px 16px;
-    background: var(--bg-secondary);
-    border: 2px solid var(--border-color);
-    border-radius: 20px;
-    color: var(--text-secondary);
-    font-size: 14px;
-    cursor: pointer;
-    transition: all 0.2s;
-  }
-
-  .period-btn:hover {
-    border-color: var(--text-muted);
-    color: var(--text-primary);
-  }
-
-  .period-btn.active {
-    border-color: var(--text-primary);
-    background: var(--bg-tertiary);
-    color: var(--text-primary);
-  }
-
   .loading, .error {
     text-align: center;
     padding: 40px;
@@ -608,11 +579,6 @@
 
     .metric-value {
       font-size: 24px;
-    }
-
-    .period-btn {
-      padding: 6px 12px;
-      font-size: 13px;
     }
   }
 </style>

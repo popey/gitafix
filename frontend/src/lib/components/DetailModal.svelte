@@ -4,6 +4,8 @@
   import DOMPurify from 'dompurify';
   import { t } from '../i18n/index.js';
   import { favorites, blocks } from '../stores/favorites.js';
+  import { userId } from '../stores/user.js';
+  import { flagIssue } from '../api/client.js';
 
   export let issue;
   export let isOpen = false;
@@ -13,6 +15,19 @@
 
   // Menu state
   let showMenu = false;
+
+  // Flag modal state
+  let showFlagModal = false;
+  let flagReasons = {
+    wrong_language: false,
+    wrong_framework: false,
+    not_beginner: false,
+    stale: false,
+    not_open_source: false
+  };
+  let flagSubmitting = false;
+  let flagSuccess = false;
+  let flagError = false;
 
   // Configure marked for safe, minimal output
   marked.setOptions({
@@ -226,6 +241,51 @@
     showMenu = false;
   }
 
+  function openFlagModal() {
+    showMenu = false;
+    // Reset state
+    flagReasons = {
+      wrong_language: false,
+      wrong_framework: false,
+      not_beginner: false,
+      stale: false,
+      not_open_source: false
+    };
+    flagSubmitting = false;
+    flagSuccess = false;
+    flagError = false;
+    showFlagModal = true;
+  }
+
+  function closeFlagModal() {
+    showFlagModal = false;
+  }
+
+  $: selectedReasons = Object.entries(flagReasons)
+    .filter(([_, selected]) => selected)
+    .map(([reason, _]) => reason);
+
+  async function submitFlag() {
+    if (selectedReasons.length === 0 || !issue) return;
+
+    flagSubmitting = true;
+    flagError = false;
+
+    try {
+      await flagIssue($userId, issue.id, selectedReasons);
+      flagSuccess = true;
+      // Auto-close after success (give user time to see confirmation)
+      setTimeout(() => {
+        closeFlagModal();
+      }, 2500);
+    } catch (e) {
+      console.error('Failed to flag issue:', e);
+      flagError = true;
+    } finally {
+      flagSubmitting = false;
+    }
+  }
+
   $: if (isOpen) {
     document.body.style.overflow = 'hidden';
   } else {
@@ -297,6 +357,11 @@
                   <i class="fa-solid fa-ban"></i>
                   {$t('blocks.blockOrg')}
                 </button>
+                <div class="menu-divider"></div>
+                <button class="menu-item" on:click={openFlagModal}>
+                  <i class="fa-solid fa-flag"></i>
+                  {$t('flag.button')}
+                </button>
               </div>
             {/if}
           </div>
@@ -362,6 +427,65 @@
           </button>
         {/if}
       </div>
+
+      <!-- Flag Modal -->
+      {#if showFlagModal}
+        <!-- svelte-ignore a11y_click_events_have_key_events a11y_interactive_supports_focus -->
+        <div class="flag-modal-backdrop" on:click={closeFlagModal} role="dialog">
+          <!-- svelte-ignore a11y_click_events_have_key_events a11y_interactive_supports_focus -->
+          <div class="flag-modal" on:click|stopPropagation role="dialog">
+            <h3 class="flag-title">{$t('flag.title')}</h3>
+            <p class="flag-description">{$t('flag.description')}</p>
+
+            {#if flagSuccess}
+              <div class="flag-success">
+                <i class="fa-solid fa-check-circle"></i>
+                {$t('flag.success')}
+              </div>
+            {:else}
+              <div class="flag-reasons">
+                <label class="flag-reason">
+                  <input type="checkbox" bind:checked={flagReasons.wrong_language} />
+                  <span>{$t('flag.reasons.wrong_language')}</span>
+                </label>
+                <label class="flag-reason">
+                  <input type="checkbox" bind:checked={flagReasons.wrong_framework} />
+                  <span>{$t('flag.reasons.wrong_framework')}</span>
+                </label>
+                <label class="flag-reason">
+                  <input type="checkbox" bind:checked={flagReasons.not_beginner} />
+                  <span>{$t('flag.reasons.not_beginner')}</span>
+                </label>
+                <label class="flag-reason">
+                  <input type="checkbox" bind:checked={flagReasons.stale} />
+                  <span>{$t('flag.reasons.stale')}</span>
+                </label>
+                <label class="flag-reason">
+                  <input type="checkbox" bind:checked={flagReasons.not_open_source} />
+                  <span>{$t('flag.reasons.not_open_source')}</span>
+                </label>
+              </div>
+
+              {#if flagError}
+                <div class="flag-error">{$t('flag.error')}</div>
+              {/if}
+
+              <div class="flag-actions">
+                <button class="flag-btn cancel" on:click={closeFlagModal}>
+                  {$t('flag.cancel')}
+                </button>
+                <button
+                  class="flag-btn submit"
+                  on:click={submitFlag}
+                  disabled={selectedReasons.length === 0 || flagSubmitting}
+                >
+                  {flagSubmitting ? '...' : $t('flag.submit')}
+                </button>
+              </div>
+            {/if}
+          </div>
+        </div>
+      {/if}
     </div>
   </div>
 {/if}
@@ -828,6 +952,149 @@
   .action-btn.remove {
     background: var(--color-skip);
     color: white;
+  }
+
+  /* Flag Modal */
+  .flag-modal-backdrop {
+    position: absolute;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.6);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 300;
+    padding: 20px;
+  }
+
+  .flag-modal {
+    background: var(--bg-card);
+    border-radius: 12px;
+    padding: 24px;
+    max-width: 400px;
+    width: 100%;
+    box-shadow: 0 8px 32px var(--shadow-color);
+  }
+
+  .flag-title {
+    font-size: 20px;
+    font-weight: 600;
+    color: var(--text-primary);
+    margin: 0 0 8px 0;
+  }
+
+  .flag-description {
+    font-size: 14px;
+    color: var(--text-secondary);
+    margin: 0 0 20px 0;
+    line-height: 1.5;
+  }
+
+  .flag-reasons {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    margin-bottom: 20px;
+  }
+
+  .flag-reason {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    cursor: pointer;
+    padding: 10px 12px;
+    background: var(--bg-tertiary);
+    border-radius: 8px;
+    transition: background 0.15s;
+  }
+
+  .flag-reason:hover {
+    background: var(--bg-elevated);
+  }
+
+  .flag-reason input[type="checkbox"] {
+    width: 18px;
+    height: 18px;
+    cursor: pointer;
+    accent-color: var(--color-save);
+  }
+
+  .flag-reason:focus-within {
+    background: var(--bg-tertiary);
+  }
+
+  .flag-reason:has(input:checked) {
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-color);
+  }
+
+  .flag-reason:not(:has(input:checked)) {
+    border: 1px solid transparent;
+  }
+
+  .flag-reason span {
+    font-size: 15px;
+    color: var(--text-primary);
+  }
+
+  .flag-success {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    padding: 20px;
+    color: var(--color-save);
+    font-size: 16px;
+    font-weight: 500;
+  }
+
+  .flag-success i {
+    font-size: 24px;
+  }
+
+  .flag-error {
+    color: var(--color-skip-light);
+    font-size: 14px;
+    margin-bottom: 16px;
+    text-align: center;
+  }
+
+  .flag-actions {
+    display: flex;
+    gap: 12px;
+  }
+
+  .flag-btn {
+    flex: 1;
+    padding: 12px 16px;
+    border: none;
+    border-radius: 8px;
+    font-size: 15px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: opacity 0.15s;
+  }
+
+  .flag-btn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+
+  .flag-btn.cancel {
+    background: var(--bg-tertiary);
+    color: var(--text-secondary);
+  }
+
+  .flag-btn.cancel:hover:not(:disabled) {
+    background: var(--bg-elevated);
+  }
+
+  .flag-btn.submit {
+    background: var(--color-skip);
+    color: white;
+  }
+
+  .flag-btn.submit:hover:not(:disabled) {
+    opacity: 0.9;
   }
 
   @media (min-width: 640px) {

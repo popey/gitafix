@@ -238,6 +238,23 @@
     "confirmTitle": "Block {name}?",
     "confirmMessage": "You won't see any issues from this {type} again."
   },
+  "flag": {
+    "title": "Report Issue",
+    "description": "Help us improve by reporting why this issue shouldn't appear",
+    "button": "Report issue",
+    "reasons": {
+      "wrong_language": "Wrong language",
+      "wrong_framework": "Wrong framework",
+      "not_beginner": "Not beginner-friendly",
+      "stale": "Stale or abandoned",
+      "not_open_source": "Not open source"
+    },
+    "submit": "Submit Report",
+    "cancel": "Cancel",
+    "success": "Thanks for your feedback!",
+    "error": "Failed to submit report",
+    "selectAtLeastOne": "Select at least one reason"
+  },
   "profileTabs": {
     "settings": "Settings",
     "stats": "Stats"

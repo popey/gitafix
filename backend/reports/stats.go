@@ -40,6 +40,9 @@ type StatsReport struct {
 	// Language popularity
 	LanguageSaveRates []LanguageStats
 	UserLanguagePrefs map[string]int
+
+	// Admin-only: Flagged issues (not shown on public dashboard)
+	FlaggedIssues []FlaggedIssueStats
 }
 
 type IssueStats struct {
@@ -66,6 +69,15 @@ type LanguageStats struct {
 	Saves    int
 	Skips    int
 	SaveRate float64
+}
+
+// FlaggedIssueStats represents a flagged issue for admin reports
+type FlaggedIssueStats struct {
+	Title     string
+	Repo      string
+	URL       string
+	Reasons   string
+	FlagCount int
 }
 
 // GenerateReport creates a full stats report
@@ -285,6 +297,29 @@ func GenerateReport() (*StatsReport, error) {
 		}
 	}
 
+	// Flagged issues (admin-only, grouped by issue with aggregated reasons)
+	rows, err = database.DB.Query(`
+		SELECT
+			i.title,
+			i.repo,
+			i.url,
+			GROUP_CONCAT(f.reasons, ', ') as all_reasons,
+			COUNT(*) as flag_count
+		FROM issue_flags f
+		JOIN issues i ON f.issue_id = i.id
+		GROUP BY f.issue_id
+		ORDER BY flag_count DESC, f.created_at DESC
+		LIMIT 20
+	`)
+	if err == nil {
+		defer rows.Close()
+		for rows.Next() {
+			var stat FlaggedIssueStats
+			rows.Scan(&stat.Title, &stat.Repo, &stat.URL, &stat.Reasons, &stat.FlagCount)
+			report.FlaggedIssues = append(report.FlaggedIssues, stat)
+		}
+	}
+
 	return report, nil
 }
 
@@ -421,6 +456,20 @@ func (r *StatsReport) ToMarkdown() string {
 		sb.WriteString("|----------|-------|\n")
 		for lang, count := range r.UserLanguagePrefs {
 			sb.WriteString(fmt.Sprintf("| %s | %d |\n", lang, count))
+		}
+		sb.WriteString("\n")
+	}
+
+	// Flagged Issues (admin-only section)
+	if len(r.FlaggedIssues) > 0 {
+		sb.WriteString("## Flagged Issues (Admin Only)\n\n")
+		sb.WriteString("Issues reported by users as inappropriate or incorrectly categorized.\n\n")
+		sb.WriteString("| Issue | Repo | Flags | Reasons |\n")
+		sb.WriteString("|-------|------|-------|--------|\n")
+		for _, issue := range r.FlaggedIssues {
+			title := truncate(issue.Title, 40)
+			reasons := truncate(issue.Reasons, 50)
+			sb.WriteString(fmt.Sprintf("| [%s](%s) | %s | %d | %s |\n", title, issue.URL, issue.Repo, issue.FlagCount, reasons))
 		}
 		sb.WriteString("\n")
 	}

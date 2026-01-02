@@ -128,6 +128,9 @@ func main() {
 		r.Post("/blocks", handlers.AddBlock)
 		r.Delete("/blocks", handlers.RemoveBlock)
 
+		// Issue flags (user reports - admin-only visibility in reports)
+		r.Post("/issues/{issueID}/flag", handlers.FlagIssue)
+
 		// Admin endpoints (dev only)
 		r.Get("/admin/issues", handlers.GetAllIssues)
 		r.Get("/admin/issues/skipped", handlers.GetSkippedIssues)
