@@ -464,7 +464,7 @@
             on:click={() => toggleSkill(skill.id)}
           >
             <span class="option-icon">{skill.icon}</span>
-            <span class="option-label">{skill.label}</span>
+            <span class="option-label">{$t('skills.' + skill.id) || skill.label}</span>
           </button>
         {/each}
       </div>

@@ -396,5 +396,17 @@
     "loading": "Đang tải thống kê...",
     "error": "Không thể tải thống kê",
     "noData": "Không có dữ liệu cho khoảng thời gian này"
-  }
+  },
+  "skills": {
+  "code": "Sửa lỗi code",
+  "docs": "Tài liệu",
+  "testing": "Kiểm thử / QA",
+  "review": "Review code",
+  "triage": "Phân loại bug",
+  "design": "UI / Thiết kế",
+  "i18n": "Dịch thuật",
+  "a11y": "Khả năng tiếp cận",
+  "devops": "DevOps / CI",
+  "security": "Bảo mật"
+}
 }

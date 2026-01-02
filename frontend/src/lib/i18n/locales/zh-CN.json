@@ -396,5 +396,17 @@
     "loading": "正在加载统计数据...",
     "error": "加载统计数据失败",
     "noData": "此时间段暂无数据"
-  }
+  },
+  "skills": {
+  "code": "代码修复",
+  "docs": "文档",
+  "testing": "测试 / QA",
+  "review": "代码审查",
+  "triage": "Bug 分类",
+  "design": "UI / 设计",
+  "i18n": "翻译",
+  "a11y": "无障碍",
+  "devops": "DevOps / CI",
+  "security": "安全"
+}
 }

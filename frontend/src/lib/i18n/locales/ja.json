@@ -396,5 +396,17 @@
     "loading": "読込中...",
     "error": "エラー",
     "noData": "データなし"
-  }
+  },
+  "skills": {
+  "code": "コードの修正",
+  "docs": "ドキュメント",
+  "testing": "テスト / QA",
+  "review": "コードレビュー",
+  "triage": "バグトリアージ",
+  "design": "UI / デザイン",
+  "i18n": "翻訳",
+  "a11y": "アクセシビリティ",
+  "devops": "DevOps / CI",
+  "security": "セキュリティ"
+}
 }

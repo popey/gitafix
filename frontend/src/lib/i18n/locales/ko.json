@@ -396,5 +396,17 @@
     "loading": "로딩 중...",
     "error": "에러",
     "noData": "데이터 없음"
-  }
+  },
+  "skills": {
+  "code": "코드 수정",
+  "docs": "문서화",
+  "testing": "테스트 / QA",
+  "review": "코드 리뷰",
+  "triage": "버그 분류",
+  "design": "UI / 디자인",
+  "i18n": "번역",
+  "a11y": "접근성",
+  "devops": "DevOps / CI",
+  "security": "보안"
+}
 }

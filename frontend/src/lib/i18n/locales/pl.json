@@ -396,5 +396,17 @@
     "loading": "Ładowanie...",
     "error": "Błąd",
     "noData": "Brak danych"
-  }
+  },
+  "skills": {
+  "code": "Poprawki kodu",
+  "docs": "Dokumentacja",
+  "testing": "Testy / QA",
+  "review": "Przegląd kodu",
+  "triage": "Segregacja błędów",
+  "design": "UI / Projektowanie",
+  "i18n": "Tłumaczenia",
+  "a11y": "Dostępność",
+  "devops": "DevOps / CI",
+  "security": "Bezpieczeństwo"
+}
 }

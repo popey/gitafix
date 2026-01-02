@@ -396,5 +396,17 @@
     "loading": "Memuat...",
     "error": "Error",
     "noData": "Tidak ada data"
-  }
+  },
+  "skills": {
+  "code": "Perbaikan kode",
+  "docs": "Dokumentasi",
+  "testing": "Pengujian / QA",
+  "review": "Tinjauan kode",
+  "triage": "Triase bug",
+  "design": "UI / Desain",
+  "i18n": "Terjemahan",
+  "a11y": "Aksesibilitas",
+  "devops": "DevOps / CI",
+  "security": "Keamanan"
+}
 }

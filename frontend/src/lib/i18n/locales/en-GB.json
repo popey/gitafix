@@ -298,6 +298,18 @@
     "settings": "Settings",
     "stats": "Stats"
   },
+  "skills": {
+    "code": "Coding fixes",
+    "docs": "Documentation",
+    "testing": "Testing / QA",
+    "review": "Code review",
+    "triage": "Bug triage",
+    "design": "UI / Design",
+    "i18n": "Translations",
+    "a11y": "Accessibility",
+    "devops": "DevOps / CI",
+    "security": "Security"
+  },
   "humanLanguages": {
     "en": "English",
     "zh": "Chinese",

@@ -396,5 +396,17 @@
     "loading": "Statistiken werden geladen...",
     "error": "Statistiken konnten nicht geladen werden",
     "noData": "Keine Daten für diesen Zeitraum verfügbar"
-  }
+  },
+"skills": {
+  "code": "Programmcode-Fixes",
+  "docs": "Dokumentation",
+  "testing": "Tests / QS",
+  "review": "Code-Review",
+  "triage": "Bug-Triage",
+  "design": "UI / Design",
+  "i18n": "Übersetzungen",
+  "a11y": "Barrierefreiheit",
+  "devops": "DevOps / CI",
+  "security": "Sicherheit"
+}
 }

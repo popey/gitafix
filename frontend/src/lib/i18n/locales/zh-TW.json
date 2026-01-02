@@ -396,5 +396,17 @@
     "loading": "正在載入統計資料...",
     "error": "載入統計資料失敗",
     "noData": "此時間段暫無資料"
-  }
+  },
+  "skills": {
+  "code": "程式碼修復",
+  "docs": "文件",
+  "testing": "測試 / QA",
+  "review": "程式碼審查",
+  "triage": "Bug 分類",
+  "design": "UI / 設計",
+  "i18n": "翻譯",
+  "a11y": "無障礙",
+  "devops": "DevOps / CI",
+  "security": "安全"
+}
 }

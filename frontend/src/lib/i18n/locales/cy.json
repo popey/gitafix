@@ -396,5 +396,17 @@
     "loading": "Llwytho ystadegau...",
     "error": "Methu llwytho ystadegau",
     "noData": "Dim data ar gael"
-  }
+  },
+  "skills": {
+  "code": "Trwsio cod",
+  "docs": "Dogfennaeth",
+  "testing": "Profi / QA",
+  "review": "Adolygu cod",
+  "triage": "Trias gwallau",
+  "design": "UI / Dylunio",
+  "i18n": "Cyfieithiadau",
+  "a11y": "Hygyrchedd",
+  "devops": "DevOps / CI",
+  "security": "Diogelwch"
+}
 }
