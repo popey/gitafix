@@ -289,14 +289,16 @@
   {#if step === 0}
     <!-- Welcome screen -->
     <div class="step welcome-step">
-      <div class="locale-selector">
-        <select value={$locale} on:change={handleLocaleChange}>
-          {#each Object.entries(locales) as [code, name]}
-            <option value={code}>{name}</option>
-          {/each}
-        </select>
+      <div class="welcome-header">
+        <div class="welcome-icon">👋</div>
+        <div class="locale-selector">
+          <select value={$locale} on:change={handleLocaleChange}>
+            {#each Object.entries(locales) as [code, name]}
+              <option value={code}>{name}</option>
+            {/each}
+          </select>
+        </div>
       </div>
-      <div class="welcome-icon">👋</div>
       <h1>{$t('welcome.title')}</h1>
       <p class="subtitle">{$t('welcome.subtitle')}</p>
 
@@ -1091,11 +1093,21 @@
     color: var(--text-secondary);
   }
 
-  /* Locale selector in welcome step */
-  .locale-selector {
-    position: absolute;
-    top: 0;
-    right: 0;
+  /* Welcome screen styles */
+  .welcome-step {
+    text-align: center;
+  }
+
+  .welcome-header {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 16px;
+    margin-bottom: 16px;
+  }
+
+  .welcome-icon {
+    font-size: 56px;
   }
 
   .locale-selector select {
@@ -1120,17 +1132,6 @@
   .locale-selector select:focus {
     outline: none;
     border-color: var(--text-secondary);
-  }
-
-  /* Welcome screen styles */
-  .welcome-step {
-    text-align: center;
-    position: relative;
-  }
-
-  .welcome-icon {
-    font-size: 56px;
-    margin-bottom: 16px;
   }
 
   .welcome-content {
