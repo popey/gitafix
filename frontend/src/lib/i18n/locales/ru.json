@@ -245,13 +245,13 @@
   },
   "time": {
     "today": "сегодня",
-    "daysAgo": "{n} дней назад",
-    "dayAgo": "1 день назад",
-    "weeksAgo": "{n} недель назад",
-    "weekAgo": "1 неделю назад",
-    "monthsAgo": "{n} месяцев назад",
-    "monthAgo": "1 месяц назад",
-    "yearsAgo": "{n} лет назад",
+    "daysAgo": "{n} дн. назад",
+    "dayAgo": "1 дн. назад",
+    "weeksAgo": "{n} нед. назад",
+    "weekAgo": "1 нед. назад",
+    "monthsAgo": "{n} мес. назад",
+    "monthAgo": "1 мес. назад",
+    "yearsAgo": "{n} г. назад",
     "yearAgo": "1 год назад"
   },
   "favorites": {

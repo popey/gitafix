@@ -33,10 +33,10 @@
     "whatIs": "Was ist das?",
     "whatIsDesc": "'Git a Fix' hilft dir, einsteigerfreundliche Issues in Git-Repositories zu entdecken. Wische wie bei einer Dating-App, um eine Liste von Issues zu erstellen, die du bearbeiten möchtest.",
     "howItWorks": "So funktioniert's",
-    "swipeLeft": "Nach links wischen zum Überspringen",
-    "swipeRight": "Nach rechts wischen zum Speichern",
+    "swipeLeft": "Links wischen: Überspringen",
+    "swipeRight": "Rechts wischen: Speichern",
     "tapToRead": "Tippen für mehr Details",
-    "keyboard": "Oder Tastatur nutzen: ← überspringen, → speichern, ↑ Details",
+    "keyboard": "Oder Tastatur: ← überspringen, → speichern, ↑ Details",
     "getStarted": "Los geht's"
   },
   "onboarding": {
@@ -45,7 +45,7 @@
     "connectAccounts": "Konten verbinden (optional)",
     "whatEnjoy": "Was machst du gerne?",
     "selectContributions": "Wähle alle Arten von Beiträgen, die du leisten möchtest, um passende Issues zu finden",
-    "languagesKnow": "Welche Programmiersprachen kennst du?",
+    "languagesKnow": "Programmiersprachen?",
     "selectUpTo": "Wähle bis zu {max} Sprachen ({current}/{max})",
     "frameworks": "Frameworks?",
     "frameworksOptional": "Optional: wähle bis zu {max} pro Sprache",
@@ -81,7 +81,7 @@
     "tapToReadMore": "tippen für mehr"
   },
   "swipeCard": {
-    "skip": "SKIP",
+    "skip": "ÜBERSPRINGEN",
     "save": "SPEICHERN",
     "info": "INFO"
   },
@@ -133,10 +133,10 @@
     "loading": "Profil wird geladen...",
     "userInfo": "Benutzerinfo",
     "userId": "Benutzer-ID",
-    "appLanguage": "App Sprache",
-    "appLanguageHint": "Wählen Sie Ihre bevorzugte Sprache für die Benutzeroberfläche",
+    "appLanguage": "App-Sprache",
+    "appLanguageHint": "Wähle deine bevorzugte Sprache für die Benutzeroberfläche",
     "connectedAccounts": "Verbundene Konten",
-    "readingLanguages": "Leseprachen",
+    "readingLanguages": "Lesesprachen",
     "readingLanguagesHint": "Issues werden gefiltert, um nur diese Sprachen anzuzeigen",
     "programmingLanguages": "Programmiersprachen",
     "programmingLanguagesHint": "Issues in diesen Sprachen werden priorisiert",
@@ -170,12 +170,12 @@
     "resetCancel": "Abbrechen",
     "resetConfirm": "Ja, Konto zurücksetzen",
     "vibrancy": {
-      "any": "Alle",
+      "any": "Beliebig",
       "1": "1+ Sterne",
       "10": "10+ Sterne",
       "100": "100+ Sterne",
       "1000": "1.000+ Sterne",
-      "10000": "10.000+ Sterne"
+      "10000": "10,000+ Sterne"
     },
     "freshness": {
       "any": "Beliebiges Alter",
@@ -200,8 +200,8 @@
     "whatIs": "Was ist das?",
     "whatIsDesc": "'Git a Fix' ist wie Tinder für Git Issues. Wische durch einsteigerfreundliche Open-Source-Issues, um deinen ersten Beitrag zu finden.",
     "howItWorks": "So funktioniert's",
-    "swipeLeft": "Nach links wischen zum Überspringen",
-    "swipeRight": "Nach rechts wischen zum Speichern",
+    "swipeLeft": "Links wischen: Überspringen",
+    "swipeRight": "Rechts wischen: Speichern",
     "tapDetails": "Tippen für alle Details",
     "keyboard": "Tastaturkürzel",
     "keySkip": "Issue überspringen",
@@ -210,7 +210,7 @@
     "keyClose": "Details schließen",
     "keyboardNote": "In der Detailansicht springt Überspringen/Speichern zum nächsten Issue, sodass du mit Buttons statt Wischen navigieren kannst.",
     "whyContribute": "Warum zu Open Source beitragen?",
-    "whyLearn": "Arbeite an echten Projekten mit echten Nutzern",
+    "whyLearn": "Arbeite an echtem Code mit echten Nutzern",
     "whyPortfolio": "Zeige Arbeitgebern, dass du Code liefern kannst",
     "whyCommunity": "Vernetze dich mit Entwicklern weltweit",
     "whyImpact": "Dein Code hilft echten Menschen",

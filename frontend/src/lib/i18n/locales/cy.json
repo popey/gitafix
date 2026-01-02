@@ -1,18 +1,18 @@
 {
   "app": {
     "name": "Git a Fix",
-    "tagline": "Tinder ar gyfer Issue Git"
+    "tagline": "Tinder ar gyfer issues Git"
   },
   "nav": {
     "about": "Amdanom",
     "saved": "Issues wedi'u cadw",
     "profile": "Proffil",
     "toggleTheme": "Newid thema",
-    "switchToLight": "Newid i'r modd golau",
-    "switchToDark": "Newid i'r modd tywyll"
+    "switchToLight": "Modd golau",
+    "switchToDark": "Modd tywyll"
   },
   "common": {
-    "loading": "Yn llwytho...",
+    "loading": "Llwytho...",
     "retry": "Ceisio eto",
     "save": "Cadw",
     "skip": "Hepgor",
@@ -33,25 +33,25 @@
     "whatIs": "Beth yw hwn?",
     "whatIsDesc": "Mae 'Git a Fix' yn eich helpu i ddarganfod issues sy'n addas i ddechreuwyr mewn storfeydd Git. Swipiwch fel ap dêts i greu rhestr o issues yr hoffech eu datrys.",
     "howItWorks": "Sut mae'n gweithio",
-    "swipeLeft": "Swipiwch i'r chwith i hepgor",
-    "swipeRight": "Swipiwch i'r dde i gadw",
-    "tapToRead": "Tapiwch i ddarllen mwy",
-    "keyboard": "Neu defnyddiwch y bysellfwrdd: ← hepgor, → cadw, ↑ manylion",
+    "swipeLeft": "Chwith: Hepgor",
+    "swipeRight": "De: Cadw",
+    "tapToRead": "Tapiwch am fwy o fanylion",
+    "keyboard": "Neu'r bysellfwrdd: ← hepgor, → cadw, ↑ manylion",
     "getStarted": "Dechrau"
   },
   "onboarding": {
     "aboutYou": "Amdanoch chi",
-    "selectLanguages": "Dewiswch yr ieithoedd y gallwch eu darllen, fel y gallwn hidlo'r rhai na allwch",
+    "selectLanguages": "Dewiswch yr ieithoedd y gallwch eu darllen i hidlo'r gweddill",
     "connectAccounts": "Cysylltu cyfrifon (dewisol)",
     "whatEnjoy": "Beth ydych chi'n mwynhau ei wneud?",
-    "selectContributions": "Dewiswch bob math o gyfraniadau yr hoffech eu gwneud, i'n helpu i ddod o hyd i issues addas",
-    "languagesKnow": "Pa ieithoedd rhaglennu ydych chi'n eu hadnabod?",
+    "selectContributions": "Dewiswch fathau o gyfraniadau i'n helpu i ddod o hyd i issues addas",
+    "languagesKnow": "Ieithoedd rhaglennu?",
     "selectUpTo": "Dewiswch hyd at {max} iaith ({current}/{max})",
     "frameworks": "Fframweithiau?",
     "frameworksOptional": "Dewisol: dewiswch hyd at {max} fesul iaith",
     "noFrameworks": "Dim fframweithiau ar gael ar gyfer eich ieithoedd dewisol",
     "otherLanguage": "Iaith arall...",
-    "letsGo": "Gadewch i ni fynd!",
+    "letsGo": "I ffwrdd â ni!",
     "comingSoon": "Yn dod yn fuan:",
     "comingSoonPlatforms": "GitLab, Forgejo, Sourcehut",
     "github": {
@@ -74,8 +74,8 @@
     }
   },
   "cardStack": {
-    "loadingIssues": "Yn llwytho issues...",
-    "failedToLoad": "Methwyd â llwytho issues",
+    "loadingIssues": "Llwytho issues...",
+    "failedToLoad": "Methu llwytho issues",
     "noMoreIssues": "Dim mwy o issues i'w dangos!",
     "checkBackLater": "Dewch yn ôl yn hwyrach am issues newydd.",
     "tapToReadMore": "tapiwch i ddarllen mwy"
@@ -86,8 +86,8 @@
     "info": "MANYLION"
   },
   "swipeToast": {
-    "saved": "Wedi'i gadw:",
-    "skipped": "Wedi'i hepgor:"
+    "saved": "Cadwyd:",
+    "skipped": "Hepgorwyd:"
   },
   "issueList": {
     "title": {
@@ -111,8 +111,8 @@
     "empty": "Dim issues wedi'u cadw eto",
     "emptyHint": "Swipiwch i'r dde ar issues yr hoffech weithio arnynt",
     "viewOnGitHub": "Gweld ar GitHub",
-    "loading": "Yn llwytho issues wedi'u cadw...",
-    "failedToLoad": "Methwyd â llwytho issues wedi'u cadw",
+    "loading": "Llwytho issues wedi'u cadw...",
+    "failedToLoad": "Methu llwytho issues wedi'u cadw",
     "groupBy": "Grwpio yn ôl:",
     "groupDate": "Dyddiad cadw",
     "groupLanguage": "Iaith",
@@ -130,11 +130,11 @@
   },
   "profile": {
     "title": "Proffil",
-    "loading": "Yn llwytho proffil...",
+    "loading": "Llwytho proffil...",
     "userInfo": "Gwybodaeth Defnyddiwr",
     "userId": "ID Defnyddiwr",
     "appLanguage": "Iaith y Rhaglen",
-    "appLanguageHint": "Dewiswch eich iaith dargedig ar gyfer y rhyngwyneb",
+    "appLanguageHint": "Dewiswch eich hoff iaith ar gyfer y rhyngwyneb",
     "connectedAccounts": "Cyfrifon wedi'u Cysylltu",
     "readingLanguages": "Ieithoedd Darllen",
     "readingLanguagesHint": "Bydd issues yn cael eu hidlo i ddangos yr ieithoedd hyn yn unig",
@@ -147,7 +147,7 @@
     "addFramework": "Ychwanegu fframwaith (e.e., Django, React)",
     "noFrameworks": "Dim fframweithiau wedi'u dewis",
     "issueFilters": "Hidlyddion Issues",
-    "issueFiltersHint": "Hidlo issues yn ôl poblogrwydd y prosiect ac amser",
+    "issueFiltersHint": "Hidlo issues yn ôl poblogrwydd ac amser",
     "githubStars": "Sêr GitHub",
     "issueFreshness": "Oedran Issue",
     "swipeStats": "Ystadegau Swipio",
@@ -160,7 +160,7 @@
     "matchFilters": "Yn cyfateb i'ch hidlyddion",
     "totalInDatabase": "Cyfanswm yn y gronfa ddata",
     "resetAccount": "Ailosod Cyfrif",
-    "resetAccountHint": "Bydd hyn yn ailosod eich cyfrif ac yn dechrau o'r newydd gyda'r cyflwyniad. Bydd eich swipiau blaenorol yn cael eu hanghofio.",
+    "resetAccountHint": "Bydd hyn yn ailosod eich cyfrif ac yn dechrau o'r newydd. Bydd eich swipiau blaenorol yn cael eu hanghofio.",
     "resetConfirmTitle": "Ailosod Cyfrif?",
     "resetConfirmMessage": "Bydd hyn yn ailosod eich cyfrif a byddwch yn dechrau o'r newydd gyda:",
     "resetConfirmNewId": "ID anhysbys newydd",
@@ -170,7 +170,7 @@
     "resetCancel": "Canslo",
     "resetConfirm": "Ie, Ailosod Cyfrif",
     "vibrancy": {
-      "any": "Unrhyw",
+      "any": "Unrhyw nifer",
       "1": "1+ seren",
       "10": "10+ seren",
       "100": "100+ seren",
@@ -185,11 +185,11 @@
       "year": "Eleni"
     },
     "validation": {
-      "languageTooLong": "Enw iaith yn rhy hir (uchafswm 50 nod)",
-      "unknownLanguage": "Iaith anhysbys \"{input}\". Gwiriwch y sillafu neu ddefnyddio'r union enw o GitHub.",
+      "languageTooLong": "Enw iaith rhy hir (uchafswm 50 nod)",
+      "unknownLanguage": "Iaith anhysbys \"{input}\". Gwiriwch y sillafu neu ddefnyddio'r enw o GitHub.",
       "unknownLanguageDidYouMean": "Iaith anhysbys \"{input}\". Oeddech chi'n golygu \"{suggestion}\"?",
       "languageAlreadyAdded": "Iaith eisoes wedi'i hychwanegu",
-      "frameworkTooLong": "Enw fframwaith yn rhy hir (uchafswm 100 nod)",
+      "frameworkTooLong": "Enw fframwaith rhy hir (uchafswm 100 nod)",
       "unknownFramework": "Fframwaith anhysbys \"{input}\". Gwiriwch y sillafu neu geisio enw cyffredin.",
       "unknownFrameworkDidYouMean": "Fframwaith anhysbys \"{input}\". Oeddech chi'n golygu \"{suggestion}\"?",
       "frameworkAlreadyAdded": "Fframwaith eisoes wedi'i ychwanegu"
@@ -200,15 +200,15 @@
     "whatIs": "Beth yw hwn?",
     "whatIsDesc": "Mae 'Git a Fix' fel Tinder ar gyfer issues Git. Swipiwch drwy issues cod agored sy'n addas i ddechreuwyr i ddod o hyd i'ch cyfraniad cyntaf.",
     "howItWorks": "Sut mae'n gweithio",
-    "swipeLeft": "Swipiwch i'r chwith i hepgor",
-    "swipeRight": "Swipiwch i'r dde i gadw",
-    "tapDetails": "Tapiwch i weld y manylion llawn",
+    "swipeLeft": "Chwith: Hepgor",
+    "swipeRight": "De: Cadw",
+    "tapDetails": "Tapiwch am y manylion llawn",
     "keyboard": "Llwybrau byr bysellfwrdd",
     "keySkip": "Hepgor issue",
     "keySave": "Cadw issue",
     "keyDetails": "Agor manylion",
     "keyClose": "Cau manylion",
-    "keyboardNote": "Yn y golygfa fanylion, mae Hepgor/Cadw yn symud ymlaen i'r issue nesaf fel y gallwch lywio gyda botymau yn lle swipio.",
+    "keyboardNote": "Yn y golygfa fanylion, mae Hepgor/Cadw yn symud ymlaen i'r issue nesaf fel y gallwch lywio gyda botymau.",
     "whyContribute": "Pam cyfrannu at god agored?",
     "whyLearn": "Gweithio ar god go iawn gyda defnyddwyr go iawn",
     "whyPortfolio": "Dangos i gyflogwyr eich bod yn gallu cyflawni cod",
@@ -224,14 +224,14 @@
     "filtering": "Hidlo issues",
     "filteringDesc": "Ewch i'r dudalen Proffil i addasu pa issues rydych yn eu gweld:",
     "filterSize": "Hidlo yn ôl poblogrwydd storfa (100+, 1k+, 10k+ seren)",
-    "filterFreshness": "Gweld issues diweddar yn unig (yr wythnos hon, mis, chwarter, blwyddyn)",
+    "filterFreshness": "Gweld issues diweddar yn unig (wythnos, mis, chwarter, blwyddyn)",
     "filterLangs": "Ychwanegu neu ddileu ieithoedd rydych yn gweithio gyda nhw",
     "filterReading": "Hidlo yn ôl iaith ddynol (Cymraeg, Saesneg, ayyb.)",
-    "filterNote": "Mae pob gosodiad yn cael ei gadw'n awtomatig wrth ei newid. Mae ystadegau'r Pwll Issues yn diweddaru ar unwaith i ddangos faint o issues sy'n cyfateb i'ch hidlyddion. Mae hidlyddion llymach yn golygu llai o issues i'w swipio.",
+    "filterNote": "Mae pob gosodiad yn cael ei gadw'n awtomatig. Mae ystadegau'r Pwll Issues yn diweddaru ar unwaith. Mae hidlyddion llymach yn golygu llai o issues.",
     "favoritesBlocks": "Ffefrynnau a Rhwystrau",
     "favoritesBlocksDesc": "Addaswch pa issues rydych yn eu gweld:",
-    "favoritesExplain": "Tapiwch yr eicon calon yn y golygfa fanylion i ychwanegu storfa at eich ffefrynnau. Mae storfeydd/sefydliadau ffefryn yn cael eu blaenoriaethu yn yr algorithm.",
-    "blocksExplain": "Defnyddiwch y ddewislen (⋮) i rwystro storfeydd neu sefydliadau nad ydych byth am eu gweld.",
+    "favoritesExplain": "Tapiwch yr eicon calon i ychwanegu storfa at eich ffefrynnau. Mae storfeydd ffefryn yn cael eu blaenoriaethu.",
+    "blocksExplain": "Defnyddiwch y ddewislen (⋮) i rwystro storfeydd nad ydych byth am eu gweld.",
     "manageFavoritesBlocks": "Rheolwch eich ffefrynnau a'ch rhwystrau o'r dudalen Proffil.",
     "yourData": "Eich data",
     "yourDataDesc": "Mae Git a Fix yn storio data sylfaenol i ddarparu argymhellion:",
@@ -239,9 +239,9 @@
     "dataPrefs": "Ieithoedd a fframweithiau rydych wedi'u dewis",
     "dataHistory": "Pa issues rydych wedi'u hepgor neu eu cadw",
     "dataGithub": "Dim ond os dewiswch ei ychwanegu",
-    "dataNote": "Nid ydym yn storio eich cyfeiriad IP, gwybodaeth porwr, nac e-bost. Ewch i'r dudalen Proffil i weld eich ystadegau, archwilio'ch data, neu ailosod eich cyfrif.",
+    "dataNote": "Nid ydym yn storio eich cyfeiriad IP na'ch e-bost. Ewch i'r dudalen Proffil i weld eich ystadegau neu ailosod eich cyfrif.",
     "credits": "Adeiladwyd gyda Svelte + Go.",
-    "creditsSource": "Issues wedi'u cyrchu o API cyhoeddus GitHub."
+    "creditsSource": "Issues o API cyhoeddus GitHub."
   },
   "time": {
     "today": "heddiw",
@@ -256,12 +256,12 @@
   },
   "favorites": {
     "title": "Ffefrynnau",
-    "favoriteRepo": "Ychwanegu storfa at ffefrynnau",
+    "favoriteRepo": "Ychwanegu at ffefrynnau",
     "unfavoriteRepo": "Tynnu o ffefrynnau",
     "favoriteOrg": "Ychwanegu sefydliad at ffefrynnau",
     "unfavoriteOrg": "Tynnu sefydliad o ffefrynnau",
     "empty": "Dim ffefrynnau eto",
-    "emptyHint": "Ychwanegwch storfeydd neu sefydliadau rydych am eu gweld yn amlach at eich ffefrynnau",
+    "emptyHint": "Ychwanegwch storfeydd rydych am eu gweld yn amlach at eich ffefrynnau",
     "repos": "Storfeydd Ffefryn",
     "orgs": "Sefydliadau Ffefryn"
   },
@@ -271,7 +271,7 @@
     "blockOrg": "Rhwystro'r sefydliad hwn",
     "unblock": "Dad-rwystro",
     "empty": "Dim byd wedi'i rwystro",
-    "emptyHint": "Rhwystrwch storfeydd neu sefydliadau nad ydych byth am eu gweld",
+    "emptyHint": "Rhwystrwch storfeydd nad ydych byth am eu gweld",
     "repos": "Storfeydd wedi'u Rhwystro",
     "orgs": "Sefydliadau wedi'u Rhwystro",
     "confirmTitle": "Rhwystro {name}?",
@@ -279,19 +279,19 @@
   },
   "flag": {
     "title": "Adrodd Issue",
-    "description": "Helpwch ni i wella drwy adrodd pam na ddylai'r issue hwn ymddangos",
+    "description": "Helpwch ni i wella drwy adrodd pam na ddylai hwn ymddangos",
     "button": "Adrodd issue",
     "reasons": {
       "wrong_language": "Iaith anghywir",
       "wrong_framework": "Fframwaith anghywir",
       "not_beginner": "Ddim yn addas i ddechreuwyr",
-      "stale": "Wedi'i adael neu'n anweithgar",
+      "stale": "Wedi'i adael/anweithgar",
       "not_open_source": "Ddim yn god agored"
     },
     "submit": "Cyflwyno Adroddiad",
     "cancel": "Canslo",
     "success": "Diolch am eich adborth!",
-    "error": "Methwyd ag anfon yr adroddiad",
+    "error": "Methu anfon yr adroddiad",
     "selectAtLeastOne": "Dewiswch o leiaf un rheswm"
   },
   "profileTabs": {
@@ -393,8 +393,8 @@
     "skips": "Hepgorwyd",
     "swipes": "Swipiau",
     "userId": "ID Defnyddiwr",
-    "loading": "Yn llwytho ystadegau...",
-    "error": "Methwyd â llwytho ystadegau",
-    "noData": "Dim data ar gael ar gyfer y cyfnod hwn"
+    "loading": "Llwytho ystadegau...",
+    "error": "Methu llwytho ystadegau",
+    "noData": "Dim data ar gael"
   }
 }

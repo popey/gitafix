@@ -83,8 +83,8 @@
   "swipeCard": {
     "skip": "BỎ QUA",
     "save": "LƯU",
-    "info": "INFO"
-  },
+    "info": "THÔNG TIN"
+},
   "swipeToast": {
     "saved": "Đã lưu:",
     "skipped": "Đã bỏ qua:"

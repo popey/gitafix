@@ -245,15 +245,15 @@
   },
   "time": {
     "today": "сьогодні",
-    "daysAgo": "{n} днів тому",
-    "dayAgo": "1 день тому",
-    "weeksAgo": "{n} тижнів тому",
-    "weekAgo": "1 тиждень тому",
-    "monthsAgo": "{n} місяців тому",
-    "monthAgo": "1 місяць тому",
-    "yearsAgo": "{n} років тому",
+    "daysAgo": "{n} дн. тому",
+    "dayAgo": "1 дн. тому",
+    "weeksAgo": "{n} тиж. тому",
+    "weekAgo": "1 тиж. тому",
+    "monthsAgo": "{n} міс. тому",
+    "monthAgo": "1 міс. тому",
+    "yearsAgo": "{n} р. тому",
     "yearAgo": "1 рік тому"
-  },
+},
   "favorites": {
     "title": "Обране",
     "favoriteRepo": "Додати репозиторій в обране",

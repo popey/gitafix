@@ -1,15 +1,15 @@
 {
   "app": {
     "name": "Git a Fix",
-    "tagline": "Git Issue 配對神器"
+    "tagline": "Git Issue 版匹配应用"
   },
   "nav": {
     "about": "關於",
     "saved": "已儲存的 Issue",
     "profile": "個人資料",
     "toggleTheme": "切換主題",
-    "switchToLight": "切換至淺色模式",
-    "switchToDark": "切換至深色模式"
+    "switchToLight": "浅色模式",
+    "switchToDark": "深色模式"
   },
   "common": {
     "loading": "載入中...",
