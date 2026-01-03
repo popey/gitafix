@@ -196,6 +196,14 @@ func GetIssues(w http.ResponseWriter, r *http.Request) {
 					-- Boost favorite orgs by +2
 					WHEN EXISTS (SELECT 1 FROM user_favorites uf WHERE uf.user_id = ? AND uf.item_type = 'org' AND i.repo LIKE (uf.item_name || '/%')) THEN 2
 					ELSE 0
+				END +
+				CASE
+					-- Penalize issues with low save rate (5+ swipes, <15% saves)
+					WHEN (SELECT COUNT(*) FROM swipe_history sh WHERE sh.issue_id = i.id) >= 5
+						AND (SELECT COUNT(*) FROM swipe_history sh WHERE sh.issue_id = i.id AND sh.direction = 'right') * 1.0
+							/ (SELECT COUNT(*) FROM swipe_history sh WHERE sh.issue_id = i.id) < 0.15
+					THEN -1
+					ELSE 0
 				END) as priority_score
 			FROM issues i
 			WHERE LOWER(i.language) IN (` + progLangPlaceholders + `)
@@ -261,6 +269,14 @@ func GetIssues(w http.ResponseWriter, r *http.Request) {
 				CASE
 					-- Boost favorite orgs by +2
 					WHEN EXISTS (SELECT 1 FROM user_favorites uf WHERE uf.user_id = ? AND uf.item_type = 'org' AND i.repo LIKE (uf.item_name || '/%')) THEN 2
+					ELSE 0
+				END +
+				CASE
+					-- Penalize issues with low save rate (5+ swipes, <15% saves)
+					WHEN (SELECT COUNT(*) FROM swipe_history sh WHERE sh.issue_id = i.id) >= 5
+						AND (SELECT COUNT(*) FROM swipe_history sh WHERE sh.issue_id = i.id AND sh.direction = 'right') * 1.0
+							/ (SELECT COUNT(*) FROM swipe_history sh WHERE sh.issue_id = i.id) < 0.15
+					THEN -1
 					ELSE 0
 				END) as priority_score
 			FROM issues i
