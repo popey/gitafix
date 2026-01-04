@@ -123,6 +123,8 @@ func validateIssues() {
 
 	closedCount := 0
 	checkedCount := 0
+	rateLimitHits := 0
+	backoffDelay := 1 * time.Second // Start with 1 second between requests
 
 	for _, issue := range issues {
 		// Extract issue number from URL
@@ -135,12 +137,31 @@ func validateIssues() {
 		// Check issue state via GitHub API
 		state, err := checkIssueState(client, token, issue.repo, issueNumber)
 		if err != nil {
+			if err == ErrRateLimited {
+				rateLimitHits++
+				// Exponential backoff: double the delay on each rate limit hit
+				backoffDelay = backoffDelay * 2
+				if backoffDelay > 5*time.Minute {
+					backoffDelay = 5 * time.Minute // Cap at 5 minutes
+				}
+				log.Printf("Rate limited! Backing off for %v (hit #%d)", backoffDelay, rateLimitHits)
+				time.Sleep(backoffDelay)
+
+				// If we've hit rate limits 3+ times, abort this validation run
+				if rateLimitHits >= 3 {
+					log.Printf("Too many rate limit hits (%d), aborting validation run", rateLimitHits)
+					break
+				}
+				continue
+			}
 			log.Printf("Error checking issue %d: %v", issue.id, err)
 			// Still update last_checked_at to avoid hammering failed issues
 			database.DB.Exec(`UPDATE issues SET last_checked_at = ? WHERE id = ?`, time.Now(), issue.id)
 			continue
 		}
 
+		// Successful request - reset backoff to base rate
+		backoffDelay = 1 * time.Second
 		checkedCount++
 
 		if state.State == "closed" {
@@ -158,11 +179,13 @@ func validateIssues() {
 			database.DB.Exec(`UPDATE issues SET last_checked_at = ? WHERE id = ?`, time.Now(), issue.id)
 		}
 
-		// Rate limit: ~100ms between requests to stay well under limits
-		time.Sleep(100 * time.Millisecond)
+		// Rate limit: 1 second between requests to stay well under limits
+		// GitHub allows 5000 requests/hour with token = ~1.4/sec
+		// Being conservative to leave room for other API usage
+		time.Sleep(1 * time.Second)
 	}
 
-	log.Printf("Validation complete: checked %d issues, found %d closed", checkedCount, closedCount)
+	log.Printf("Validation complete: checked %d issues, found %d closed, rate limit hits: %d", checkedCount, closedCount, rateLimitHits)
 
 	// Log rate limit status after validation batch
 	LogRateLimits("Issue Validation")
@@ -236,6 +259,10 @@ func checkIssueState(client *http.Client, token, repo, issueNumber string) (*Iss
 	if resp.StatusCode == 404 {
 		// Issue was deleted or repo is private now
 		return &IssueState{State: "closed"}, nil
+	}
+
+	if resp.StatusCode == 403 || resp.StatusCode == 429 {
+		return nil, ErrRateLimited
 	}
 
 	if resp.StatusCode != 200 {
