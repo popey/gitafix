@@ -48,10 +48,9 @@ func StartWorkers(validateInterval, fetchInterval time.Duration) {
 	log.Printf("Issue fetch worker started (interval: %v)", fetchInterval)
 }
 
-// StartValidationWorker starts a background goroutine that periodically validates issues
-// Deprecated: Use StartWorkers instead
-func StartValidationWorker(interval time.Duration) {
-	StartWorkers(interval, 6*time.Hour)
+// Keep a margin for interactive requests until GitHub resets the quota.
+func lowBudget(limit *RateLimitInfo) bool {
+	return limit != nil && limit.Reset.After(time.Now()) && limit.Remaining <= max(2, limit.Limit/10)
 }
 
 // fetchNewIssues fetches fresh issues from GitHub to replenish the pool
@@ -74,6 +73,23 @@ func fetchNewIssues() {
 	log.Printf("Issue fetch complete: %d open issues (added %d new)", after, after-before)
 }
 
+const validationQueue = `
+ WITH recent AS (
+   SELECT id FROM issues
+   WHERE state='open' AND created_at>=datetime('now','-30 days')
+    AND COALESCE(last_checked_at,fetched_at)<datetime('now','-24 hours')
+   ORDER BY COALESCE(last_checked_at,fetched_at) LIMIT 50
+ ), oldest AS (
+   SELECT id FROM issues WHERE state='open'
+    AND COALESCE(last_checked_at,fetched_at)<datetime('now','-24 hours')
+    AND id NOT IN (SELECT id FROM recent)
+   ORDER BY COALESCE(last_checked_at,fetched_at) LIMIT 100
+ )
+ SELECT id,repo,url FROM issues WHERE id IN (SELECT id FROM recent)
+ UNION ALL
+ SELECT id,repo,url FROM issues WHERE id IN (SELECT id FROM oldest)
+ LIMIT 100`
+
 // validateIssues checks a batch of issues and updates their state
 func validateIssues() {
 	log.Println("Starting issue validation run...")
@@ -81,15 +97,9 @@ func validateIssues() {
 	// First, delete issues that have been closed for more than 24 hours
 	deleteOldClosedIssues()
 
-	// Get issues to validate (prioritize oldest checked first)
-	// Limit to 50 per run to stay within rate limits
-	rows, err := database.DB.Query(`
-		SELECT id, repo, url
-		FROM issues
-		WHERE state = 'open'
-		ORDER BY COALESCE(last_checked_at, '1970-01-01') ASC
-		LIMIT 50
-	`)
+	// Split the quota between the default 30-day feed and older issues.
+	// The oldest-check queue prevents popular languages starving the rest.
+	rows, err := database.DB.Query(validationQueue)
 	if err != nil {
 		log.Printf("Error fetching issues to validate: %v", err)
 		return
@@ -127,6 +137,10 @@ func validateIssues() {
 	backoffDelay := 1 * time.Second // Start with 1 second between requests
 
 	for _, issue := range issues {
+		if lowBudget(lastCoreRateLimit.Load()) {
+			log.Println("Pausing validation to preserve GitHub quota")
+			break
+		}
 		// Extract issue number from URL
 		// Format: https://github.com/owner/repo/issues/123
 		issueNumber := extractIssueNumber(issue.url)
@@ -155,8 +169,8 @@ func validateIssues() {
 				continue
 			}
 			log.Printf("Error checking issue %d: %v", issue.id, err)
-			// Still update last_checked_at to avoid hammering failed issues
-			database.DB.Exec(`UPDATE issues SET last_checked_at = ? WHERE id = ?`, time.Now(), issue.id)
+			// Avoid marking errors as fresh or spinning on a failed upstream.
+			time.Sleep(time.Second)
 			continue
 		}
 
@@ -185,6 +199,11 @@ func validateIssues() {
 		time.Sleep(1 * time.Second)
 	}
 
+	if checkedCount > 0 {
+		if _, err := database.DB.Exec("INSERT OR REPLACE INTO worker_status(name,last_success) VALUES('validation',CURRENT_TIMESTAMP)"); err != nil {
+			log.Printf("Could not record validation: %v", err)
+		}
+	}
 	log.Printf("Validation complete: checked %d issues, found %d closed, rate limit hits: %d", checkedCount, closedCount, rateLimitHits)
 
 	// Log rate limit status after validation batch
@@ -195,23 +214,13 @@ func validateIssues() {
 func deleteOldClosedIssues() {
 	cutoff := time.Now().Add(-24 * time.Hour)
 
-	// First, delete related records that reference these issues (foreign key constraint)
-	database.DB.Exec(`
-		DELETE FROM saved_issues WHERE issue_id IN (
-			SELECT id FROM issues WHERE state = 'closed' AND closed_at < ?
-		)
-	`, cutoff)
-
-	database.DB.Exec(`
-		DELETE FROM swipe_history WHERE issue_id IN (
-			SELECT id FROM issues WHERE state = 'closed' AND closed_at < ?
-		)
-	`, cutoff)
-
-	// Now delete the issues themselves
+	// Keep user history, saved items and reports intact.
 	result, err := database.DB.Exec(`
-		DELETE FROM issues WHERE state = 'closed' AND closed_at < ?
-	`, cutoff)
+   DELETE FROM issues WHERE state='closed' AND closed_at < ?
+   AND NOT EXISTS (SELECT 1 FROM saved_issues WHERE issue_id=issues.id)
+   AND NOT EXISTS (SELECT 1 FROM swipe_history WHERE issue_id=issues.id)
+   AND NOT EXISTS (SELECT 1 FROM issue_flags WHERE issue_id=issues.id)
+ `, cutoff)
 	if err != nil {
 		log.Printf("Error deleting old closed issues: %v", err)
 		return
@@ -258,7 +267,7 @@ func checkIssueState(client *http.Client, token, repo, issueNumber string) (*Iss
 
 	if resp.StatusCode == 404 {
 		// Issue was deleted or repo is private now
-		return &IssueState{State: "closed"}, nil
+		return &IssueState{State: "closed", ClosedAt: time.Now().UTC()}, nil
 	}
 
 	if resp.StatusCode == 403 || resp.StatusCode == 429 {

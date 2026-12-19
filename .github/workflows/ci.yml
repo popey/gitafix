@@ -39,14 +39,10 @@ jobs:
       - run: go mod verify
       - run: go vet ./...
       - run: go test -race -shuffle=on -cover ./...
-      - name: Report Go advisories
+      - name: Check Go advisories
         run: |
           go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
-          govulncheck ./... || {
-            status=$?
-            if [ "$status" -ne 3 ]; then exit "$status"; fi
-            echo "::warning::govulncheck found affected symbols. See the scan above."
-          }
+          govulncheck ./...
 
   frontend:
     runs-on: ubuntu-latest
@@ -74,13 +70,28 @@ jobs:
           command -v sqlite3 || (sudo apt-get update && sudo apt-get install -y sqlite3)
           npx playwright install --with-deps chromium
       - run: npm run test:browser
-      - name: Report npm advisories
+      - run: npm audit --audit-level=high
+
+  containers:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: command -v sqlite3 || (sudo apt-get update && sudo apt-get install -y sqlite3)
+      - run: docker compose build
+      - run: sh scripts/smoke.sh
+      - name: Scan release images for high and critical vulnerabilities
         run: |
-          npm audit --json > "$RUNNER_TEMP/audit.json" || {
-            jq -e '.metadata.vulnerabilities.total > 0' "$RUNNER_TEMP/audit.json" > /dev/null
-            echo "::warning::npm audit found vulnerable dependencies. See the summary below."
-          }
-          jq '.metadata.vulnerabilities, (.vulnerabilities | map_values(.severity))' "$RUNNER_TEMP/audit.json"
+          mkdir -p "$RUNNER_TEMP/trivy"
+          for service in backend frontend; do
+            docker image save -o "$RUNNER_TEMP/$service.tar" "gitafix-$service:local"
+            docker run --rm -v "$RUNNER_TEMP/$service.tar:/image.tar:ro" \
+              -v "$RUNNER_TEMP/trivy:/root/.cache/trivy" \
+              aquasec/trivy:0.70.0@sha256:be1190afcb28352bfddc4ddeb71470835d16462af68d310f9f4bca710961a41e \
+              image --no-progress --scanners vuln --severity HIGH,CRITICAL --exit-code 1 --input /image.tar
+          done
 
   secrets:
     runs-on: ubuntu-latest

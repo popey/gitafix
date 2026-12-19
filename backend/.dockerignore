@@ -1,0 +1,13 @@
+*
+!*.go
+!go.mod
+!go.sum
+!config/*.go
+!database/*.go
+!github/*.go
+!handlers/*.go
+!middleware/*.go
+!models/*.go
+!reports/*.go
+**/*_test.go
+*_test.go

@@ -52,10 +52,47 @@ The backend fetches public issues in the background on first run.
 
 ### Docker
 
-`docker compose up --build` uses [docker-compose.yml](docker-compose.yml).
-The frontend listens on host port 8088. Route /api to the backend on port
-5015 through a same-origin proxy. The backend reads config.json and stores
-SQLite data and reports under data/. Keep this directory private.
+Use a recent Docker Engine and Compose v2 with health check start intervals.
+From the repository root, create a private data directory writable by the
+backend user and run the stack.
+
+```sh
+mkdir -p data
+chmod 700 data
+APP_UID=$(id -u) APP_GID=$(id -g) docker compose up -d --build --wait
+```
+
+Open http://127.0.0.1:8088. The frontend proxies /api to the backend.
+Both published ports default to loopback. For deployment, serve the site
+over HTTPS, set `BIND_IP` to a private interface if necessary and limit
+inbound access to the reverse proxy. If it routes /api directly to port
+5015, have it overwrite X-Real-IP and set `TRUSTED_PROXY_IP` to its exact
+source IP. Only trust verified client addresses from upstream proxies.
+Keep the environment file private. Set `APP_UID` and `APP_GID` to an
+unprivileged account with access to `DATA_DIR` (defaults to ./data).
+
+### Operations
+
+- Check the images with `docker compose build && sh scripts/smoke.sh`.
+  This needs sqlite3, curl and two free loopback ports (15015 and 18088).
+- Monitor /api/health and Docker health status. Check the validation worker
+  independently with `sqlite3 -readonly data/gitafix.db 'SELECT * FROM worker_status'`.
+  A successful batch updates its UTC timestamp. When eligible issues exist,
+  investigate stale timestamps in backend logs and check the GitHub quota.
+  Every ten minutes the worker checks up to 100 issues, splitting capacity
+  between recent and older issues. Fresh searches run every six hours.
+  Hourly reports reuse 31 daily slots.
+- Schedule `scripts/backup.sh data/gitafix.db /private/path/to/backups`
+  daily. It checks integrity and foreign keys before rotating snapshots
+  after 14 days. Keep an encrypted copy off-host and test restores periodically.
+- Before upgrades, record the current image tags, Compose configuration and
+  data path. Stop writes, take a final snapshot and restore it to a new private
+  directory with `sqlite3 new/gitafix.db ".restore /path/to/snapshot.db"`.
+  Verify integrity and account, save and issue counts. Start both new images
+  against the copy with `RELEASE_TAG` and `DATA_DIR` set. Check the site,
+  API and logs before resuming writes. To roll back, stop the new stack and
+  start the previous configuration, images and original database together.
+  Preserve and reconcile any newer writes before switching back.
 
 ### GitHub access
 

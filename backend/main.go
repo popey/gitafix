@@ -76,8 +76,8 @@ func main() {
 			}
 		}()
 
-		// Start background issue validation worker (every 30 minutes)
-		github.StartValidationWorker(30 * time.Minute)
+		// Start background issue validation worker (every 10 minutes)
+		github.StartWorkers(10*time.Minute, 6*time.Hour)
 
 		// Start hourly stats report generator
 		dataDir := filepath.Dir(dbPath)

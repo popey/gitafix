@@ -482,17 +482,20 @@ func WriteReportToFile(dataDir string) error {
 
 	// Ensure reports directory exists
 	reportsDir := filepath.Join(dataDir, "reports")
-	if err := os.MkdirAll(reportsDir, 0755); err != nil {
+	if err := os.MkdirAll(reportsDir, 0700); err != nil {
 		return fmt.Errorf("failed to create reports directory: %w", err)
 	}
 
-	// Write timestamped stats file
-	timestamp := time.Now().Format("2006-01-02-15-04")
-	statsPath := filepath.Join(reportsDir, timestamp+"-stats.md")
-	if err := os.WriteFile(statsPath, []byte(report.ToMarkdown()), 0644); err != nil {
+	// Refresh one private snapshot per day of the month (at most 31 files).
+	timestamp := time.Now().UTC().Format("02")
+	statsPath := filepath.Join(reportsDir, "day-"+timestamp+"-stats.md")
+	if err := os.WriteFile(statsPath+".tmp", []byte(report.ToMarkdown()), 0600); err != nil {
 		return fmt.Errorf("failed to write stats file: %w", err)
 	}
 
+	if err := os.Rename(statsPath+".tmp", statsPath); err != nil {
+		return err
+	}
 	log.Printf("Stats report written to %s", statsPath)
 	return nil
 }

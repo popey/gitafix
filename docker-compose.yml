@@ -1,21 +1,58 @@
+x-runtime: &runtime
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  tmpfs:
+    - /tmp:rw,noexec,nosuid,size=64m,mode=1777
+  pids_limit: 128
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+
 services:
   backend:
+    <<: *runtime
     build: ./backend
+    image: gitafix-backend:${RELEASE_TAG:-local}
+    user: "${APP_UID:-1000}:${APP_GID:-1000}"
     ports:
-      - "5015:5015"
+      - "${BIND_IP:-127.0.0.1}:${API_PORT:-5015}:5015"
     volumes:
-      - ./data:/app/data
+      - ${DATA_DIR:-./data}:/app/data
       - ./config.json:/app/config.json:ro
     environment:
-      - GITHUB_TOKEN=${GITHUB_TOKEN}
-      - DATABASE_PATH=/app/data/gitafix.db
-      - CONFIG_PATH=/app/config.json
-    restart: unless-stopped
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+      CONFIG_PATH: /app/config.json
+      LEGACY_MIGRATION_UNTIL: ${LEGACY_MIGRATION_UNTIL:-}
+      TRUSTED_PROXY_IP: ${TRUSTED_PROXY_IP:-}
+    mem_limit: 1g
+    cpus: 2
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:5015/api/health"]
+      interval: 30s
+      start_interval: 2s
+      start_period: 30s
+      timeout: 5s
+      retries: 3
 
   frontend:
+    <<: *runtime
     build: ./frontend
+    image: gitafix-frontend:${RELEASE_TAG:-local}
     ports:
-      - "8088:80"
+      - "${BIND_IP:-127.0.0.1}:${WEB_PORT:-8088}:8080"
     depends_on:
-      - backend
-    restart: unless-stopped
+      backend:
+        condition: service_healthy
+    mem_limit: 128m
+    cpus: 1
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
+      interval: 30s
+      start_interval: 2s
+      start_period: 15s
+      timeout: 5s
+      retries: 3

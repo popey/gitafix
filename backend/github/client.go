@@ -9,6 +9,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"gitafix/config"
@@ -26,8 +27,8 @@ type RateLimitInfo struct {
 }
 
 // lastRateLimit stores the most recent rate limit info for logging after bulk ops
-var lastCoreRateLimit *RateLimitInfo
-var lastSearchRateLimit *RateLimitInfo
+var lastCoreRateLimit atomic.Pointer[RateLimitInfo]
+var lastSearchRateLimit atomic.Pointer[RateLimitInfo]
 
 // extractRateLimit parses rate limit headers from a GitHub API response
 func extractRateLimit(resp *http.Response, resource string) *RateLimitInfo {
@@ -64,27 +65,28 @@ func updateRateLimit(resp *http.Response, resource string) {
 	}
 
 	if resource == "search" {
-		lastSearchRateLimit = info
+		lastSearchRateLimit.Store(info)
 	} else {
-		lastCoreRateLimit = info
+		lastCoreRateLimit.Store(info)
 	}
 }
 
 // LogRateLimits logs the current rate limit status for both core and search APIs
 func LogRateLimits(context string) {
-	if lastCoreRateLimit == nil && lastSearchRateLimit == nil {
+	core, search := lastCoreRateLimit.Load(), lastSearchRateLimit.Load()
+	if core == nil && search == nil {
 		log.Printf("[%s] GitHub API: No rate limit info captured (missing headers or no API calls made)", context)
 		return
 	}
-	if lastCoreRateLimit != nil {
-		resetIn := time.Until(lastCoreRateLimit.Reset).Round(time.Second)
+	if core != nil {
+		resetIn := time.Until(core.Reset).Round(time.Second)
 		log.Printf("[%s] GitHub Core API: %d/%d remaining (resets in %v)",
-			context, lastCoreRateLimit.Remaining, lastCoreRateLimit.Limit, resetIn)
+			context, core.Remaining, core.Limit, resetIn)
 	}
-	if lastSearchRateLimit != nil {
-		resetIn := time.Until(lastSearchRateLimit.Reset).Round(time.Second)
+	if search != nil {
+		resetIn := time.Until(search.Reset).Round(time.Second)
 		log.Printf("[%s] GitHub Search API: %d/%d remaining (resets in %v)",
-			context, lastSearchRateLimit.Remaining, lastSearchRateLimit.Limit, resetIn)
+			context, search.Remaining, search.Limit, resetIn)
 	}
 }
 
@@ -171,6 +173,9 @@ func FetchIssuesForLanguages(languages []string) error {
 	totalStored := 0
 
 	for _, lang := range languages {
+		if lowBudget(lastSearchRateLimit.Load()) || lowBudget(lastCoreRateLimit.Load()) {
+			return fmt.Errorf("pausing issue fetch to preserve GitHub API quota")
+		}
 		log.Printf("Searching for %s issues with beginner-friendly labels...", lang)
 
 		// Search for issues with "good first issue" label in this language
@@ -193,8 +198,8 @@ func FetchIssuesForLanguages(languages []string) error {
 		}
 
 		// Log rate limits after each language to show progress during long seeding
-		if lastSearchRateLimit != nil {
-			log.Printf("  Search API: %d/%d remaining", lastSearchRateLimit.Remaining, lastSearchRateLimit.Limit)
+		if search := lastSearchRateLimit.Load(); search != nil {
+			log.Printf("  Search API: %d/%d remaining", search.Remaining, search.Limit)
 		}
 
 		// Rate limit protection (search API: 30 req/min authenticated, 10 unauthenticated)
@@ -257,6 +262,18 @@ func storeSearchResults(client *http.Client, token string, issues []SearchIssue,
 	skippedArchived := 0
 
 	for _, issue := range issues {
+		if lowBudget(lastCoreRateLimit.Load()) {
+			break
+		}
+		// An open search hit refreshes existing entries without two more API calls.
+		result, err := database.DB.Exec("UPDATE issues SET last_checked_at=CURRENT_TIMESTAMP WHERE github_id=? AND state='open'", issue.ID)
+		if err != nil {
+			log.Printf("Could not refresh issue timestamp: %v", err)
+			continue
+		}
+		if n, _ := result.RowsAffected(); n > 0 {
+			continue
+		}
 		// Extract repo name from repository_url
 		// Format: https://api.github.com/repos/owner/repo
 		repo := extractRepoName(issue.RepositoryURL)
@@ -298,7 +315,7 @@ func storeSearchResults(client *http.Client, token string, issues []SearchIssue,
 		detectedLang, langConfidence := detectHumanLanguage(issue.Title, issue.Body)
 
 		// Store issue with metadata including detected human language, contributor count, and forks
-		result, err := database.DB.Exec(`
+		result, err = database.DB.Exec(`
 			INSERT OR IGNORE INTO issues (github_id, title, description, repo, language, tags, url, created_at, comment_count, repo_stars, repo_description, detected_language, language_confidence, repo_contributors, repo_forks)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		`, issue.ID, issue.Title, issue.Body, repo, language, string(tagsJSON), issue.HTMLURL, issue.CreatedAt, issue.Comments, repoInfo.StargazersCount, repoInfo.Description, detectedLang, langConfidence, repoInfo.Contributors, repoInfo.ForksCount)
