@@ -12,11 +12,11 @@
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^4.0.0",
     "playwright": "^1.66.0",
-    "svelte": "^5.0.0",
+    "svelte": "^5.61.1",
     "vite": "^5.4.0"
   },
   "dependencies": {
-    "chart.js": "^4.5.1",
+    "chart.js": "^4.6.3",
     "dompurify": "^3.5.1",
     "marked": "^17.0.1"
   }
