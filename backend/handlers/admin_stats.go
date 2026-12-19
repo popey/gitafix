@@ -134,7 +134,7 @@ func GetAdminStats(w http.ResponseWriter, r *http.Request) {
 	// Swipes in period
 	if dateFilter != "" {
 		database.DB.QueryRow(`
-			SELECT COUNT(*) FROM swipe_history WHERE timestamp > `+dateFilter).Scan(&stats.SwipesInPeriod)
+			SELECT COUNT(*) FROM swipe_history WHERE timestamp > ` + dateFilter).Scan(&stats.SwipesInPeriod)
 	} else {
 		stats.SwipesInPeriod = stats.TotalSwipes
 	}
@@ -148,7 +148,7 @@ func GetAdminStats(w http.ResponseWriter, r *http.Request) {
 	if dateFilter != "" {
 		database.DB.QueryRow(`
 			SELECT COUNT(*) FROM swipe_history
-			WHERE direction = 'right' AND timestamp > `+dateFilter).Scan(&stats.SavesInPeriod)
+			WHERE direction = 'right' AND timestamp > ` + dateFilter).Scan(&stats.SavesInPeriod)
 	} else {
 		stats.SavesInPeriod = stats.TotalSaves
 	}
@@ -187,7 +187,7 @@ func GetAdminStats(w http.ResponseWriter, r *http.Request) {
 		SELECT i.title, i.repo, COALESCE(i.language, ''), COUNT(*) as saves, i.url
 		FROM swipe_history sh
 		JOIN issues i ON sh.issue_id = i.id
-		WHERE sh.direction = 'right' `+dateClause+`
+		WHERE sh.direction = 'right' ` + dateClause + `
 		GROUP BY sh.issue_id
 		ORDER BY saves DESC
 		LIMIT 10
@@ -209,7 +209,7 @@ func GetAdminStats(w http.ResponseWriter, r *http.Request) {
 		SELECT i.title, i.repo, COALESCE(i.language, ''), COUNT(*) as skips, i.url
 		FROM swipe_history sh
 		JOIN issues i ON sh.issue_id = i.id
-		WHERE sh.direction = 'left' `+dateClause+`
+		WHERE sh.direction = 'left' ` + dateClause + `
 		GROUP BY sh.issue_id
 		ORDER BY skips DESC
 		LIMIT 10
@@ -231,7 +231,7 @@ func GetAdminStats(w http.ResponseWriter, r *http.Request) {
 		SELECT i.repo, COUNT(*) as saves
 		FROM swipe_history sh
 		JOIN issues i ON sh.issue_id = i.id
-		WHERE sh.direction = 'right' `+dateClause+`
+		WHERE sh.direction = 'right' ` + dateClause + `
 		GROUP BY i.repo
 		ORDER BY saves DESC
 		LIMIT 10
@@ -300,7 +300,7 @@ func GetAdminStats(w http.ResponseWriter, r *http.Request) {
 			COUNT(*) as swipes,
 			SUM(CASE WHEN sh.direction = 'right' THEN 1 ELSE 0 END) as saves
 		FROM swipe_history sh
-		WHERE 1=1 `+dateClause+`
+		WHERE 1=1 ` + dateClause + `
 		GROUP BY sh.user_id
 		ORDER BY swipes DESC
 		LIMIT 10
@@ -329,7 +329,7 @@ func GetAdminStats(w http.ResponseWriter, r *http.Request) {
 			SUM(CASE WHEN sh.direction = 'left' THEN 1 ELSE 0 END) as skips
 		FROM swipe_history sh
 		JOIN issues i ON sh.issue_id = i.id
-		WHERE 1=1 `+dateClause+`
+		WHERE 1=1 ` + dateClause + `
 		GROUP BY i.language
 		HAVING (saves + skips) >= 5
 		ORDER BY saves DESC
