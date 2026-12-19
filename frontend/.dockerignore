@@ -1,0 +1,10 @@
+*
+!index.html
+!package.json
+!package-lock.json
+!svelte.config.js
+!vite.config.js
+!src/
+!static/
+**/.env*
+!nginx.conf

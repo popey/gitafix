@@ -196,7 +196,9 @@ func GetIssues(w http.ResponseWriter, r *http.Request) {
 			AND i.id NOT IN (
 				SELECT issue_id FROM swipe_history WHERE user_id = ?
 			)
-			ORDER BY priority_score DESC, RANDOM()
+			ORDER BY priority_score DESC,
+                (COALESCE(i.last_checked_at,i.fetched_at) >= datetime('now','-7 days')) DESC,
+                RANDOM()
 			LIMIT ?
 		`
 		// Fetch more to allow for diversity filtering
@@ -269,7 +271,9 @@ func GetIssues(w http.ResponseWriter, r *http.Request) {
 			AND i.id NOT IN (
 				SELECT issue_id FROM swipe_history WHERE user_id = ?
 			)
-			ORDER BY priority_score DESC, RANDOM()
+			ORDER BY priority_score DESC,
+                (COALESCE(i.last_checked_at,i.fetched_at) >= datetime('now','-7 days')) DESC,
+                RANDOM()
 			LIMIT ?
 		`
 		// Fetch more to allow for diversity filtering

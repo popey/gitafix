@@ -147,6 +147,12 @@ func RunMigrations() error {
 			FOREIGN KEY (issue_id) REFERENCES issues(id)
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_issue_flags_issue ON issue_flags(issue_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_swipes_issue_direction ON swipe_history(issue_id,direction)`,
+		`CREATE INDEX IF NOT EXISTS idx_saved_issue ON saved_issues(issue_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_issue_check ON issues(COALESCE(last_checked_at,fetched_at)) WHERE state='open'`,
+		`CREATE TABLE IF NOT EXISTS worker_status(name TEXT PRIMARY KEY,last_success TIMESTAMP NOT NULL)`,
+		`CREATE INDEX IF NOT EXISTS idx_issue_date ON issues(created_at DESC,id DESC)`,
+		`CREATE INDEX IF NOT EXISTS idx_issue_language_date ON issues(LOWER(language),created_at DESC)`,
 	}
 
 	for _, migration := range migrations {

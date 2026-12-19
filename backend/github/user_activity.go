@@ -300,8 +300,8 @@ func FetchIssuesFromKnownRepos(userID string) error {
 	for _, repoName := range repos {
 		// Check search rate limit before each request
 		// Search API: 30 requests/minute - need ~2 seconds between requests
-		if lastSearchRateLimit != nil && lastSearchRateLimit.Remaining <= 1 && lastSearchRateLimit.Reset.After(time.Now()) {
-			waitTime := time.Until(lastSearchRateLimit.Reset) + time.Second
+		if search := lastSearchRateLimit.Load(); search != nil && search.Remaining <= 1 && search.Reset.After(time.Now()) {
+			waitTime := time.Until(search.Reset) + time.Second
 			log.Printf("Search API rate limit nearly exhausted, waiting %v", waitTime)
 			time.Sleep(waitTime)
 		}
@@ -309,8 +309,8 @@ func FetchIssuesFromKnownRepos(userID string) error {
 		issues, err := fetchRepoGoodFirstIssues(client, token, repoName)
 		if err != nil {
 			// If we hit 403, wait for rate limit reset
-			if strings.Contains(err.Error(), "403") && lastSearchRateLimit != nil {
-				waitTime := time.Until(lastSearchRateLimit.Reset) + time.Second
+			if search := lastSearchRateLimit.Load(); strings.Contains(err.Error(), "403") && search != nil {
+				waitTime := time.Until(search.Reset) + time.Second
 				if waitTime > 0 {
 					log.Printf("Search API rate limited, waiting %v before retry", waitTime)
 					time.Sleep(waitTime)
@@ -371,8 +371,8 @@ func fetchRepoGoodFirstIssues(client *http.Client, token, repoName string) ([]Se
 		}
 
 		// Check rate limit before request
-		if lastSearchRateLimit != nil && lastSearchRateLimit.Remaining <= 1 && lastSearchRateLimit.Reset.After(time.Now()) {
-			waitTime := time.Until(lastSearchRateLimit.Reset) + time.Second
+		if search := lastSearchRateLimit.Load(); search != nil && search.Remaining <= 1 && search.Reset.After(time.Now()) {
+			waitTime := time.Until(search.Reset) + time.Second
 			log.Printf("Search API rate limit nearly exhausted, waiting %v", waitTime)
 			time.Sleep(waitTime)
 		}
