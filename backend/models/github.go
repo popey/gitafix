@@ -4,13 +4,13 @@ import "time"
 
 // GitHubProfile represents the detected profile data from a GitHub user
 type GitHubProfile struct {
-	Username      string         `json:"username"`
-	AvatarURL     string         `json:"avatar_url"`
-	Languages     []string       `json:"languages"`
-	Skills        []string       `json:"skills"`
-	Stats         GitHubStats    `json:"stats"`
-	Cached        bool           `json:"cached"`
-	CachedAt      *time.Time     `json:"cached_at,omitempty"`
+	Username  string      `json:"username"`
+	AvatarURL string      `json:"avatar_url"`
+	Languages []string    `json:"languages"`
+	Skills    []string    `json:"skills"`
+	Stats     GitHubStats `json:"stats"`
+	Cached    bool        `json:"cached"`
+	CachedAt  *time.Time  `json:"cached_at,omitempty"`
 }
 
 // GitHubStats contains counts of analyzed data

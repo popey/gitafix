@@ -13,11 +13,11 @@ import (
 
 // Valid flag reasons - only these are accepted
 var validFlagReasons = map[string]bool{
-	"wrong_language":   true,
-	"wrong_framework":  true,
-	"not_beginner":     true,
-	"stale":            true,
-	"not_open_source":  true,
+	"wrong_language":  true,
+	"wrong_framework": true,
+	"not_beginner":    true,
+	"stale":           true,
+	"not_open_source": true,
 }
 
 // FlagRequest is the request body for flagging an issue

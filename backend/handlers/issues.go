@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -49,22 +50,20 @@ func GetIssues(w http.ResponseWriter, r *http.Request) {
 	// Update user's last active timestamp
 	github.UpdateUserLastActive(userID)
 
-	// Check if we should refresh the user's GitHub activity in the background
-	// This runs asynchronously so it doesn't slow down the response
-	go maybeRefreshGitHubActivity(userID)
-
 	// Get user's preferences including filter settings
-	var languagesJSON, humanLanguagesJSON string
+	var languagesJSON, humanLanguagesJSON, githubUsername string
 	var issueAgePreference, minRepoStars int
 	err := database.DB.QueryRow(`
-		SELECT languages, COALESCE(human_languages, '["en"]'), COALESCE(issue_age_preference, 0), COALESCE(min_repo_stars, 0)
+		SELECT languages, COALESCE(human_languages, '["en"]'), COALESCE(issue_age_preference, 0), COALESCE(min_repo_stars, 0), COALESCE(github_username, '')
 		FROM user_preferences WHERE user_id = ?
-	`, userID).Scan(&languagesJSON, &humanLanguagesJSON, &issueAgePreference, &minRepoStars)
+	`, userID).Scan(&languagesJSON, &humanLanguagesJSON, &issueAgePreference, &minRepoStars, &githubUsername)
 	if err != nil {
 		log.Printf("No preferences found for user %s: %v", userID, err)
 		humanLanguagesJSON = `["en"]` // Default to English
 		issueAgePreference = 0        // 0 = no filter
 		minRepoStars = 0              // 0 = no filter (but still exclude zero-star)
+	} else if githubUsername != "" {
+		go maybeRefreshGitHubActivity(userID, githubUsername)
 	}
 
 	var userLanguages []string
@@ -445,88 +444,60 @@ func SeedIssuesIfEmpty() error {
 	return github.FetchAndStoreIssues()
 }
 
-// diversifyIssues reorders issues to maximize diversity:
-// - Avoids consecutive issues from the same repo
-// - Limits each repo to maxPerRepo issues in the result
-// It returns at most `limit` issues.
+// diversifyIssues prefers two issues per repo, then fills any remaining
+// slots in rank order. Space out repeats without changing the input slice.
 func diversifyIssues(issues []models.Issue, limit int) []models.Issue {
-	if len(issues) == 0 {
-		return issues
+	limit = min(limit, len(issues))
+	if limit <= 0 {
+		return nil
 	}
 
-	const maxPerRepo = 2 // Maximum issues from same repo in one batch
+	const maxPerRepo = 2
+	counts := make(map[string]int)
+	batch := make([]models.Issue, 0, limit)
+	var overflow []models.Issue
+	for _, issue := range issues {
+		if counts[issue.Repo] >= maxPerRepo {
+			overflow = append(overflow, issue)
+			continue
+		}
+		batch = append(batch, issue)
+		counts[issue.Repo]++
+		if len(batch) == limit {
+			break
+		}
+	}
+	for _, issue := range overflow[:limit-len(batch)] {
+		batch = append(batch, issue)
+		counts[issue.Repo]++
+	}
 
 	result := make([]models.Issue, 0, limit)
-	used := make([]bool, len(issues))
-	repoCount := make(map[string]int) // Track how many issues we've taken from each repo
-	lastRepo := ""
-
-	// Greedily select issues:
-	// - Different from last repo (avoid consecutive)
-	// - Under maxPerRepo limit for that repo
-	for len(result) < limit {
-		found := false
-		for i, issue := range issues {
-			if used[i] {
+	for len(batch) > 0 {
+		// Prefer the highest ranked different repo. If one repo accounts for
+		// over half the remaining slots, it must go next to avoid a repeat
+		// at the end (e.g. B,C,A,A,A needs to start with A).
+		pick := -1
+		for i := range batch {
+			repo := batch[i].Repo
+			if len(result) > 0 && repo == result[len(result)-1].Repo {
 				continue
 			}
-			// Skip if same repo as last selected
-			if issue.Repo == lastRepo {
-				continue
+			if pick == -1 {
+				pick = i
 			}
-			// Skip if we've already taken maxPerRepo from this repo
-			if repoCount[issue.Repo] >= maxPerRepo {
-				continue
-			}
-			result = append(result, issue)
-			used[i] = true
-			repoCount[issue.Repo]++
-			lastRepo = issue.Repo
-			found = true
-			break
-		}
-		if !found {
-			// Relaxed pass: allow same repo as last, but still respect maxPerRepo
-			for i, issue := range issues {
-				if used[i] {
-					continue
-				}
-				if repoCount[issue.Repo] >= maxPerRepo {
-					continue
-				}
-				result = append(result, issue)
-				used[i] = true
-				repoCount[issue.Repo]++
-				lastRepo = issue.Repo
-				found = true
+			if counts[repo] > len(batch)/2 {
+				pick = i
 				break
 			}
 		}
-		if !found {
-			// Final pass: take anything available (when all repos hit maxPerRepo)
-			for i, issue := range issues {
-				if !used[i] {
-					result = append(result, issue)
-					used[i] = true
-					repoCount[issue.Repo]++
-					lastRepo = issue.Repo
-					break
-				}
-			}
+		if pick == -1 {
+			pick = 0 // Only one repo remains.
 		}
-		// Check if we've exhausted all issues
-		allUsed := true
-		for _, u := range used {
-			if !u {
-				allUsed = false
-				break
-			}
-		}
-		if allUsed {
-			break
-		}
+		result = append(result, batch[pick])
+		counts[batch[pick].Repo]--
+		batch = slices.Delete(batch, pick, pick+1)
 	}
-
 	return result
 }
 
@@ -714,28 +685,12 @@ func GetFilteredIssues(w http.ResponseWriter, r *http.Request) {
 
 // maybeRefreshGitHubActivity checks if a user's GitHub activity should be refreshed
 // and triggers a background refresh if needed. This is called asynchronously from GetIssues.
-func maybeRefreshGitHubActivity(userID string) {
-	// Get user's GitHub username
-	var githubUsername *string
-	err := database.DB.QueryRow(
-		`SELECT github_username FROM user_preferences WHERE user_id = ?`,
-		userID,
-	).Scan(&githubUsername)
-
-	if err != nil || githubUsername == nil || *githubUsername == "" {
-		return // No GitHub username, nothing to refresh
-	}
-
-	// Check if refresh is needed (stale data AND user is still active)
+func maybeRefreshGitHubActivity(userID, githubUsername string) {
 	if !github.ShouldRefreshUserActivity(userID) {
 		return
 	}
-
-	log.Printf("Triggering background GitHub activity refresh for user %s (username: %s)", userID, *githubUsername)
-
-	// Refresh in this goroutine (we're already running async)
-	if err := github.FetchUserActivity(userID, *githubUsername); err != nil {
-		log.Printf("Background GitHub refresh failed for user %s: %v", userID, err)
+	if err := github.FetchUserActivity(userID, githubUsername); err != nil {
+		log.Printf("Background GitHub refresh failed: %v", err)
 	}
 }
 

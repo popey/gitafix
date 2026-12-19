@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 
 	"gitafix/database"
@@ -12,6 +13,8 @@ import (
 
 	"github.com/go-chi/chi/v5"
 )
+
+const testUserID = "28de8a62-3c74-4862-88e3-68c06c3ec9a4"
 
 // setupTestDB creates an in-memory SQLite database for testing
 func setupTestDB(t *testing.T) {
@@ -22,17 +25,15 @@ func setupTestDB(t *testing.T) {
 		t.Fatalf("Failed to initialize test database: %v", err)
 	}
 
+	// Each SQLite :memory: connection has its own database.
+	database.DB.SetMaxOpenConns(1)
+	t.Cleanup(func() { database.Close() })
+
 	// Run migrations
 	err = database.RunMigrations()
 	if err != nil {
 		t.Fatalf("Failed to run migrations: %v", err)
 	}
-}
-
-// teardownTestDB closes the test database
-func teardownTestDB(t *testing.T) {
-	t.Helper()
-	database.Close()
 }
 
 // insertTestIssue inserts a test issue and returns its ID
@@ -167,9 +168,8 @@ func callGetIssues(t *testing.T, userID string, limit int) models.IssuesResponse
 
 func TestRepoDiversity_NoConsecutiveSameRepo(t *testing.T) {
 	setupTestDB(t)
-	defer teardownTestDB(t)
 
-	userID := "test-user-100"
+	userID := testUserID
 	setUserPreferences(t, userID, []string{}, []string{"en"})
 
 	// Insert issues: A, A, A, B, C (all same priority via "good first issue" tag)
@@ -230,9 +230,8 @@ func getRepoOrder(issues []models.Issue) []string {
 
 func TestKnownReposBoost_StarredRepoFirst(t *testing.T) {
 	setupTestDB(t)
-	defer teardownTestDB(t)
 
-	userID := "test-user-101"
+	userID := testUserID
 	setUserPreferences(t, userID, []string{}, []string{"en"})
 
 	// Add known repo
@@ -270,9 +269,8 @@ func TestKnownReposBoost_StarredRepoFirst(t *testing.T) {
 // when unknown repos have better labels
 func TestKnownReposMixing(t *testing.T) {
 	setupTestDB(t)
-	defer teardownTestDB(t)
 
-	userID := "test-user-110"
+	userID := testUserID
 	setUserPreferences(t, userID, []string{}, []string{"en"})
 
 	// Add known repo
@@ -312,9 +310,8 @@ func TestKnownReposMixing(t *testing.T) {
 
 func TestEmptyDescriptionFiltering(t *testing.T) {
 	setupTestDB(t)
-	defer teardownTestDB(t)
 
-	userID := "test-user-102"
+	userID := testUserID
 	setUserPreferences(t, userID, []string{}, []string{"en"})
 
 	// Insert issue with empty description (should be filtered)
@@ -358,9 +355,8 @@ func TestEmptyDescriptionFiltering(t *testing.T) {
 
 func TestProgrammingLanguageFiltering(t *testing.T) {
 	setupTestDB(t)
-	defer teardownTestDB(t)
 
-	userID := "test-user-103"
+	userID := testUserID
 	setUserPreferences(t, userID, []string{"Go", "Python"}, []string{"en"})
 
 	// Insert Go issue
@@ -409,9 +405,8 @@ func TestProgrammingLanguageFiltering(t *testing.T) {
 
 func TestCppLanguageExpansion(t *testing.T) {
 	setupTestDB(t)
-	defer teardownTestDB(t)
 
-	userID := "test-user-104"
+	userID := testUserID
 	setUserPreferences(t, userID, []string{"C / C++"}, []string{"en"})
 
 	// Insert C issue
@@ -457,9 +452,8 @@ func TestCppLanguageExpansion(t *testing.T) {
 
 func TestHumanLanguageFiltering(t *testing.T) {
 	setupTestDB(t)
-	defer teardownTestDB(t)
 
-	userID := "test-user-105"
+	userID := testUserID
 	setUserPreferences(t, userID, []string{}, []string{"en"})
 
 	// Insert English issue (should pass)
@@ -514,9 +508,8 @@ func TestHumanLanguageFiltering(t *testing.T) {
 
 func TestPriorityScoring_LabelOrdering(t *testing.T) {
 	setupTestDB(t)
-	defer teardownTestDB(t)
 
-	userID := "test-user-106"
+	userID := testUserID
 	setUserPreferences(t, userID, []string{}, []string{"en"})
 
 	// Insert "help wanted" issue (priority 1)
@@ -569,9 +562,8 @@ func TestPriorityScoring_LabelOrdering(t *testing.T) {
 
 func TestSwipeHistoryExclusion(t *testing.T) {
 	setupTestDB(t)
-	defer teardownTestDB(t)
 
-	userID := "test-user-107"
+	userID := testUserID
 	setUserPreferences(t, userID, []string{}, []string{"en"})
 
 	// Insert three issues
@@ -615,9 +607,8 @@ func TestSwipeHistoryExclusion(t *testing.T) {
 
 func TestZeroStarRepoFiltering(t *testing.T) {
 	setupTestDB(t)
-	defer teardownTestDB(t)
 
-	userID := "test-user-109"
+	userID := testUserID
 	setUserPreferences(t, userID, []string{}, []string{"en"})
 
 	// Insert issue from 0-star repo (should be filtered - learning project)
@@ -665,9 +656,8 @@ func TestZeroStarRepoFiltering(t *testing.T) {
 
 func TestNoLanguagePreference_ReturnsAll(t *testing.T) {
 	setupTestDB(t)
-	defer teardownTestDB(t)
 
-	userID := "test-user-108"
+	userID := testUserID
 	setUserPreferences(t, userID, []string{}, []string{"en"}) // Empty language array
 
 	// Insert issues in different languages
@@ -691,5 +681,43 @@ func TestNoLanguagePreference_ReturnsAll(t *testing.T) {
 
 	if len(response.Issues) != 3 {
 		t.Errorf("Expected 3 issues (all languages), got %d", len(response.Issues))
+	}
+}
+
+func TestGetIssuesRejectsInvalidUserID(t *testing.T) {
+	req := httptest.NewRequest(http.MethodGet, "/api/issues?user_id=test-user-100", nil)
+	w := httptest.NewRecorder()
+	GetIssues(w, req)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("Expected status 400, got %d", w.Code)
+	}
+}
+
+func TestDiversifyIssues(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		repos   string
+		limit   int
+		wantIDs []int64
+	}{
+		{"reserve separators for a majority repo", "BCAAA", 5, []int64{3, 1, 4, 2, 5}},
+		{"prefer two per repo before backfilling", "AAABC", 4, []int64{1, 4, 2, 5}},
+		{"preserve ranked order when diverse", "CABA", 4, []int64{1, 2, 3, 4}},
+		{"unavoidable repeats", "AAA", 5, []int64{1, 2, 3}},
+		{"zero limit", "AB", 0, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var issues []models.Issue
+			for i, repo := range tc.repos {
+				issues = append(issues, models.Issue{ID: int64(i + 1), Repo: string(repo)})
+			}
+			var ids []int64
+			for _, issue := range diversifyIssues(issues, tc.limit) {
+				ids = append(ids, issue.ID)
+			}
+			if !slices.Equal(ids, tc.wantIDs) {
+				t.Errorf("got IDs %v, want %v", ids, tc.wantIDs)
+			}
+		})
 	}
 }
