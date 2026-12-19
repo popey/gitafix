@@ -11,14 +11,23 @@ build/
 *.dylib
 backend/gitafix
 
-# Database
-data/*.db
+# Local databases, reports and backups
+data/*
+!data/.gitkeep
 *.db
+*.db-*
+*.sqlite
+*.sqlite3
+*.sqlite*-*
+*.bak
+*.backup
+*.sql.gz
+backups/
 
 # Environment files
 .env
-.env.local
-.env.*.local
+.env.*
+!.env.example
 
 # IDE
 .idea/
