@@ -7,7 +7,7 @@ COPY . .
 RUN CGO_ENABLED=1 go build -trimpath -o /gitafix .
 
 FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
-RUN apk add --no-cache ca-certificates
+RUN apk upgrade --no-cache && apk add --no-cache ca-certificates
 WORKDIR /app
 COPY --from=builder /gitafix .
 ENV DATABASE_PATH=/app/data/gitafix.db PORT=5015
