@@ -35,33 +35,33 @@ gitafix helps developers discover beginner-friendly GitHub issues through a card
 
 ### Development
 
-```bash
-# Backend
-cd backend
-go run .
+Use Go with CGO and a C compiler, Node.js 24 and npm. From the repository root,
+run these commands in separate terminals.
 
-# Frontend (separate terminal)
-npm --prefix frontend install
+```sh
+CONFIG_PATH=../config.json DATABASE_PATH=../data/gitafix.db go run -C backend .
+```
+
+```sh
+npm --prefix frontend ci
 npm --prefix frontend run dev
 ```
 
-Frontend runs on `http://localhost:8088`, backend API on `http://localhost:5010`.
+Open http://127.0.0.1:8088. Vite proxies /api to port 5010.
+The backend fetches public issues in the background on first run.
 
 ### Docker
 
-```bash
-docker compose up --build
-```
+`docker compose up --build` uses [docker-compose.yml](docker-compose.yml).
+The frontend listens on host port 8088. Route /api to the backend on port
+5015 through a same-origin proxy. The backend reads config.json and stores
+SQLite data and reports under data/. Keep this directory private.
 
-### Environment Variables
+### GitHub access
 
-Create a `.env` file (see `.env.example`):
-
-```
-GITHUB_TOKEN=your_github_token_here
-```
-
-A GitHub token increases API rate limits for fetching issues.
+A token is optional. For higher rate limits, export GITHUB_TOKEN for the
+Go process or copy .env.example to .env for Compose. Use an expiring
+read-only token limited to public data. Never grant private repository access.
 
 ## Usage
 
@@ -103,18 +103,10 @@ Blocked repos and orgs will never appear in your swipe feed again. Manage your l
 
 ## Privacy
 
-gitafix stores minimal data:
-
-| Data | Purpose | Storage |
-|------|---------|---------|
-| Anonymous ID | Track your swipes | Random integer, not tied to identity |
-| Preferences | Filter issues | Languages, frameworks you selected |
-| Swipe history | Avoid repeats | Which issues you skipped/saved |
-| GitHub username | Personalization | Only if you choose to add it |
-
-**Not stored:** IP address, browser/device info, email, or any tracking cookies.
-
-All stats are viewable in the Profile page. Use "Reset Account" to delete your local data and start fresh.
+The browser stores preferences and an anonymous device identifier. The server
+stores preferences, swipes, saved issues, favourites, blocks, reports and optional
+GitHub profile information. Infrastructure logs can include IP addresses and
+request details. Reset currently clears local state and leaves server records in place.
 
 ## Issue Serving Algorithm
 
@@ -151,110 +143,19 @@ Issues from these repos get a **+1 priority boost**. This provides a slight pref
 
 All filter settings auto-save when changed. The "Issue Pool" stats on the Profile page update immediately to show how many issues match your current filters.
 
-## API Endpoints
-
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| GET | `/api/health` | Health check |
-| GET | `/api/issues` | Get issues to swipe |
-| POST | `/api/swipe` | Record a swipe decision |
-| GET | `/api/saved` | Get saved issues |
-| POST | `/api/saved` | Save an issue |
-| DELETE | `/api/saved` | Remove saved issue |
-| GET | `/api/preferences/:userID` | Get user preferences |
-| POST | `/api/preferences/:userID` | Update preferences |
-| GET | `/api/favorites` | Get user's favorited repos/orgs |
-| POST | `/api/favorites` | Add a favorite |
-| DELETE | `/api/favorites` | Remove a favorite |
-| GET | `/api/blocks` | Get user's blocked repos/orgs |
-| POST | `/api/blocks` | Block a repo/org |
-| DELETE | `/api/blocks` | Unblock a repo/org |
-
-## Project Structure
-
-```
-gitafix/
-├── backend/
-│   ├── main.go              # Entry point
-│   ├── handlers/            # API handlers
-│   │   ├── issues.go        # Issue serving with diversity algorithm
-│   │   ├── issues_test.go   # Comprehensive test suite
-│   │   └── ...
-│   ├── models/              # Data models
-│   ├── database/            # SQLite setup & migrations
-│   └── github/              # GitHub API client
-│       ├── client.go        # Issue fetching
-│       ├── user_activity.go # User's GitHub activity
-│       └── worker.go        # Background jobs
-├── frontend/
-│   ├── src/
-│   │   ├── App.svelte       # Root component
-│   │   └── lib/
-│   │       ├── components/  # Svelte components
-│   │       ├── stores/      # State management
-│   │       └── api/         # API client
-│   └── index.html
-├── config.json              # Languages, frameworks config
-├── data/                    # SQLite database (gitignored)
-├── docker-compose.yml
-├── TASKS.md                 # Task backlog
-└── README.md
-```
-
 ## Testing
 
-Run the backend test suite:
-
-```bash
-go test -C backend -v ./handlers/...
+```sh
+go vet -C backend ./...
+go test -C backend -race -shuffle=on ./...
+npm --prefix frontend ci
+npm --prefix frontend run build
 ```
 
-Tests cover:
-- Repo diversity (no consecutive same-repo issues)
-- Known repos boost (+1 priority when labels equal)
-- Known repos mixing (better labels beat known repo boost)
-- Empty description filtering
-- Zero-star repo filtering
-- Programming language filtering
-- Human language filtering
-- Priority scoring by labels
-- Swipe history exclusion
-
-## Development Status
-
-### Completed
-
-- [x] Go backend with SQLite
-- [x] REST API for issues, swipes, saved items
-- [x] GitHub issue fetching (good first issue, help wanted, beginner labels)
-- [x] Svelte 5 frontend with card-based UI
-- [x] Touch swipe gestures and keyboard navigation
-- [x] Onboarding flow (skills, languages, frameworks)
-- [x] Programming language filtering
-- [x] Human language detection and filtering
-- [x] GitHub username integration
-- [x] Known repos boost with mixing (+1 for starred, forked, contributed)
-- [x] Repo diversity algorithm
-- [x] Quality filters (empty descriptions, zero-star repos)
-- [x] Priority scoring by label type
-- [x] Comprehensive test suite
-- [x] Docker configuration
-- [x] Mobile-responsive design
-- [x] Profile page with stats and data browser
-- [x] Reset account functionality
-- [x] Dark/light theme toggle
-- [x] Issue filters (GitHub stars, issue freshness) with auto-save
-- [x] Favorites & blocks for repos and orgs
-
-### Planned
-
-- [ ] Focus Mode - filter to specific orgs/projects
-- [ ] GitHub OAuth for user accounts
-- [ ] Multi-platform support: GitLab, Forgejo, Sourcehut
-- [ ] Track contribution progress (did user submit a PR?)
-
-See [TASKS.md](TASKS.md) for full backlog.
+The Go handler tests use a disposable SQLite database. API routes are registered
+in [backend/main.go](backend/main.go). See [CONTRIBUTING.md](CONTRIBUTING.md)
+for contribution guidelines and [SECURITY.md](SECURITY.md) for private reporting.
 
 ## License
 
-MIT
+[MIT](LICENSE)
