@@ -1,0 +1,105 @@
+import { chromium } from 'playwright';
+import { strict as assert } from 'node:assert';
+import { spawn, execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { setTimeout as wait } from 'node:timers/promises';
+import { preview } from 'vite';
+
+const dir = mkdtempSync(join(tmpdir(), 'gitafix-test-'));
+const binary = join(dir, 'gitafix');
+const db = join(dir, 'test.db');
+const env = { ...process.env, PORT: '15010', CONFIG_PATH: '../config.json',
+  GITHUB_TOKEN: '', DATABASE_PATH: db, LEGACY_MIGRATION_UNTIL: new Date(Date.now() + 600000).toISOString() };
+const sql = query => execFileSync('sqlite3', [db, query], { encoding: 'utf8' }).trim();
+const legacy = '58f49bf8-ad09-4f31-a0b3-752477fedfb9';
+let api, server, browser;
+try {
+  execFileSync('go', ['build', '-C', '../backend', '-o', binary, '.']);
+  execFileSync(binary, ['-report'], { env });
+  sql(`INSERT INTO users (id) VALUES ('${legacy}');
+       INSERT INTO user_preferences (user_id,languages) VALUES ('${legacy}','["Go"]');
+       INSERT INTO issues (github_id,title,repo,language,description,repo_stars,tags,url,created_at)
+       VALUES (1,'A friendly issue','example/demo','Go','Helpful **formatting** and ![image](https://example.org/image.png)',20,'[]','https://github.com/example/demo/issues/1',CURRENT_TIMESTAMP);`);
+  api = spawn(binary, ['-serve-only'], { env, stdio: 'inherit' });
+  for (let i = 0; i < 50; i++) {
+    if (api.exitCode !== null) throw new Error('Test API stopped');
+    if (await fetch('http://127.0.0.1:15010/api/health').then(r => r.ok).catch(() => false)) break;
+    await wait(100);
+  }
+  server = await preview({ preview: { host: '127.0.0.1', port: 18088, strictPort: true,
+    proxy: { '/api': { target: 'http://127.0.0.1:15010' } } } });
+  browser = await chromium.launch();
+  for (const mobile of [false, true]) {
+    const context = await browser.newContext({ locale: 'en-GB', serviceWorkers: 'block',
+      hasTouch: mobile, viewport: mobile ? { width: 390, height: 844 } : { width: 1280, height: 800 } });
+    const page = await context.newPage();
+    page.setDefaultTimeout(8000);
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    page.on('response', r => {
+      if (r.url().includes('/api/') && !r.ok()) errors.push(r.url() + ' ' + r.status());
+    });
+    await page.route('**/*', route => route.request().url().startsWith('http://127.0.0.1:18088/')
+      ? route.continue() : route.abort());
+    if (mobile) {
+      await page.addInitScript(id => {
+        if (!sessionStorage.getItem('seeded')) {
+          localStorage.setItem('gitafix_device_id', id);
+          localStorage.setItem('gitafix_onboarding_complete', 'true');
+          sessionStorage.setItem('seeded', '1');
+        }
+      }, legacy);
+    }
+    try {
+      await page.goto('http://127.0.0.1:18088/');
+      if (!mobile) {
+        const next = page.locator('.btn-next');
+        await next.click();
+        await next.click();
+        await page.locator('.skills-grid button').first().click();
+        await next.click();
+        await page.locator('.language-btn').filter({ hasText: 'Go' }).click();
+        await next.click();
+        await next.click();
+      }
+      await page.locator('.card strong').filter({ hasText: 'formatting' }).first().waitFor();
+      assert.equal(await page.locator('.card img[src*="example.org"]').count(), 0);
+      assert.equal(await page.evaluate(() => localStorage.getItem('gitafix_device_id')), null);
+      const cookie = (await context.cookies()).find(c => c.name === '__Host-gitafix');
+      assert.ok(cookie?.secure && cookie.httpOnly && cookie.sameSite === 'Strict');
+      const saved = page.waitForResponse(r => r.url().endsWith('/api/swipe'));
+      if (mobile) {
+        const card = await page.locator('.card').first().boundingBox();
+        const cdp = await context.newCDPSession(page);
+        for (const [type, x] of [['touchStart', 0.3], ['touchMove', 0.6], ['touchMove', 0.9], ['touchEnd', 0]]) {
+          await cdp.send('Input.dispatchTouchEvent', { type, touchPoints: x ?
+            [{ x: card.x + card.width * x, y: card.y + card.height / 2 }] : [] });
+        }
+      } else {
+        await page.keyboard.press('ArrowRight');
+      }
+      assert.equal((await saved).status(), 200);
+      await page.reload();
+      await page.locator('nav [aria-label="Saved issues"]').click();
+      await page.getByText('A friendly issue').first().waitFor();
+      await page.locator('nav [aria-label="Profile"]').click();
+      await page.locator('.tabs .tab').last().click();
+      await page.locator('.delete-btn').click();
+      await page.locator('.confirm-delete-btn').click();
+      await page.locator('.btn-next').waitFor();
+      assert.equal(sql('SELECT COUNT(*) FROM saved_issues'), '0');
+      assert.deepEqual(errors, []);
+      console.log(mobile ? 'Mobile migration passed' : 'Desktop onboarding passed');
+    } catch (error) {
+      console.error(errors, await page.locator('body').innerText());
+      throw error;
+    } finally { await context.close(); }
+  }
+} finally {
+  await browser?.close();
+  await server?.close();
+  api?.kill();
+  rmSync(dir, { recursive: true, force: true });
+}

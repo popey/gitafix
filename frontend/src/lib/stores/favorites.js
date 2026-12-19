@@ -1,6 +1,5 @@
-import { writable, get } from 'svelte/store';
+import { writable } from 'svelte/store';
 import { getFavorites, addFavorite, removeFavorite, getBlocks, addBlock, removeBlock } from '../api/client.js';
-import { userId } from './user.js';
 import { resetIssues } from './issues.js';
 
 // Favorites store
@@ -11,8 +10,7 @@ function createFavoritesStore() {
     subscribe,
     load: async () => {
       try {
-        const currentUserId = get(userId);
-        const response = await getFavorites(currentUserId);
+        const response = await getFavorites();
         set(response.favorites || []);
       } catch (err) {
         console.error('Failed to load favorites:', err);
@@ -20,10 +18,9 @@ function createFavoritesStore() {
     },
     add: async (itemType, itemName) => {
       try {
-        const currentUserId = get(userId);
-        await addFavorite(currentUserId, itemType, itemName);
+        await addFavorite(itemType, itemName);
         // Refresh the list
-        const response = await getFavorites(currentUserId);
+        const response = await getFavorites();
         set(response.favorites || []);
       } catch (err) {
         console.error('Failed to add favorite:', err);
@@ -31,10 +28,9 @@ function createFavoritesStore() {
     },
     remove: async (itemType, itemName) => {
       try {
-        const currentUserId = get(userId);
-        await removeFavorite(currentUserId, itemType, itemName);
+        await removeFavorite(itemType, itemName);
         // Refresh the list
-        const response = await getFavorites(currentUserId);
+        const response = await getFavorites();
         set(response.favorites || []);
       } catch (err) {
         console.error('Failed to remove favorite:', err);
@@ -54,8 +50,7 @@ function createBlocksStore() {
     subscribe,
     load: async () => {
       try {
-        const currentUserId = get(userId);
-        const response = await getBlocks(currentUserId);
+        const response = await getBlocks();
         set(response.blocks || []);
       } catch (err) {
         console.error('Failed to load blocks:', err);
@@ -63,10 +58,9 @@ function createBlocksStore() {
     },
     add: async (itemType, itemName) => {
       try {
-        const currentUserId = get(userId);
-        await addBlock(currentUserId, itemType, itemName);
+        await addBlock(itemType, itemName);
         // Refresh the list
-        const response = await getBlocks(currentUserId);
+        const response = await getBlocks();
         set(response.blocks || []);
         // Clear the issue queue so blocked repos are immediately excluded
         resetIssues();
@@ -76,10 +70,9 @@ function createBlocksStore() {
     },
     remove: async (itemType, itemName) => {
       try {
-        const currentUserId = get(userId);
-        await removeBlock(currentUserId, itemType, itemName);
+        await removeBlock(itemType, itemName);
         // Refresh the list
-        const response = await getBlocks(currentUserId);
+        const response = await getBlocks();
         set(response.blocks || []);
       } catch (err) {
         console.error('Failed to remove block:', err);

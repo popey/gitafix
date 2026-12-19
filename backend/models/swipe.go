@@ -4,7 +4,6 @@ import "time"
 
 type Swipe struct {
 	ID         int64     `json:"id"`
-	UserID     string    `json:"user_id"`
 	IssueID    int64     `json:"issue_id"`
 	Direction  string    `json:"direction"`
 	ViewedTime int       `json:"viewed_time"`
@@ -13,7 +12,6 @@ type Swipe struct {
 }
 
 type SwipeRequest struct {
-	UserID     string `json:"user_id"`
 	IssueID    int64  `json:"issue_id"`
 	Direction  string `json:"direction"`
 	ViewedTime int    `json:"viewed_time"`

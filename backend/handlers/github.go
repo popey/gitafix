@@ -51,7 +51,7 @@ func GetGitHubUserProfile(w http.ResponseWriter, r *http.Request) {
 
 	// Cache the result
 	if err := github.CacheProfile(result); err != nil {
-		log.Printf("Failed to cache profile for %s: %v", username, err)
+		log.Println("Failed to cache profile")
 	}
 
 	// Return response
@@ -64,11 +64,10 @@ func GetGitHubUserProfile(w http.ResponseWriter, r *http.Request) {
 func refreshProfile(username string) {
 	result, err := github.FetchUserProfile(username)
 	if err != nil {
-		log.Printf("Background refresh failed for %s: %v", username, err)
+		log.Println("Background refresh failed")
 		return
 	}
 	github.CacheProfile(result)
-	log.Printf("Background refreshed profile for %s", username)
 }
 
 // toProfileResponse converts a UserProfileResult to the API response format

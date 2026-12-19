@@ -59,7 +59,6 @@ type RepoStats struct {
 }
 
 type UserStats struct {
-	UserID     string
 	SwipeCount int
 	SaveCount  int
 }
@@ -239,7 +238,6 @@ func GenerateReport() (*StatsReport, error) {
 	// Most active users
 	rows, err = database.DB.Query(`
 		SELECT
-			sh.user_id,
 			COUNT(*) as swipes,
 			SUM(CASE WHEN sh.direction = 'right' THEN 1 ELSE 0 END) as saves
 		FROM swipe_history sh
@@ -251,7 +249,7 @@ func GenerateReport() (*StatsReport, error) {
 		defer rows.Close()
 		for rows.Next() {
 			var stat UserStats
-			rows.Scan(&stat.UserID, &stat.SwipeCount, &stat.SaveCount)
+			rows.Scan(&stat.SwipeCount, &stat.SaveCount)
 			report.MostActiveUsers = append(report.MostActiveUsers, stat)
 		}
 	}
@@ -436,15 +434,10 @@ func (r *StatsReport) ToMarkdown() string {
 	// Most Active Users
 	if len(r.MostActiveUsers) > 0 {
 		sb.WriteString("## Most Active Users\n\n")
-		sb.WriteString("| User ID | Swipes | Saves |\n")
+		sb.WriteString("| Rank | Swipes | Saves |\n")
 		sb.WriteString("|---------|--------|-------|\n")
-		for _, user := range r.MostActiveUsers {
-			// Truncate user ID for privacy
-			userID := user.UserID
-			if len(userID) > 12 {
-				userID = userID[:8] + "..."
-			}
-			sb.WriteString(fmt.Sprintf("| %s | %d | %d |\n", userID, user.SwipeCount, user.SaveCount))
+		for rank, user := range r.MostActiveUsers {
+			sb.WriteString(fmt.Sprintf("| #%d | %d | %d |\n", rank+1, user.SwipeCount, user.SaveCount))
 		}
 		sb.WriteString("\n")
 	}

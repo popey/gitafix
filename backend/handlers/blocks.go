@@ -24,7 +24,7 @@ type BlockRequest struct {
 
 // GetBlocks returns all blocks for a user
 func GetBlocks(w http.ResponseWriter, r *http.Request) {
-	userID := r.URL.Query().Get("user_id")
+	userID := accountID(r)
 
 	rows, err := database.DB.Query(`
 		SELECT id, item_type, item_name, created_at
@@ -61,11 +61,10 @@ func GetBlocks(w http.ResponseWriter, r *http.Request) {
 
 // AddBlock adds a repo or org to blocks
 func AddBlock(w http.ResponseWriter, r *http.Request) {
-	userID := r.URL.Query().Get("user_id")
+	userID := accountID(r)
 
 	var req BlockRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, "Invalid request body", http.StatusBadRequest)
+	if !decodeBody(w, r, &req) {
 		return
 	}
 
@@ -74,7 +73,7 @@ func AddBlock(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if req.ItemName == "" {
+	if req.ItemName == "" || len(req.ItemName) > 150 {
 		http.Error(w, "item_name is required", http.StatusBadRequest)
 		return
 	}
@@ -96,11 +95,10 @@ func AddBlock(w http.ResponseWriter, r *http.Request) {
 
 // RemoveBlock removes a repo or org from blocks
 func RemoveBlock(w http.ResponseWriter, r *http.Request) {
-	userID := r.URL.Query().Get("user_id")
+	userID := accountID(r)
 
 	var req BlockRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, "Invalid request body", http.StatusBadRequest)
+	if !decodeBody(w, r, &req) {
 		return
 	}
 

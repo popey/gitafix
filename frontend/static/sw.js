@@ -1,5 +1,5 @@
 // gitafix Service Worker
-const CACHE_NAME = 'gitafix-v6';
+const CACHE_NAME = 'gitafix-v7';
 
 // Assets to cache on install
 const STATIC_ASSETS = [
@@ -42,7 +42,7 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
 
   // Skip API requests - always go to network
-  if (url.pathname.startsWith('/api')) {
+  if (url.origin !== self.location.origin || url.pathname.startsWith('/api')) {
     return;
   }
 

@@ -166,7 +166,7 @@
     "resetConfirmNewId": "Novo ID anônimo",
     "resetConfirmFreshOnboarding": "Novo onboarding",
     "resetConfirmNoHistory": "Sem histórico de swipes",
-    "resetConfirmNote": "Você pode ver issues antigos novamente.",
+    "resetConfirmNote": "A redefinição exclui os dados da conta do servidor. Os dados podem permanecer em backups e registros.",
     "resetCancel": "Cancelar",
     "resetConfirm": "Sim, Resetar",
     "vibrancy": {
@@ -235,11 +235,11 @@
     "manageFavoritesBlocks": "Gerencie isso no seu Perfil.",
     "yourData": "Seus dados",
     "yourDataDesc": "Guardamos o mínimo possível:",
-    "dataId": "ID aleatório, não te identifica",
+    "dataId": "Um cookie seguro por um ano",
     "dataPrefs": "Suas linguagens e frameworks",
     "dataHistory": "Seu histórico de swipes",
     "dataGithub": "Só se você conectar",
-    "dataNote": "Sem IP, sem e-mail. Gerencie tudo no seu Perfil.",
+    "dataNote": "A redefinição exclui os dados da conta do servidor. Os dados podem permanecer em backups e registros.",
     "credits": "Svelte + Go.",
     "creditsSource": "API do GitHub."
   },

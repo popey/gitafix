@@ -166,7 +166,7 @@
     "resetConfirmNewId": "Neue anonyme ID",
     "resetConfirmFreshOnboarding": "Neues Onboarding",
     "resetConfirmNoHistory": "Keine gespeicherten Issues oder Wisch-Verlauf",
-    "resetConfirmNote": "Du könntest Issues sehen, die du bereits gewischt hast.",
+    "resetConfirmNote": "Beim Zurücksetzen werden deine Kontodaten auf dem Server gelöscht. Daten können in Sicherungen und Protokollen verbleiben.",
     "resetCancel": "Abbrechen",
     "resetConfirm": "Ja, Konto zurücksetzen",
     "vibrancy": {
@@ -235,11 +235,11 @@
     "manageFavoritesBlocks": "Verwalte deine Favoriten und Blockierungen auf der Profilseite.",
     "yourData": "Deine Daten",
     "yourDataDesc": "Git a Fix speichert minimale Daten für Empfehlungen:",
-    "dataId": "Eine Zufallszahl, nicht mit dir verknüpft",
+    "dataId": "Ein sicheres Cookie für ein Jahr",
     "dataPrefs": "Sprachen und Frameworks, die du ausgewählt hast",
     "dataHistory": "Welche Issues du übersprungen oder gespeichert hast",
     "dataGithub": "Nur wenn du es hinzufügst",
-    "dataNote": "Wir speichern nicht deine IP-Adresse, Browser-Informationen oder E-Mail. Besuche die Profilseite, um deine Statistiken zu sehen, deine Daten zu durchsuchen oder dein Konto zurückzusetzen.",
+    "dataNote": "Beim Zurücksetzen werden deine Kontodaten auf dem Server gelöscht. Daten können in Sicherungen und Protokollen verbleiben.",
     "credits": "Gebaut mit Svelte + Go.",
     "creditsSource": "Issues von GitHubs öffentlicher API."
   },

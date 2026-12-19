@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -144,8 +145,8 @@ func callGetIssues(t *testing.T, userID string, limit int) models.IssuesResponse
 	router := chi.NewRouter()
 	router.Get("/api/issues", GetIssues)
 
-	url := fmt.Sprintf("/api/issues?user_id=%s&limit=%d", userID, limit)
-	req := httptest.NewRequest("GET", url, nil)
+	url := fmt.Sprintf("/api/issues?limit=%d", limit)
+	req := httptest.NewRequest("GET", url, nil).WithContext(context.WithValue(context.Background(), accountKey{}, userID))
 	w := httptest.NewRecorder()
 
 	router.ServeHTTP(w, req)
@@ -687,7 +688,8 @@ func TestNoLanguagePreference_ReturnsAll(t *testing.T) {
 func TestGetIssuesRejectsInvalidUserID(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/api/issues?user_id=test-user-100", nil)
 	w := httptest.NewRecorder()
-	GetIssues(w, req)
+	req.Header.Set("X-Gitafix", "1")
+	SameOrigin(http.HandlerFunc(GetIssues)).ServeHTTP(w, req)
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("Expected status 400, got %d", w.Code)
 	}

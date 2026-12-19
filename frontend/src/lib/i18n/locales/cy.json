@@ -166,7 +166,7 @@
     "resetConfirmNewId": "ID anhysbys newydd",
     "resetConfirmFreshOnboarding": "Cyflwyniad newydd",
     "resetConfirmNoHistory": "Dim issues wedi'u cadw na hanes swipio",
-    "resetConfirmNote": "Efallai y gwelwch issues rydych eisoes wedi'u swipio o'r blaen.",
+    "resetConfirmNote": "Mae ailosod yn dileu data’r cyfrif o’r gweinydd. Gall copïau wrth gefn a logiau gynnwys data o hyd.",
     "resetCancel": "Canslo",
     "resetConfirm": "Ie, Ailosod Cyfrif",
     "vibrancy": {
@@ -235,11 +235,11 @@
     "manageFavoritesBlocks": "Rheolwch eich ffefrynnau a'ch rhwystrau o'r dudalen Proffil.",
     "yourData": "Eich data",
     "yourDataDesc": "Mae Git a Fix yn storio data sylfaenol i ddarparu argymhellion:",
-    "dataId": "Rhif ar hap, heb gysylltiad â chi",
+    "dataId": "Cwci diogel am flwyddyn",
     "dataPrefs": "Ieithoedd a fframweithiau rydych wedi'u dewis",
     "dataHistory": "Pa issues rydych wedi'u hepgor neu eu cadw",
     "dataGithub": "Dim ond os dewiswch ei ychwanegu",
-    "dataNote": "Nid ydym yn storio eich cyfeiriad IP na'ch e-bost. Ewch i'r dudalen Proffil i weld eich ystadegau neu ailosod eich cyfrif.",
+    "dataNote": "Mae ailosod yn dileu data’r cyfrif o’r gweinydd. Gall copïau wrth gefn a logiau gynnwys data o hyd.",
     "credits": "Adeiladwyd gyda Svelte + Go.",
     "creditsSource": "Issues o API cyhoeddus GitHub."
   },

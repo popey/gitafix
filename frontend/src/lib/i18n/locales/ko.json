@@ -166,7 +166,7 @@
     "resetConfirmNewId": "새 익명 ID",
     "resetConfirmFreshOnboarding": "새 온보딩",
     "resetConfirmNoHistory": "기록 삭제",
-    "resetConfirmNote": "이전 Issue가 다시 표시될 수 있습니다.",
+    "resetConfirmNote": "초기화하면 서버에서 계정 데이터가 삭제됩니다. 백업과 로그에는 데이터가 남을 수 있습니다.",
     "resetCancel": "취소",
     "resetConfirm": "예, 초기화합니다",
     "vibrancy": {
@@ -235,11 +235,11 @@
     "manageFavoritesBlocks": "프로필에서 관리하세요.",
     "yourData": "데이터 관리",
     "yourDataDesc": "최소한의 데이터만 사용합니다:",
-    "dataId": "비식별 무작위 숫자",
+    "dataId": "1년간 유효한 보안 쿠키",
     "dataPrefs": "언어 및 프레임워크 설정",
     "dataHistory": "스와이프 기록",
     "dataGithub": "연결 시에만 사용",
-    "dataNote": "개인정보는 저장하지 않습니다. 모든 정보는 프로필에서 초기화 가능합니다.",
+    "dataNote": "초기화하면 서버에서 계정 데이터가 삭제됩니다. 백업과 로그에는 데이터가 남을 수 있습니다.",
     "credits": "Svelte + Go로 제작.",
     "creditsSource": "GitHub 공개 API 연동."
   },

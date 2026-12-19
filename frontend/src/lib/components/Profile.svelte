@@ -1,7 +1,7 @@
 <script>
   import { createEventDispatcher, onMount } from 'svelte';
-  import { getPreferences, updatePreferences, getStats, getConfig } from '../api/client.js';
-  import { userId, resetUser, userPreferences } from '../stores/user.js';
+  import { getPreferences, updatePreferences, getStats, getConfig, deleteAccount } from '../api/client.js';
+  import { userPreferences } from '../stores/user.js';
   import { resetIssues } from '../stores/issues.js';
   import { favorites, blocks } from '../stores/favorites.js';
   import { t, locale, locales, setLocale } from '../i18n/index.js';
@@ -58,14 +58,27 @@
     showDeleteConfirm = true;
   }
 
-  function confirmDelete() {
-    localStorage.clear();
-    resetIssues();
-    resetUser();
-    window.location.reload();
+  let deleting = false;
+  let deleteFailed = false;
+
+  async function confirmDelete() {
+    if (deleting) return;
+    deleting = true;
+    deleteFailed = false;
+    try {
+      await deleteAccount();
+      for (const key of Object.keys(localStorage)) {
+        if (key.startsWith('gitafix_')) localStorage.removeItem(key);
+      }
+      window.location.reload();
+    } catch {
+      deleteFailed = true;
+      deleting = false;
+    }
   }
 
   function cancelDelete() {
+    if (deleting) return;
     showDeleteConfirm = false;
   }
 
@@ -73,8 +86,8 @@
     try {
       // Fetch preferences, stats, and config in parallel
       const [prefsResult, statsResult, configResult] = await Promise.all([
-        getPreferences($userId),
-        getStats($userId),
+        getPreferences(),
+        getStats(),
         getConfig()
       ]);
       preferences = prefsResult;
@@ -156,7 +169,8 @@
   async function savePreferences() {
     saving = true;
     try {
-      await updatePreferences($userId, {
+      await updatePreferences({
+        github_username: $userPreferences.githubUsername || '',
         languages,
         human_languages: humanLanguages,
         frameworks,
@@ -168,7 +182,7 @@
       // Clear issue queue so new filters take effect
       resetIssues();
       // Refresh stats to show updated filter counts
-      stats = await getStats($userId);
+      stats = await getStats();
     } catch (e) {
       console.error('Failed to save preferences:', e);
     } finally {
@@ -303,16 +317,6 @@
     <div class="loading">{$t('profile.loading')}</div>
   {:else if activeTab === 'settings'}
     <!-- Settings Tab Content -->
-    <section class="section">
-      <h3>{$t('profile.userInfo')}</h3>
-      <div class="info-card">
-        <div class="info-row">
-          <span class="label">{$t('profile.userId')}</span>
-          <span class="value">{$userId}</span>
-        </div>
-      </div>
-    </section>
-
     <section class="section">
       <h3>{$t('profile.appLanguage')}</h3>
       <p class="hint">{$t('profile.appLanguageHint')}</p>
@@ -603,9 +607,10 @@
         <li>{$t('profile.resetConfirmNoHistory')}</li>
       </ul>
       <p>{$t('profile.resetConfirmNote')}</p>
+      {#if deleteFailed}<p role="alert">{$t('profile.deleteFailed')}</p>{/if}
       <div class="confirm-actions">
         <button class="cancel-btn" on:click={cancelDelete}>{$t('profile.resetCancel')}</button>
-        <button class="confirm-delete-btn" on:click={confirmDelete}>{$t('profile.resetConfirm')}</button>
+        <button class="confirm-delete-btn" disabled={deleting} on:click={confirmDelete}>{$t('profile.resetConfirm')}</button>
       </div>
     </div>
   </div>
@@ -674,26 +679,6 @@
     font-size: 14px;
     color: var(--text-tertiary);
     margin-bottom: 12px;
-  }
-
-  .info-card {
-    background: var(--bg-card);
-    border-radius: 12px;
-    padding: 16px;
-  }
-
-  .info-row {
-    display: flex;
-    justify-content: space-between;
-  }
-
-  .label {
-    color: var(--text-secondary);
-  }
-
-  .value {
-    color: var(--text-primary);
-    font-weight: 500;
   }
 
   .language-input {

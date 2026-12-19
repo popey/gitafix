@@ -23,6 +23,7 @@ const (
 
 // StarredRepo represents a starred repository from GitHub API
 type StarredRepo struct {
+	Private  bool   `json:"private"`
 	FullName string `json:"full_name"`
 	Fork     bool   `json:"fork"`
 	Archived bool   `json:"archived"`
@@ -44,37 +45,30 @@ func FetchUserActivity(userID string, username string) error {
 		return fmt.Errorf("username is empty")
 	}
 
-	log.Printf("Fetching GitHub activity for user %s (username: %s)", userID, username)
-
 	client := &http.Client{Timeout: 30 * time.Second}
 	token := os.Getenv("GITHUB_TOKEN")
-
-	var totalRepos int
 
 	// 1. Fetch starred repos
 	starred, err := fetchStarredRepos(client, token, username)
 	if err != nil {
-		log.Printf("Warning: Failed to fetch starred repos for %s: %v", username, err)
+		log.Println("Warning: Failed to fetch starred repos")
 	} else {
 		for _, repo := range starred {
-			if !repo.Archived {
+			if !repo.Private && !repo.Archived {
 				if err := storeKnownRepo(userID, repo.FullName, RelationshipStarred); err != nil {
 					log.Printf("Warning: Failed to store starred repo %s: %v", repo.FullName, err)
-				} else {
-					totalRepos++
 				}
 			}
 		}
-		log.Printf("Found %d starred repos for %s", len(starred), username)
 	}
 
 	// 2. Fetch user's own repos (to find forks)
 	userRepos, err := fetchUserOwnRepos(client, token, username)
 	if err != nil {
-		log.Printf("Warning: Failed to fetch user repos for %s: %v", username, err)
+		log.Println("Warning: Failed to fetch user repos")
 	} else {
 		for _, repo := range userRepos {
-			if repo.Archived {
+			if repo.Private || repo.Archived {
 				continue
 			}
 			rel := RelationshipOwned
@@ -83,26 +77,20 @@ func FetchUserActivity(userID string, username string) error {
 			}
 			if err := storeKnownRepo(userID, repo.FullName, rel); err != nil {
 				log.Printf("Warning: Failed to store user repo %s: %v", repo.FullName, err)
-			} else {
-				totalRepos++
 			}
 		}
-		log.Printf("Found %d user repos for %s", len(userRepos), username)
 	}
 
 	// 3. Fetch PRs the user has authored (last 2 years, including closed)
 	contributedRepos, err := fetchContributedRepos(client, token, username)
 	if err != nil {
-		log.Printf("Warning: Failed to fetch contributed repos for %s: %v", username, err)
+		log.Println("Warning: Failed to fetch contributed repos")
 	} else {
 		for _, repoName := range contributedRepos {
 			if err := storeKnownRepo(userID, repoName, RelationshipContributed); err != nil {
 				log.Printf("Warning: Failed to store contributed repo %s: %v", repoName, err)
-			} else {
-				totalRepos++
 			}
 		}
-		log.Printf("Found %d repos with PRs from %s", len(contributedRepos), username)
 	}
 
 	// Update the fetch timestamp
@@ -114,7 +102,6 @@ func FetchUserActivity(userID string, username string) error {
 		log.Printf("Warning: Failed to update github_activity_fetched_at: %v", err)
 	}
 
-	log.Printf("Finished fetching GitHub activity for %s: %d total repo relationships stored", username, totalRepos)
 	LogRateLimits("User Activity Fetch")
 
 	return nil
@@ -191,7 +178,7 @@ func fetchContributedRepos(client *http.Client, token, username string) ([]strin
 	// Search for PRs authored by user in the last 2 years
 	// Include both open and closed/merged PRs
 	twoYearsAgo := time.Now().AddDate(-2, 0, 0).Format("2006-01-02")
-	query := fmt.Sprintf("author:%s type:pr created:>%s", username, twoYearsAgo)
+	query := fmt.Sprintf("author:%s is:public type:pr created:>%s", username, twoYearsAgo)
 
 	searchURL := fmt.Sprintf("https://api.github.com/search/issues?q=%s&per_page=100", url.QueryEscape(query))
 
@@ -302,11 +289,8 @@ func FetchIssuesFromKnownRepos(userID string) error {
 	}
 
 	if len(repos) == 0 {
-		log.Printf("No known repos for user %s, skipping issue fetch", userID)
 		return nil
 	}
-
-	log.Printf("Fetching issues from %d known repos for user %s", len(repos), userID)
 
 	client := &http.Client{Timeout: 30 * time.Second}
 	token := os.Getenv("GITHUB_TOKEN")
@@ -360,7 +344,6 @@ func FetchIssuesFromKnownRepos(userID string) error {
 		time.Sleep(2 * time.Second)
 	}
 
-	log.Printf("Fetched %d issues from known repos for user %s", totalIssues, userID)
 	LogRateLimits("Known Repos Issue Fetch")
 
 	return nil
@@ -374,8 +357,8 @@ func fetchRepoGoodFirstIssues(client *http.Client, token, repoName string) ([]Se
 	// Style 1: dashes (good-first-issue, help-wanted)
 	// Style 2: spaces (good first issue, help wanted)
 	labelQueries := []string{
-		fmt.Sprintf("repo:%s is:issue is:open label:good-first-issue", repoName),
-		fmt.Sprintf("repo:%s is:issue is:open label:\"good first issue\"", repoName),
+		fmt.Sprintf("repo:%s is:public is:issue is:open label:good-first-issue", repoName),
+		fmt.Sprintf("repo:%s is:public is:issue is:open label:\"good first issue\"", repoName),
 	}
 
 	seenIDs := make(map[int64]bool)
@@ -477,6 +460,6 @@ func UpdateUserLastActive(userID string) {
 		time.Now(), userID,
 	)
 	if err != nil {
-		log.Printf("Warning: Failed to update last_active_at for user %s: %v", userID, err)
+		log.Println("Warning: Failed to update last_active_at")
 	}
 }

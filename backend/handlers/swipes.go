@@ -11,8 +11,7 @@ import (
 
 func RecordSwipe(w http.ResponseWriter, r *http.Request) {
 	var req models.SwipeRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, "Invalid request body", http.StatusBadRequest)
+	if !decodeBody(w, r, &req) {
 		return
 	}
 
@@ -22,20 +21,11 @@ func RecordSwipe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Ensure user exists (for anonymous device IDs)
-	_, err := database.DB.Exec(
-		`INSERT OR IGNORE INTO users (id) VALUES (?)`,
-		req.UserID,
-	)
-	if err != nil {
-		log.Printf("Warning: Failed to ensure user exists: %v", err)
-	}
-
 	// Insert swipe record
 	result, err := database.DB.Exec(
 		`INSERT INTO swipe_history (user_id, issue_id, direction, viewed_time, more_info)
 		 VALUES (?, ?, ?, ?, ?)`,
-		req.UserID, req.IssueID, req.Direction, req.ViewedTime, req.MoreInfo,
+		accountID(r), req.IssueID, req.Direction, req.ViewedTime, req.MoreInfo,
 	)
 	if err != nil {
 		http.Error(w, "Failed to record swipe", http.StatusInternalServerError)
@@ -49,7 +39,7 @@ func RecordSwipe(w http.ResponseWriter, r *http.Request) {
 	if req.Direction == "right" {
 		_, err := database.DB.Exec(
 			`INSERT OR IGNORE INTO saved_issues (user_id, issue_id) VALUES (?, ?)`,
-			req.UserID, req.IssueID,
+			accountID(r), req.IssueID,
 		)
 		if err != nil {
 			log.Printf("Warning: Failed to save issue on right swipe: %v", err)
@@ -66,14 +56,12 @@ func RecordSwipe(w http.ResponseWriter, r *http.Request) {
 }
 
 type UndoSwipeRequest struct {
-	UserID  string `json:"user_id"`
-	SwipeID int64  `json:"swipe_id"`
+	SwipeID int64 `json:"swipe_id"`
 }
 
 func UndoSwipe(w http.ResponseWriter, r *http.Request) {
 	var req UndoSwipeRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, "Invalid request body", http.StatusBadRequest)
+	if !decodeBody(w, r, &req) {
 		return
 	}
 
@@ -82,7 +70,7 @@ func UndoSwipe(w http.ResponseWriter, r *http.Request) {
 	var issueID int64
 	err := database.DB.QueryRow(
 		`SELECT direction, issue_id FROM swipe_history WHERE id = ? AND user_id = ?`,
-		req.SwipeID, req.UserID,
+		req.SwipeID, accountID(r),
 	).Scan(&direction, &issueID)
 	if err != nil {
 		http.Error(w, "Swipe not found", http.StatusNotFound)
@@ -92,7 +80,7 @@ func UndoSwipe(w http.ResponseWriter, r *http.Request) {
 	// Delete the swipe record
 	_, err = database.DB.Exec(
 		`DELETE FROM swipe_history WHERE id = ? AND user_id = ?`,
-		req.SwipeID, req.UserID,
+		req.SwipeID, accountID(r),
 	)
 	if err != nil {
 		http.Error(w, "Failed to undo swipe", http.StatusInternalServerError)
@@ -104,7 +92,7 @@ func UndoSwipe(w http.ResponseWriter, r *http.Request) {
 	if direction == "right" {
 		database.DB.Exec(
 			`DELETE FROM saved_issues WHERE user_id = ? AND issue_id = ?`,
-			req.UserID, issueID,
+			accountID(r), issueID,
 		)
 	}
 

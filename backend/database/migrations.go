@@ -25,6 +25,9 @@ func RunMigrations() error {
 			github_id INTEGER UNIQUE,
 			created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 		)`,
+		`ALTER TABLE users ADD COLUMN session_digest BLOB`,
+		`ALTER TABLE users ADD COLUMN session_expires INTEGER`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS users_session ON users(session_digest) WHERE session_digest IS NOT NULL`,
 		`CREATE TABLE IF NOT EXISTS user_preferences (
 			user_id TEXT PRIMARY KEY,
 			languages TEXT DEFAULT '[]',

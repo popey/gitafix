@@ -9,15 +9,24 @@
   import IssueListModal from './lib/components/IssueListModal.svelte';
   import SwipeToast from './lib/components/SwipeToast.svelte';
   import GlobalStats from './lib/components/GlobalStats.svelte';
-  import { view, onboardingComplete, completeOnboarding, userId } from './lib/stores/user.js';
+  import { view, onboardingComplete, completeOnboarding } from './lib/stores/user.js';
   import { currentIssue, swipe } from './lib/stores/issues.js';
   import { removeSavedIssue } from './lib/stores/saved.js';
   import { theme, toggleTheme } from './lib/stores/theme.js';
   import { favorites, blocks } from './lib/stores/favorites.js';
-  import { getAllIssues, getSkippedIssues, getSavedIssuesDump, getAvailableIssues, getFilteredIssues } from './lib/api/client.js';
+  import { getLibrary, startSession } from './lib/api/client.js';
   import { initLocale, t, getSavedLocale } from './lib/i18n/index.js';
 
   let i18nReady = false;
+  let sessionError = false;
+  let migrationFailed = false;
+
+  function startFresh() {
+    localStorage.removeItem('gitafix_device_id');
+    localStorage.removeItem('gitafix_onboarding_complete');
+    localStorage.removeItem('gitafix_preferences');
+    location.reload();
+  }
 
   // Keyboard handler for closing detail modal
   function handleKeydown(event) {
@@ -34,6 +43,13 @@
     // Initialize i18n with saved preference or browser language
     const savedLocale = getSavedLocale();
     await initLocale(savedLocale ? [savedLocale] : []);
+    try {
+      await startSession();
+    } catch (error) {
+      sessionError = true;
+      migrationFailed = error.status === 409;
+      return;
+    }
     i18nReady = true;
 
     // Load favorites and blocks
@@ -98,41 +114,29 @@
     completeOnboarding(event.detail);
   }
 
+  let listType;
+  let page = 0;
+  let more = false;
+
   async function handleShowIssueList(event) {
-    const type = event.detail?.type;
-    if (!type) return;
-
+    listType = event.detail.type;
     showIssueList = true;
+    issueListTitle = $t(`issueList.title.${listType}`);
+    await loadPage(0);
+  }
+
+  async function loadPage(number) {
+    const type = listType;
     issueListLoading = true;
-    issueListItems = [];
-
-    issueListTitle = $t(`issueList.title.${type}`) || $t('savedList.title');
-
     try {
-      let response;
-      switch (type) {
-        case 'all':
-          response = await getAllIssues();
-          break;
-        case 'skipped':
-          response = await getSkippedIssues($userId);
-          break;
-        case 'saved':
-          response = await getSavedIssuesDump($userId);
-          break;
-        case 'available':
-          response = await getAvailableIssues($userId);
-          break;
-        case 'filtered':
-          response = await getFilteredIssues($userId);
-          break;
-        default:
-          response = { issues: [] };
-      }
-      issueListItems = response.issues || [];
-    } catch (e) {
-      console.error('Failed to load issues:', e);
+      const response = await getLibrary(type, number);
+      if (type !== listType) return;
+      page = number;
+      more = response.has_more;
+      issueListItems = response.issues;
+    } catch {
       issueListItems = [];
+      more = false;
     } finally {
       issueListLoading = false;
     }
@@ -152,7 +156,13 @@
   }
 </script>
 
-{#if !i18nReady}
+{#if sessionError}
+  <div class="session-error" role="alert">
+    <p>{$t(migrationFailed ? 'profile.migrationFailed' : 'profile.sessionFailed')}</p>
+    <button on:click={() => location.reload()}>{$t('common.retry')}</button>
+    {#if migrationFailed}<button on:click={startFresh}>{$t('profile.startFresh')}</button>{/if}
+  </div>
+{:else if !i18nReady}
   <!-- Wait for translations to load -->
   <div class="app loading-screen"></div>
 {:else if !$onboardingComplete}
@@ -242,6 +252,8 @@
       title={issueListTitle}
       issues={issueListItems}
       loading={issueListLoading}
+      {page} {more}
+      on:page={event => loadPage(event.detail)}
       on:close={closeIssueList}
     />
 
@@ -250,6 +262,8 @@
 {/if}
 
 <style>
+  .session-error { padding: 2rem; text-align: center; }
+  .session-error button { padding: 0.75rem; margin: 0.5rem; }
   .app {
     height: 100vh;
     height: 100dvh;

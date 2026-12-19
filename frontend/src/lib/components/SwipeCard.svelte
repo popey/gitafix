@@ -1,22 +1,9 @@
 <script>
   import { createEventDispatcher, onMount } from 'svelte';
-  import { marked } from 'marked';
-  import DOMPurify from 'dompurify';
+  import { renderMarkdown } from '../markdown.js';
   import { t } from '../i18n/index.js';
 
   export let issue;
-
-  // Configure marked for safe, minimal output
-  marked.setOptions({
-    breaks: true,
-    gfm: true
-  });
-
-  function renderMarkdown(text, noDescText) {
-    if (!text) return noDescText || 'No description available';
-    const html = marked.parse(text);
-    return DOMPurify.sanitize(html);
-  }
 
   $: descriptionHtml = renderMarkdown(issue.description, $t('detail.noDescription'));
   export let isTop = false;

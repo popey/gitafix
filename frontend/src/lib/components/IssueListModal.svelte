@@ -5,6 +5,8 @@
   export let isOpen = false;
   export let title = '';
   export let issues = [];
+  export let page = 0;
+  export let more = false;
   export let loading = false;
 
   const dispatch = createEventDispatcher();
@@ -67,12 +69,21 @@
             {/each}
           </tbody>
         </table>
+        {#if page || more}
+          <div class="pagination">
+            <button class="close-btn" disabled={!page} on:click={() => dispatch('page', page - 1)}>{$t('common.back')}</button>
+            {page + 1}
+            <button class="close-btn" disabled={!more} on:click={() => dispatch('page', page + 1)}>{$t('common.continue')}</button>
+          </div>
+        {/if}
       {/if}
     </div>
   </div>
 {/if}
 
 <style>
+  .pagination { display: flex; justify-content: space-between; align-items: center; padding: 1rem; }
+  .pagination button:disabled { opacity: 0.45; }
   .modal-container {
     position: fixed;
     inset: 0;

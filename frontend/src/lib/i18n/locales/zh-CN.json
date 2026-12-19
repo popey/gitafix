@@ -166,7 +166,7 @@
     "resetConfirmNewId": "新的匿名 ID",
     "resetConfirmFreshOnboarding": "重新引导",
     "resetConfirmNoHistory": "无已保存的 issue 或滑动历史",
-    "resetConfirmNote": "你可能会看到之前滑动过的 issue。",
+    "resetConfirmNote": "重置将删除服务器上的账户数据。备份和日志中可能仍保留部分数据。",
     "resetCancel": "取消",
     "resetConfirm": "确定，重置账户",
     "vibrancy": {
@@ -235,11 +235,11 @@
     "manageFavoritesBlocks": "在个人资料页面管理你的收藏和屏蔽。",
     "yourData": "你的数据",
     "yourDataDesc": "Git a Fix 仅存储提供推荐所需的最少数据：",
-    "dataId": "一个随机数字，与你无关联",
+    "dataId": "有效期为一年的安全 Cookie",
     "dataPrefs": "你选择的语言和框架",
     "dataHistory": "你跳过或保存了哪些 issue",
     "dataGithub": "仅在你选择添加时",
-    "dataNote": "我们不存储你的 IP 地址、浏览器信息或电子邮件。访问个人资料页面查看你的统计数据、浏览你的数据或重置账户。",
+    "dataNote": "重置将删除服务器上的账户数据。备份和日志中可能仍保留部分数据。",
     "credits": "使用 Svelte + Go 构建。",
     "creditsSource": "Issue 来源于 GitHub 公开 API。"
   },

@@ -1,38 +1,21 @@
 package handlers
 
 import (
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"log"
 	"net/http"
-	"regexp"
 	"slices"
 	"strconv"
-	"strings"
 
 	"gitafix/database"
 	"gitafix/github"
 	"gitafix/models"
 )
 
-// UUID validation pattern
-var uuidPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
-
-func isValidUserID(userID string) bool {
-	return uuidPattern.MatchString(userID)
-}
-
 func GetIssues(w http.ResponseWriter, r *http.Request) {
 	limitStr := r.URL.Query().Get("limit")
-	userID := r.URL.Query().Get("user_id")
-
-	// Validate user ID format to prevent malformed requests
-	if userID != "" && !isValidUserID(userID) {
-		log.Printf("Invalid user_id format rejected: %s", userID)
-		http.Error(w, "Invalid user_id format", http.StatusBadRequest)
-		return
-	}
+	userID := accountID(r)
 
 	limit := 16
 	if limitStr != "" {
@@ -58,7 +41,6 @@ func GetIssues(w http.ResponseWriter, r *http.Request) {
 		FROM user_preferences WHERE user_id = ?
 	`, userID).Scan(&languagesJSON, &humanLanguagesJSON, &issueAgePreference, &minRepoStars, &githubUsername)
 	if err != nil {
-		log.Printf("No preferences found for user %s: %v", userID, err)
 		humanLanguagesJSON = `["en"]` // Default to English
 		issueAgePreference = 0        // 0 = no filter
 		minRepoStars = 0              // 0 = no filter (but still exclude zero-star)
@@ -79,7 +61,6 @@ func GetIssues(w http.ResponseWriter, r *http.Request) {
 
 	// Expand "C / C++" to both C and C++ for matching
 	expandedLanguages := expandLanguages(userLanguages)
-	log.Printf("User %s programming languages: %v (expanded: %v), human languages: %v, minStars: %d, maxAgeDays: %d", userID, userLanguages, expandedLanguages, humanLanguages, minRepoStars, issueAgePreference)
 
 	// Build vibrancy filter (minimum stars)
 	// Always filter out zero-star repos (personal projects), unless user explicitly chose 0
@@ -368,66 +349,6 @@ func GetIssues(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(response)
 }
 
-// GetAllIssues returns all issues in the database (admin endpoint)
-func GetAllIssues(w http.ResponseWriter, r *http.Request) {
-	rows, err := database.DB.Query(`
-		SELECT id, github_id, title, description, repo, language, tags, url, created_at,
-			COALESCE(comment_count, 0), COALESCE(repo_stars, 0), COALESCE(repo_description, ''),
-			COALESCE(repo_contributors, 0), COALESCE(repo_forks, 0)
-		FROM issues
-		ORDER BY created_at DESC
-	`)
-	if err != nil {
-		http.Error(w, "Failed to fetch issues", http.StatusInternalServerError)
-		log.Printf("Error fetching all issues: %v", err)
-		return
-	}
-	defer rows.Close()
-
-	var issues []models.Issue
-	for rows.Next() {
-		var issue models.Issue
-		var tagsJSON string
-
-		err := rows.Scan(
-			&issue.ID,
-			&issue.GitHubID,
-			&issue.Title,
-			&issue.Description,
-			&issue.Repo,
-			&issue.Language,
-			&tagsJSON,
-			&issue.URL,
-			&issue.CreatedAt,
-			&issue.CommentCount,
-			&issue.RepoStars,
-			&issue.RepoDescription,
-			&issue.RepoContributors,
-			&issue.RepoForks,
-		)
-		if err != nil {
-			log.Printf("Error scanning issue: %v", err)
-			continue
-		}
-
-		if tagsJSON != "" {
-			json.Unmarshal([]byte(tagsJSON), &issue.Tags)
-		}
-
-		issues = append(issues, issue)
-	}
-
-	if issues == nil {
-		issues = []models.Issue{}
-	}
-
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]interface{}{
-		"issues": issues,
-		"count":  len(issues),
-	})
-}
-
 func SeedIssuesIfEmpty() error {
 	var count int
 	err := database.DB.QueryRow("SELECT COUNT(*) FROM issues").Scan(&count)
@@ -531,158 +452,6 @@ func expandLanguages(languages []string) []string {
 	return expanded
 }
 
-// GetSkippedIssues returns issues the user has swiped left on
-func GetSkippedIssues(w http.ResponseWriter, r *http.Request) {
-	userID := r.URL.Query().Get("user_id")
-
-	rows, err := database.DB.Query(`
-		SELECT i.id, i.github_id, i.title, i.description, i.repo, i.language, i.tags, i.url, i.created_at,
-			COALESCE(i.comment_count, 0), COALESCE(i.repo_stars, 0), COALESCE(i.repo_description, ''),
-			COALESCE(i.repo_contributors, 0), COALESCE(i.repo_forks, 0)
-		FROM issues i
-		INNER JOIN swipe_history sh ON i.id = sh.issue_id
-		WHERE sh.user_id = ? AND sh.direction = 'left'
-		ORDER BY sh.timestamp DESC
-	`, userID)
-	if err != nil {
-		http.Error(w, "Failed to fetch issues", http.StatusInternalServerError)
-		log.Printf("Error fetching skipped issues: %v", err)
-		return
-	}
-	defer rows.Close()
-
-	issues := scanIssueRows(rows)
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]interface{}{
-		"issues": issues,
-		"count":  len(issues),
-	})
-}
-
-// GetSavedIssuesDump returns saved issues for dump view (admin style)
-func GetSavedIssuesDump(w http.ResponseWriter, r *http.Request) {
-	userID := r.URL.Query().Get("user_id")
-
-	rows, err := database.DB.Query(`
-		SELECT i.id, i.github_id, i.title, i.description, i.repo, i.language, i.tags, i.url, i.created_at,
-			COALESCE(i.comment_count, 0), COALESCE(i.repo_stars, 0), COALESCE(i.repo_description, ''),
-			COALESCE(i.repo_contributors, 0), COALESCE(i.repo_forks, 0)
-		FROM issues i
-		INNER JOIN saved_issues si ON i.id = si.issue_id
-		WHERE si.user_id = ?
-		ORDER BY si.timestamp DESC
-	`, userID)
-	if err != nil {
-		http.Error(w, "Failed to fetch issues", http.StatusInternalServerError)
-		log.Printf("Error fetching saved issues dump: %v", err)
-		return
-	}
-	defer rows.Close()
-
-	issues := scanIssueRows(rows)
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]interface{}{
-		"issues": issues,
-		"count":  len(issues),
-	})
-}
-
-// GetAvailableIssues returns issues the user hasn't swiped on yet
-func GetAvailableIssues(w http.ResponseWriter, r *http.Request) {
-	userID := r.URL.Query().Get("user_id")
-
-	rows, err := database.DB.Query(`
-		SELECT i.id, i.github_id, i.title, i.description, i.repo, i.language, i.tags, i.url, i.created_at,
-			COALESCE(i.comment_count, 0), COALESCE(i.repo_stars, 0), COALESCE(i.repo_description, ''),
-			COALESCE(i.repo_contributors, 0), COALESCE(i.repo_forks, 0)
-		FROM issues i
-		WHERE COALESCE(i.state, 'open') = 'open'
-			AND i.id NOT IN (SELECT issue_id FROM swipe_history WHERE user_id = ?)
-			AND i.id NOT IN (SELECT issue_id FROM saved_issues WHERE user_id = ?)
-		ORDER BY i.created_at DESC
-	`, userID, userID)
-	if err != nil {
-		http.Error(w, "Failed to fetch issues", http.StatusInternalServerError)
-		log.Printf("Error fetching available issues: %v", err)
-		return
-	}
-	defer rows.Close()
-
-	issues := scanIssueRows(rows)
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]interface{}{
-		"issues": issues,
-		"count":  len(issues),
-	})
-}
-
-// GetFilteredIssues returns issues that match the user's language preferences
-func GetFilteredIssues(w http.ResponseWriter, r *http.Request) {
-	userID := r.URL.Query().Get("user_id")
-
-	// Get user's language preferences
-	var languagesJSON string
-	err := database.DB.QueryRow(`SELECT languages FROM user_preferences WHERE user_id = ?`, userID).Scan(&languagesJSON)
-
-	var userLanguages []string
-	if err == nil && languagesJSON != "" {
-		json.Unmarshal([]byte(languagesJSON), &userLanguages)
-	}
-
-	var rows *sql.Rows
-	if len(userLanguages) == 0 {
-		// No language filter - return all open issues not swiped
-		rows, err = database.DB.Query(`
-			SELECT i.id, i.github_id, i.title, i.description, i.repo, i.language, i.tags, i.url, i.created_at,
-				COALESCE(i.comment_count, 0), COALESCE(i.repo_stars, 0), COALESCE(i.repo_description, ''),
-				COALESCE(i.repo_contributors, 0), COALESCE(i.repo_forks, 0)
-			FROM issues i
-			WHERE COALESCE(i.state, 'open') = 'open'
-				AND i.id NOT IN (SELECT issue_id FROM swipe_history WHERE user_id = ?)
-				AND i.id NOT IN (SELECT issue_id FROM saved_issues WHERE user_id = ?)
-			ORDER BY i.created_at DESC
-		`, userID, userID)
-	} else {
-		// Apply language filter (case-insensitive)
-		expanded := expandLanguages(userLanguages)
-		placeholders := make([]string, len(expanded))
-		args := make([]interface{}, 0, len(expanded)+2)
-		args = append(args, userID, userID)
-		for i, lang := range expanded {
-			placeholders[i] = "LOWER(?)"
-			args = append(args, lang)
-		}
-
-		query := fmt.Sprintf(`
-			SELECT i.id, i.github_id, i.title, i.description, i.repo, i.language, i.tags, i.url, i.created_at,
-				COALESCE(i.comment_count, 0), COALESCE(i.repo_stars, 0), COALESCE(i.repo_description, ''),
-				COALESCE(i.repo_contributors, 0), COALESCE(i.repo_forks, 0)
-			FROM issues i
-			WHERE COALESCE(i.state, 'open') = 'open'
-				AND i.id NOT IN (SELECT issue_id FROM swipe_history WHERE user_id = ?)
-				AND i.id NOT IN (SELECT issue_id FROM saved_issues WHERE user_id = ?)
-				AND LOWER(i.language) IN (%s)
-			ORDER BY i.created_at DESC
-		`, strings.Join(placeholders, ","))
-
-		rows, err = database.DB.Query(query, args...)
-	}
-
-	if err != nil {
-		http.Error(w, "Failed to fetch issues", http.StatusInternalServerError)
-		log.Printf("Error fetching filtered issues: %v", err)
-		return
-	}
-	defer rows.Close()
-
-	issues := scanIssueRows(rows)
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]interface{}{
-		"issues": issues,
-		"count":  len(issues),
-	})
-}
-
 // maybeRefreshGitHubActivity checks if a user's GitHub activity should be refreshed
 // and triggers a background refresh if needed. This is called asynchronously from GetIssues.
 func maybeRefreshGitHubActivity(userID, githubUsername string) {
@@ -692,45 +461,4 @@ func maybeRefreshGitHubActivity(userID, githubUsername string) {
 	if err := github.FetchUserActivity(userID, githubUsername); err != nil {
 		log.Printf("Background GitHub refresh failed: %v", err)
 	}
-}
-
-// scanIssueRows is a helper to scan issue rows into a slice
-func scanIssueRows(rows *sql.Rows) []models.Issue {
-	var issues []models.Issue
-	for rows.Next() {
-		var issue models.Issue
-		var tagsJSON string
-
-		err := rows.Scan(
-			&issue.ID,
-			&issue.GitHubID,
-			&issue.Title,
-			&issue.Description,
-			&issue.Repo,
-			&issue.Language,
-			&tagsJSON,
-			&issue.URL,
-			&issue.CreatedAt,
-			&issue.CommentCount,
-			&issue.RepoStars,
-			&issue.RepoDescription,
-			&issue.RepoContributors,
-			&issue.RepoForks,
-		)
-		if err != nil {
-			log.Printf("Error scanning issue: %v", err)
-			continue
-		}
-
-		if tagsJSON != "" {
-			json.Unmarshal([]byte(tagsJSON), &issue.Tags)
-		}
-
-		issues = append(issues, issue)
-	}
-
-	if issues == nil {
-		issues = []models.Issue{}
-	}
-	return issues
 }

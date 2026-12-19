@@ -27,11 +27,7 @@ type FlagRequest struct {
 
 // FlagIssue flags an issue with given reasons
 func FlagIssue(w http.ResponseWriter, r *http.Request) {
-	userID := r.URL.Query().Get("user_id")
-	if userID == "" {
-		http.Error(w, "user_id is required", http.StatusBadRequest)
-		return
-	}
+	userID := accountID(r)
 
 	issueIDStr := chi.URLParam(r, "issueID")
 	issueID, err := strconv.Atoi(issueIDStr)
@@ -41,8 +37,7 @@ func FlagIssue(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req FlagRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, "Invalid request body", http.StatusBadRequest)
+	if !decodeBody(w, r, &req) {
 		return
 	}
 
@@ -83,8 +78,6 @@ func FlagIssue(w http.ResponseWriter, r *http.Request) {
 		log.Printf("Error flagging issue: %v", err)
 		return
 	}
-
-	log.Printf("Issue %d flagged by user %s with reasons: %v", issueID, userID[:8], validReasons)
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]bool{"success": true})

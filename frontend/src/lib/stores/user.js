@@ -1,38 +1,6 @@
-import { writable, get } from 'svelte/store';
+import { writable } from 'svelte/store';
 import { updatePreferences } from '../api/client.js';
 
-// Generate UUID v4 with fallback for older browsers
-function generateUUID() {
-  // Try native crypto.randomUUID first (modern browsers)
-  if (typeof crypto !== 'undefined' && crypto.randomUUID) {
-    return crypto.randomUUID();
-  }
-  // Fallback for older browsers
-  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function(c) {
-    const r = Math.random() * 16 | 0;
-    const v = c === 'x' ? r : (r & 0x3 | 0x8);
-    return v.toString(16);
-  });
-}
-
-// Generate or retrieve anonymous device ID (UUID v4, no PII)
-function getOrCreateDeviceId() {
-  try {
-    if (typeof localStorage === 'undefined') return generateUUID();
-
-    let deviceId = localStorage.getItem('gitafix_device_id');
-    if (!deviceId) {
-      deviceId = generateUUID();
-      localStorage.setItem('gitafix_device_id', deviceId);
-    }
-    return deviceId;
-  } catch (e) {
-    console.error('Failed to get/create device ID:', e);
-    return generateUUID();
-  }
-}
-
-export const userId = writable(getOrCreateDeviceId());
 export const view = writable('swipe'); // 'swipe' | 'saved' | 'profile'
 
 // Check if onboarding is complete
@@ -66,9 +34,8 @@ export async function completeOnboarding(preferences) {
 
   // Sync to backend BEFORE marking onboarding complete
   // This ensures issue filtering works on first fetch
-  const currentUserId = get(userId);
   try {
-    await updatePreferences(currentUserId, {
+    await updatePreferences({
       github_username: preferences.githubUsername || '',
       languages: preferences.languages || [],
       human_languages: preferences.humanLanguages || ['en'],
@@ -97,18 +64,4 @@ export function resetOnboarding() {
     localStorage.removeItem('gitafix_onboarding_complete');
     localStorage.removeItem('gitafix_preferences');
   }
-}
-
-export function resetUser() {
-  // Generate a new device ID (UUID)
-  const newDeviceId = generateUUID();
-  try {
-    if (typeof localStorage !== 'undefined') {
-      localStorage.setItem('gitafix_device_id', newDeviceId);
-    }
-  } catch (e) {
-    console.error('Failed to save device ID:', e);
-  }
-  userId.set(newDeviceId);
-  resetOnboarding();
 }

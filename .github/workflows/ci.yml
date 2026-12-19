@@ -65,6 +65,15 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci --ignore-scripts --no-audit
       - run: npm run build
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27.x'
+          cache-dependency-path: backend/go.sum
+      - name: Prepare browser tests
+        run: |
+          command -v sqlite3 || (sudo apt-get update && sudo apt-get install -y sqlite3)
+          npx playwright install --with-deps chromium
+      - run: npm run test:browser
       - name: Report npm advisories
         run: |
           npm audit --json > "$RUNNER_TEMP/audit.json" || {
