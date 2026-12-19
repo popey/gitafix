@@ -98,6 +98,7 @@ function findBestLocale(lang) {
 
 // Initialize with browser language or default
 export async function initLocale(preferredLocales = []) {
+  await loadTranslations(DEFAULT_LOCALE);
   // Get browser languages (navigator.languages is more complete than navigator.language)
   const browserLangs = typeof navigator !== 'undefined'
     ? [...(navigator.languages || []), navigator.language].filter(Boolean)
@@ -109,7 +110,7 @@ export async function initLocale(preferredLocales = []) {
   for (const lang of candidates) {
     const matched = findBestLocale(lang);
     if (matched) {
-      await loadTranslations(matched);
+      if (matched !== DEFAULT_LOCALE) await loadTranslations(matched);
       locale.set(matched);
       return matched;
     }
@@ -132,7 +133,7 @@ export const t = derived(
   ([$locale, $translations]) => {
     return (key, params = {}) => {
       const trans = $translations[$locale] || $translations[DEFAULT_LOCALE] || {};
-      let text = getNestedValue(trans, key);
+      let text = getNestedValue(trans, key) ?? getNestedValue($translations[DEFAULT_LOCALE], key);
 
       if (text === undefined) {
         // Return key as fallback (helps identify missing translations)

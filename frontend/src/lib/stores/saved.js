@@ -1,6 +1,5 @@
-import { writable, get } from 'svelte/store';
+import { writable } from 'svelte/store';
 import { getSavedIssues, deleteSavedIssue } from '../api/client.js';
-import { userId } from './user.js';
 
 export const savedIssues = writable([]);
 export const savedLoading = writable(false);
@@ -10,10 +9,8 @@ export async function fetchSavedIssues() {
   savedLoading.set(true);
   savedError.set(null);
 
-  const currentUserId = get(userId);
-
   try {
-    const response = await getSavedIssues(currentUserId);
+    const response = await getSavedIssues();
     savedIssues.set(response.saved_issues || []);
   } catch (e) {
     savedError.set(e.message);
@@ -24,13 +21,12 @@ export async function fetchSavedIssues() {
 }
 
 export async function removeSavedIssue(issueId) {
-  const currentUserId = get(userId);
 
   // Optimistically update UI
   savedIssues.update(issues => issues.filter(s => s.issue.id !== issueId));
 
   try {
-    await deleteSavedIssue(currentUserId, issueId);
+    await deleteSavedIssue(issueId);
   } catch (e) {
     console.error('Failed to delete saved issue:', e);
     // Refetch to restore state on error

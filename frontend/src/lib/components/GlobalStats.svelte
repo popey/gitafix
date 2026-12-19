@@ -320,7 +320,7 @@
             <table>
               <thead>
                 <tr>
-                  <th>{$t('siteStats.userId')}</th>
+                  <th>#</th>
                   <th class="text-right">{$t('siteStats.swipes')}</th>
                   <th class="text-right">{$t('siteStats.saves')}</th>
                 </tr>
@@ -328,7 +328,7 @@
               <tbody>
                 {#each stats.most_active_users as user}
                   <tr>
-                    <td class="user-id">{user.user_id}</td>
+                    <td class="user-id">{user.rank}</td>
                     <td class="count">{user.swipe_count}</td>
                     <td class="count saves">{user.save_count}</td>
                   </tr>

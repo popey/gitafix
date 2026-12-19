@@ -1,10 +1,8 @@
 <script>
   import { createEventDispatcher } from 'svelte';
-  import { marked } from 'marked';
-  import DOMPurify from 'dompurify';
+  import { renderMarkdown } from '../markdown.js';
   import { t } from '../i18n/index.js';
   import { favorites, blocks } from '../stores/favorites.js';
-  import { userId } from '../stores/user.js';
   import { flagIssue } from '../api/client.js';
 
   export let issue;
@@ -28,18 +26,6 @@
   let flagSubmitting = false;
   let flagSuccess = false;
   let flagError = false;
-
-  // Configure marked for safe, minimal output
-  marked.setOptions({
-    breaks: true,
-    gfm: true
-  });
-
-  function renderMarkdown(text, noDescText) {
-    if (!text) return `<p>${noDescText || 'No description available'}</p>`;
-    const html = marked.parse(text);
-    return DOMPurify.sanitize(html);
-  }
 
   $: descriptionHtml = issue ? renderMarkdown(issue.description, $t('detail.noDescription')) : '';
 
@@ -272,7 +258,7 @@
     flagError = false;
 
     try {
-      await flagIssue($userId, issue.id, selectedReasons);
+      await flagIssue(issue.id, selectedReasons);
       flagSuccess = true;
       // Auto-close after success (give user time to see confirmation)
       setTimeout(() => {

@@ -166,7 +166,7 @@
     "resetConfirmNewId": "新しい匿名 ID",
     "resetConfirmFreshOnboarding": "新規オンボーディング",
     "resetConfirmNoHistory": "履歴なし",
-    "resetConfirmNote": "以前スワイプした内容が表示される場合があります。",
+    "resetConfirmNote": "リセットするとサーバー上のアカウントデータが削除されます。バックアップやログにはデータが残ることがあります。",
     "resetCancel": "キャンセル",
     "resetConfirm": "はい、リセットする",
     "vibrancy": {
@@ -235,11 +235,11 @@
     "manageFavoritesBlocks": "プロフィールから管理できます。",
     "yourData": "データ管理",
     "yourDataDesc": "最小限のデータのみ保存します：",
-    "dataId": "匿名ランダム ID",
+    "dataId": "有効期間が1年の安全なCookie",
     "dataPrefs": "言語とフレームワークの設定",
     "dataHistory": "スワイプ履歴",
     "dataGithub": "連携時のみ使用",
-    "dataNote": "個人情報は保存しません。プロフィールからリセット可能です。",
+    "dataNote": "リセットするとサーバー上のアカウントデータが削除されます。バックアップやログにはデータが残ることがあります。",
     "credits": "Svelte + Go で構築。",
     "creditsSource": "GitHub 公開 API を使用。"
   },

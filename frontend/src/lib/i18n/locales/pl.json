@@ -166,7 +166,7 @@
     "resetConfirmNewId": "Nowym anonimowym ID",
     "resetConfirmFreshOnboarding": "Nowym onboardingiem",
     "resetConfirmNoHistory": "Brakiem historii przesunięć",
-    "resetConfirmNote": "Możesz zobaczyć issue przesunięte wcześniej.",
+    "resetConfirmNote": "Reset usuwa dane konta z serwera. Dane mogą pozostać w kopiach zapasowych i dziennikach.",
     "resetCancel": "Anuluj",
     "resetConfirm": "Tak, zresetuj",
     "vibrancy": {
@@ -235,11 +235,11 @@
     "manageFavoritesBlocks": "Zarządzaj tym w Profilu.",
     "yourData": "Twoje dane",
     "yourDataDesc": "Zbieramy tylko minimum:",
-    "dataId": "Losowe, anonimowe ID",
+    "dataId": "Bezpieczny plik cookie ważny przez rok",
     "dataPrefs": "Wybrane języki i frameworki",
     "dataHistory": "Historia przesunięć",
     "dataGithub": "Tylko po połączeniu konta",
-    "dataNote": "Brak IP i e-maila. Zarządzaj danymi w Profilu.",
+    "dataNote": "Reset usuwa dane konta z serwera. Dane mogą pozostać w kopiach zapasowych i dziennikach.",
     "credits": "Svelte + Go.",
     "creditsSource": "API GitHub."
   },

@@ -2,12 +2,14 @@ package middleware
 
 import (
 	"net/http"
+	"net/netip"
 	"sync"
 	"time"
 )
 
 // RateLimiter tracks request counts per IP
 type RateLimiter struct {
+	proxy    netip.Addr
 	requests map[string][]time.Time
 	mu       sync.RWMutex
 	limit    int           // max requests per window
@@ -15,11 +17,11 @@ type RateLimiter struct {
 }
 
 // NewRateLimiter creates a rate limiter with specified limits
-func NewRateLimiter(limit int, window time.Duration) *RateLimiter {
+func NewRateLimiter(limit int, window time.Duration, proxy netip.Addr) *RateLimiter {
 	rl := &RateLimiter{
-		requests: make(map[string][]time.Time),
-		limit:    limit,
-		window:   window,
+		proxy: proxy, requests: make(map[string][]time.Time),
+		limit:  limit,
+		window: window,
 	}
 	// Start cleanup goroutine
 	go rl.cleanup()
@@ -78,24 +80,26 @@ func (rl *RateLimiter) isAllowed(ip string) bool {
 	return true
 }
 
-// getClientIP extracts the client IP from the request
-func getClientIP(r *http.Request) string {
-	// Check X-Forwarded-For header (for proxies)
-	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-		return xff
+// Trust one canonical address only when the immediate peer is configured
+// to overwrite this header. Never use the caller-supplied forwarded chain.
+func (rl *RateLimiter) getClientIP(r *http.Request) string {
+	peer, err := netip.ParseAddrPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
 	}
-	// Check X-Real-IP header
-	if xri := r.Header.Get("X-Real-IP"); xri != "" {
-		return xri
+	addr := peer.Addr().Unmap()
+	if addr == rl.proxy {
+		if client, err := netip.ParseAddr(r.Header.Get("X-Real-IP")); err == nil {
+			return client.Unmap().String()
+		}
 	}
-	// Fall back to RemoteAddr
-	return r.RemoteAddr
+	return addr.String()
 }
 
 // Limit returns middleware that rate limits by IP
 func (rl *RateLimiter) Limit(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ip := getClientIP(r)
+		ip := rl.getClientIP(r)
 
 		if !rl.isAllowed(ip) {
 			http.Error(w, "Rate limit exceeded. Please slow down.", http.StatusTooManyRequests)

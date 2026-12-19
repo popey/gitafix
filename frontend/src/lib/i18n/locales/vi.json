@@ -166,7 +166,7 @@
     "resetConfirmNewId": "ID ẩn danh mới",
     "resetConfirmFreshOnboarding": "Onboarding mới",
     "resetConfirmNoHistory": "Không có issue đã lưu hoặc lịch sử vuốt",
-    "resetConfirmNote": "Bạn có thể thấy issue đã vuốt trước đó.",
+    "resetConfirmNote": "Đặt lại sẽ xóa dữ liệu tài khoản trên máy chủ. Dữ liệu có thể vẫn còn trong bản sao lưu và nhật ký.",
     "resetCancel": "Hủy",
     "resetConfirm": "Có, Đặt lại tài khoản",
     "vibrancy": {
@@ -235,11 +235,11 @@
     "manageFavoritesBlocks": "Quản lý yêu thích và chặn từ trang Hồ sơ.",
     "yourData": "Dữ liệu của bạn",
     "yourDataDesc": "Git a Fix lưu trữ dữ liệu tối thiểu để cung cấp đề xuất:",
-    "dataId": "Một số ngẫu nhiên, không liên kết với bạn",
+    "dataId": "Cookie bảo mật có hiệu lực một năm",
     "dataPrefs": "Ngôn ngữ và framework bạn đã chọn",
     "dataHistory": "Issue nào bạn đã bỏ qua hoặc lưu",
     "dataGithub": "Chỉ khi bạn chọn thêm",
-    "dataNote": "Chúng tôi không lưu địa chỉ IP, thông tin trình duyệt hoặc email của bạn. Truy cập trang Hồ sơ để xem thống kê, khám phá dữ liệu hoặc đặt lại tài khoản.",
+    "dataNote": "Đặt lại sẽ xóa dữ liệu tài khoản trên máy chủ. Dữ liệu có thể vẫn còn trong bản sao lưu và nhật ký.",
     "credits": "Xây dựng với Svelte + Go.",
     "creditsSource": "Issue lấy từ API công khai của GitHub."
   },

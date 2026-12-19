@@ -10,23 +10,18 @@ import (
 )
 
 type SaveRequest struct {
-	UserID  string `json:"user_id"`
-	IssueID int64  `json:"issue_id"`
+	IssueID int64 `json:"issue_id"`
 }
 
 func SaveIssue(w http.ResponseWriter, r *http.Request) {
 	var req SaveRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, "Invalid request body", http.StatusBadRequest)
+	if !decodeBody(w, r, &req) {
 		return
 	}
 
-	// Ensure user exists (for anonymous device IDs)
-	database.DB.Exec(`INSERT OR IGNORE INTO users (id) VALUES (?)`, req.UserID)
-
 	_, err := database.DB.Exec(
 		`INSERT OR IGNORE INTO saved_issues (user_id, issue_id) VALUES (?, ?)`,
-		req.UserID, req.IssueID,
+		accountID(r), req.IssueID,
 	)
 	if err != nil {
 		http.Error(w, "Failed to save issue", http.StatusInternalServerError)
@@ -39,14 +34,10 @@ func SaveIssue(w http.ResponseWriter, r *http.Request) {
 }
 
 func GetSavedIssues(w http.ResponseWriter, r *http.Request) {
-	userID := r.URL.Query().Get("user_id")
-	if userID == "" {
-		http.Error(w, "Missing user_id parameter", http.StatusBadRequest)
-		return
-	}
+	userID := accountID(r)
 
 	query := `
-		SELECT s.id, s.timestamp, i.id, i.github_id, i.title, i.description, i.repo, i.language, i.tags, i.url, i.created_at,
+		SELECT s.id, s.timestamp, i.id, i.github_id, i.title, COALESCE(i.description,''), i.repo, COALESCE(i.language,''), COALESCE(i.tags,'[]'), i.url, i.created_at,
 			COALESCE(i.comment_count, 0), COALESCE(i.repo_stars, 0), COALESCE(i.repo_description, ''),
 			COALESCE(i.repo_contributors, 0), COALESCE(i.repo_forks, 0), COALESCE(i.state, 'open')
 		FROM saved_issues s
@@ -110,14 +101,13 @@ func GetSavedIssues(w http.ResponseWriter, r *http.Request) {
 
 func DeleteSavedIssue(w http.ResponseWriter, r *http.Request) {
 	var req SaveRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, "Invalid request body", http.StatusBadRequest)
+	if !decodeBody(w, r, &req) {
 		return
 	}
 
 	result, err := database.DB.Exec(
 		`DELETE FROM saved_issues WHERE user_id = ? AND issue_id = ?`,
-		req.UserID, req.IssueID,
+		accountID(r), req.IssueID,
 	)
 	if err != nil {
 		http.Error(w, "Failed to delete saved issue", http.StatusInternalServerError)
@@ -134,14 +124,10 @@ func DeleteSavedIssue(w http.ResponseWriter, r *http.Request) {
 }
 
 func GetRankedSavedIssues(w http.ResponseWriter, r *http.Request) {
-	userID := r.URL.Query().Get("user_id")
-	if userID == "" {
-		http.Error(w, "Missing user_id parameter", http.StatusBadRequest)
-		return
-	}
+	userID := accountID(r)
 
 	query := `
-		SELECT s.id, s.preference_score, s.timestamp, i.id, i.github_id, i.title, i.description, i.repo, i.language, i.tags, i.url, i.created_at,
+		SELECT s.id, s.preference_score, s.timestamp, i.id, i.github_id, i.title, COALESCE(i.description,''), i.repo, COALESCE(i.language,''), COALESCE(i.tags,'[]'), i.url, i.created_at,
 			COALESCE(i.comment_count, 0), COALESCE(i.repo_stars, 0), COALESCE(i.repo_description, ''),
 			COALESCE(i.repo_contributors, 0), COALESCE(i.repo_forks, 0), COALESCE(i.state, 'open')
 		FROM saved_issues s

@@ -1,6 +1,5 @@
 import { writable, derived, get } from 'svelte/store';
 import { getIssues, recordSwipe, undoSwipe } from '../api/client.js';
-import { userId } from './user.js';
 
 export const issues = writable([]);
 export const currentIndex = writable(0);
@@ -30,10 +29,8 @@ export async function fetchIssues() {
   loading.set(true);
   error.set(null);
 
-  const currentUserId = get(userId);
-
   try {
-    const response = await getIssues(BATCH_SIZE, currentUserId);
+    const response = await getIssues(BATCH_SIZE);
     // Dedupe by issue ID to avoid showing same issue twice
     issues.update(current => {
       const existingIds = new Set(current.map(i => i.id));
@@ -50,7 +47,6 @@ export async function fetchIssues() {
 }
 
 export async function swipe(direction) {
-  const currentUserId = get(userId);
   const currentIssues = get(issues);
   const idx = get(currentIndex);
 
@@ -63,7 +59,7 @@ export async function swipe(direction) {
   // Record swipe in background
   let swipeId = null;
   try {
-    const response = await recordSwipe(currentUserId, currentIssueData.id, direction);
+    const response = await recordSwipe(currentIssueData.id, direction);
     swipeId = response.swipe_id;
 
     // Store last swipe for undo
@@ -91,11 +87,9 @@ export async function undoLastSwipe() {
   const last = get(lastSwipe);
   if (!last) return false;
 
-  const currentUserId = get(userId);
-
   try {
     // Call backend to undo the swipe
-    await undoSwipe(currentUserId, last.swipeId);
+    await undoSwipe(last.swipeId);
 
     // Move back to the previous card
     currentIndex.set(last.index);

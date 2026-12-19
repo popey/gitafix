@@ -103,10 +103,25 @@ Blocked repos and orgs will never appear in your swipe feed again. Manage your l
 
 ## Privacy
 
-The browser stores preferences and an anonymous device identifier. The server
-stores preferences, swipes, saved issues, favourites, blocks, reports and optional
-GitHub profile information. Infrastructure logs can include IP addresses and
-request details. Reset currently clears local state and leaves server records in place.
+A first-party Secure, HttpOnly cookie gives this browser access to an anonymous
+account for up to a year. Clearing the cookie loses access. Gitafix stores
+preferences, saved issues, swipes, favourites, blocks, flags and optional GitHub
+activity. Local storage holds onboarding choices and preferences. Infrastructure
+logs may contain IP addresses and request details.
+
+Reset Account deletes the account and related rows from the live database
+before clearing local preferences. Backups, historical reports and independent
+caches of public GitHub data may outlast the account.
+
+### Upgrading from device IDs
+
+Deploy the frontend and API together over HTTPS. Legacy migration is disabled
+by default. To offer a one-time exchange of an existing browser ID, set
+`LEGACY_MIGRATION_UNTIL` to a fixed UTC RFC3339 timestamp within 30 days.
+Keep old logs private. Anyone with an unclaimed ID could claim that account
+during this window. Never extend the deadline automatically. After it closes,
+unmigrated users can start fresh. The UI keeps the old ID until the browser
+confirms cookie access or the user chooses to start over.
 
 ## Issue Serving Algorithm
 
@@ -150,9 +165,10 @@ go vet -C backend ./...
 go test -C backend -race -shuffle=on ./...
 npm --prefix frontend ci
 npm --prefix frontend run build
+(cd frontend && npx playwright install chromium && npm run test:browser)
 ```
 
-The Go handler tests use a disposable SQLite database. API routes are registered
+Browser tests need the sqlite3 CLI. They use a temporary database, the built frontend and a local API without scheduled workers. The Go handler tests use a disposable SQLite database. API routes are registered
 in [backend/main.go](backend/main.go). See [CONTRIBUTING.md](CONTRIBUTING.md)
 for contribution guidelines and [SECURITY.md](SECURITY.md) for private reporting.
 

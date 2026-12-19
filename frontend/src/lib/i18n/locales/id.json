@@ -166,7 +166,7 @@
     "resetConfirmNewId": "ID anonim baru",
     "resetConfirmFreshOnboarding": "Onboarding baru",
     "resetConfirmNoHistory": "Riwayat kosong",
-    "resetConfirmNote": "Kamu mungkin melihat issue yang sudah pernah digeser.",
+    "resetConfirmNote": "Mengatur ulang akun akan menghapus data akun dari server. Data mungkin tersisa di cadangan dan log.",
     "resetCancel": "Batal",
     "resetConfirm": "Ya, Reset Akun",
     "vibrancy": {
@@ -235,11 +235,11 @@
     "manageFavoritesBlocks": "Kelola di halaman Profil.",
     "yourData": "Data kamu",
     "yourDataDesc": "Kami menyimpan data minimal:",
-    "dataId": "ID acak, bukan data pribadi",
+    "dataId": "Cookie aman selama satu tahun",
     "dataPrefs": "Bahasa dan framework pilihan",
     "dataHistory": "Riwayat geser kamu",
     "dataGithub": "Hanya jika ditambahkan",
-    "dataNote": "Tanpa IP atau email. Kelola semuanya di halaman Profil.",
+    "dataNote": "Mengatur ulang akun akan menghapus data akun dari server. Data mungkin tersisa di cadangan dan log.",
     "credits": "Svelte + Go.",
     "creditsSource": "Data dari API publik GitHub."
   },

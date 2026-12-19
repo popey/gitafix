@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"encoding/json"
+
 	"log"
 	"net/http"
 	"strings"
@@ -59,9 +60,9 @@ type AdminRepoStats struct {
 
 // AdminUserStats contains stats for a user (anonymized)
 type AdminUserStats struct {
-	UserID     string `json:"user_id"`
-	SwipeCount int    `json:"swipe_count"`
-	SaveCount  int    `json:"save_count"`
+	Rank       int `json:"rank"`
+	SwipeCount int `json:"swipe_count"`
+	SaveCount  int `json:"save_count"`
 }
 
 // AdminLanguageStats contains save rates by language
@@ -296,7 +297,6 @@ func GetAdminStats(w http.ResponseWriter, r *http.Request) {
 	// Most active users (filtered by period, anonymized)
 	rows, err = database.DB.Query(`
 		SELECT
-			sh.user_id,
 			COUNT(*) as swipes,
 			SUM(CASE WHEN sh.direction = 'right' THEN 1 ELSE 0 END) as saves
 		FROM swipe_history sh
@@ -309,14 +309,8 @@ func GetAdminStats(w http.ResponseWriter, r *http.Request) {
 		defer rows.Close()
 		for rows.Next() {
 			var stat AdminUserStats
-			var fullUserID string
-			rows.Scan(&fullUserID, &stat.SwipeCount, &stat.SaveCount)
-			// Truncate user ID for privacy
-			if len(fullUserID) > 12 {
-				stat.UserID = fullUserID[:8] + "..."
-			} else {
-				stat.UserID = fullUserID
-			}
+			rows.Scan(&stat.SwipeCount, &stat.SaveCount)
+			stat.Rank = len(stats.MostActiveUsers) + 1
 			stats.MostActiveUsers = append(stats.MostActiveUsers, stat)
 		}
 	}

@@ -32,11 +32,7 @@ type IssueCounts struct {
 
 // GetStats returns user statistics and remaining issue counts
 func GetStats(w http.ResponseWriter, r *http.Request) {
-	userID := r.URL.Query().Get("user_id")
-	if userID == "" {
-		http.Error(w, "Missing user_id parameter", http.StatusBadRequest)
-		return
-	}
+	userID := accountID(r)
 
 	var stats StatsResponse
 

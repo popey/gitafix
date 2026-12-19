@@ -30,7 +30,7 @@ type FavoriteRequest struct {
 
 // GetFavorites returns all favorites for a user
 func GetFavorites(w http.ResponseWriter, r *http.Request) {
-	userID := r.URL.Query().Get("user_id")
+	userID := accountID(r)
 
 	rows, err := database.DB.Query(`
 		SELECT id, item_type, item_name, created_at
@@ -67,11 +67,10 @@ func GetFavorites(w http.ResponseWriter, r *http.Request) {
 
 // AddFavorite adds a repo or org to favorites
 func AddFavorite(w http.ResponseWriter, r *http.Request) {
-	userID := r.URL.Query().Get("user_id")
+	userID := accountID(r)
 
 	var req FavoriteRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, "Invalid request body", http.StatusBadRequest)
+	if !decodeBody(w, r, &req) {
 		return
 	}
 
@@ -80,7 +79,7 @@ func AddFavorite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if req.ItemName == "" {
+	if req.ItemName == "" || len(req.ItemName) > 150 {
 		http.Error(w, "item_name is required", http.StatusBadRequest)
 		return
 	}
@@ -102,11 +101,10 @@ func AddFavorite(w http.ResponseWriter, r *http.Request) {
 
 // RemoveFavorite removes a repo or org from favorites
 func RemoveFavorite(w http.ResponseWriter, r *http.Request) {
-	userID := r.URL.Query().Get("user_id")
+	userID := accountID(r)
 
 	var req FavoriteRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, "Invalid request body", http.StatusBadRequest)
+	if !decodeBody(w, r, &req) {
 		return
 	}
 

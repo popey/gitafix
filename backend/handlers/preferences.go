@@ -12,26 +12,14 @@ import (
 )
 
 func GetPreferences(w http.ResponseWriter, r *http.Request) {
-	userID := r.URL.Query().Get("user_id")
-	if userID == "" {
-		http.Error(w, "Missing user_id parameter", http.StatusBadRequest)
-		return
-	}
-	if !isValidUserID(userID) {
-		http.Error(w, "Invalid user_id format", http.StatusBadRequest)
-		return
-	}
-
+	userID := accountID(r)
 	var prefs models.UserPreferences
 	var languagesJSON, humanLanguagesJSON, frameworksJSON, orgsJSON, tagWeightsJSON string
-	var githubUsername *string // Still read from DB but don't expose in response
 
 	err := database.DB.QueryRow(`
-		SELECT user_id, COALESCE(github_username, ''), languages, COALESCE(human_languages, '["en"]'), frameworks, organizations, issue_age_preference, COALESCE(min_repo_stars, 0), tag_weights
+		SELECT languages, COALESCE(human_languages, '["en"]'), frameworks, organizations, issue_age_preference, COALESCE(min_repo_stars, 0), tag_weights
 		FROM user_preferences WHERE user_id = ?
 	`, userID).Scan(
-		&prefs.UserID,
-		&githubUsername, // Read but don't use in response
 		&languagesJSON,
 		&humanLanguagesJSON,
 		&frameworksJSON,
@@ -44,7 +32,6 @@ func GetPreferences(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		// Return default preferences if not found
 		prefs = models.UserPreferences{
-			UserID:             userID,
 			GitHubUsername:     "", // Never expose in response
 			Languages:          []string{},
 			HumanLanguages:     []string{"en"}, // Default to English
@@ -55,7 +42,6 @@ func GetPreferences(w http.ResponseWriter, r *http.Request) {
 			TagWeights:         map[string]float64{},
 		}
 	} else {
-		prefs.UserID = userID
 		// Note: We intentionally don't set prefs.GitHubUsername here
 		// to avoid exposing PII via the API. GitHub username is stored
 		// client-side in localStorage and only sent TO the server, never FROM.
@@ -92,7 +78,6 @@ var validIssueAgePreference = map[int]bool{0: true, 7: true, 30: true, 90: true,
 
 func UpdatePreferences(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		UserID             string             `json:"user_id"`
 		GitHubUsername     string             `json:"github_username"`
 		Languages          []string           `json:"languages"`
 		HumanLanguages     []string           `json:"human_languages"`
@@ -103,21 +88,11 @@ func UpdatePreferences(w http.ResponseWriter, r *http.Request) {
 		TagWeights         map[string]float64 `json:"tag_weights"`
 	}
 
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, "Invalid request body", http.StatusBadRequest)
+	if !decodeBody(w, r, &req) {
 		return
 	}
 
-	// Validate user_id
-	if req.UserID == "" {
-		http.Error(w, "Missing user_id", http.StatusBadRequest)
-		return
-	}
-	if !isValidUserID(req.UserID) {
-		http.Error(w, "Invalid user_id format", http.StatusBadRequest)
-		return
-	}
-	userID := req.UserID
+	userID := accountID(r)
 
 	// Validate min_repo_stars (must be one of the valid options)
 	if !validMinRepoStars[req.MinRepoStars] {
@@ -132,8 +107,8 @@ func UpdatePreferences(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Validate github_username length (GitHub max is 39)
-	if len(req.GitHubUsername) > 39 {
-		http.Error(w, "GitHub username too long", http.StatusBadRequest)
+	if req.GitHubUsername != "" && !validUsername.MatchString(req.GitHubUsername) {
+		http.Error(w, "Invalid GitHub username", http.StatusBadRequest)
 		return
 	}
 
@@ -198,9 +173,6 @@ func UpdatePreferences(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Ensure user exists (for anonymous device IDs)
-	database.DB.Exec(`INSERT OR IGNORE INTO users (id) VALUES (?)`, userID)
-
 	// Default human languages to English if not provided
 	if len(req.HumanLanguages) == 0 {
 		req.HumanLanguages = []string{"en"}
@@ -242,45 +214,17 @@ func UpdatePreferences(w http.ResponseWriter, r *http.Request) {
 	// If GitHub username was provided, trigger activity fetch in background
 	if req.GitHubUsername != "" && github.ShouldRefreshUserActivity(userID) {
 		go func() {
-			log.Printf("Starting background GitHub activity fetch for user %s", userID)
 			if err := github.FetchUserActivity(userID, req.GitHubUsername); err != nil {
-				log.Printf("Warning: Failed to fetch GitHub activity for user %s: %v", userID, err)
+				log.Println("Warning: Failed to fetch GitHub activity")
 				return
 			}
 			// After fetching activity, fetch issues from known repos
 			if err := github.FetchIssuesFromKnownRepos(userID); err != nil {
-				log.Printf("Warning: Failed to fetch issues from known repos for user %s: %v", userID, err)
+				log.Println("Warning: Failed to fetch issues from known repos")
 			}
 		}()
 	}
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]bool{"success": true})
-}
-
-func DeleteUser(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		UserID string `json:"user_id"`
-	}
-
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, "Invalid request body", http.StatusBadRequest)
-		return
-	}
-
-	// Delete user (cascades to preferences, swipes, saved issues)
-	result, err := database.DB.Exec("DELETE FROM users WHERE id = ?", req.UserID)
-	if err != nil {
-		http.Error(w, "Failed to delete user", http.StatusInternalServerError)
-		log.Printf("Error deleting user: %v", err)
-		return
-	}
-
-	rowsAffected, _ := result.RowsAffected()
-
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]interface{}{
-		"success": true,
-		"deleted": rowsAffected > 0,
-	})
 }

@@ -166,7 +166,7 @@
     "resetConfirmNewId": "Nuevo ID anónimo",
     "resetConfirmFreshOnboarding": "Nuevo onboarding",
     "resetConfirmNoHistory": "Sin historial de deslizamientos",
-    "resetConfirmNote": "Puedes volver a ver issues anteriores.",
+    "resetConfirmNote": "Restablecer la cuenta elimina tus datos del servidor. Pueden quedar datos en copias de seguridad y registros.",
     "resetCancel": "Cancelar",
     "resetConfirm": "Sí, Reiniciar Cuenta",
     "vibrancy": {
@@ -235,11 +235,11 @@
     "manageFavoritesBlocks": "Adminístralos en tu Perfil.",
     "yourData": "Tus datos",
     "yourDataDesc": "Almacenamos lo mínimo para recomendarte:",
-    "dataId": "ID aleatorio, no vinculado a ti",
+    "dataId": "Una cookie segura durante un año",
     "dataPrefs": "Lenguajes y frameworks elegidos",
     "dataHistory": "Issues saltados o guardados",
     "dataGithub": "Solo si eliges añadirlo",
-    "dataNote": "Sin IP, correo ni datos de navegador. Borra todo en Perfil.",
+    "dataNote": "Restablecer la cuenta elimina tus datos del servidor. Pueden quedar datos en copias de seguridad y registros.",
     "credits": "Hecho con Svelte + Go.",
     "creditsSource": "Issues vía API de GitHub."
   },

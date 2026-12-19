@@ -142,6 +142,7 @@ type Label struct {
 }
 
 type RepoInfo struct {
+	Visibility      string `json:"visibility"`
 	FullName        string `json:"full_name"`
 	Language        string `json:"language"`
 	StargazersCount int    `json:"stargazers_count"`
@@ -213,7 +214,7 @@ func FetchIssuesForLanguages(languages []string) error {
 // searchIssues queries GitHub search API for issues
 func searchIssues(client *http.Client, token, language, label string, limit int) ([]SearchIssue, error) {
 	// Build search query: language + label + open issues only
-	query := fmt.Sprintf("language:%s label:\"%s\" state:open is:issue", language, label)
+	query := fmt.Sprintf("language:%s label:\"%s\" state:open is:public is:issue", language, label)
 
 	searchURL := fmt.Sprintf(
 		"https://api.github.com/search/issues?q=%s&sort=created&order=desc&per_page=%d",
@@ -265,6 +266,9 @@ func storeSearchResults(client *http.Client, token string, issues []SearchIssue,
 
 		// Get repo info (language, stars, fork status, archived status, contributors)
 		repoInfo := fetchRepoInfo(client, token, repo)
+		if repoInfo.Visibility != "public" {
+			continue
+		}
 
 		// Skip forked repositories - they often have stale issues from parent
 		if repoInfo.Fork {
@@ -451,6 +455,7 @@ type GitHubUser struct {
 
 // GitHubRepo represents a user's repository
 type GitHubRepo struct {
+	Private  bool   `json:"private"`
 	Name     string `json:"name"`
 	FullName string `json:"full_name"`
 	Language string `json:"language"`
@@ -544,7 +549,7 @@ func FetchUserProfile(username string) (*UserProfileResult, error) {
 	time.Sleep(100 * time.Millisecond) // Rate limit protection
 	repos, err := fetchUserRepos(client, token, username)
 	if err != nil {
-		log.Printf("Error fetching repos for %s: %v", username, err)
+		log.Println("Error fetching repos")
 	} else {
 		result.ReposAnalyzed = len(repos)
 		result.Languages = detectLanguagesFromRepos(repos)
@@ -554,7 +559,7 @@ func FetchUserProfile(username string) (*UserProfileResult, error) {
 	time.Sleep(100 * time.Millisecond)
 	events, err := fetchUserEvents(client, token, username)
 	if err != nil {
-		log.Printf("Error fetching events for %s: %v", username, err)
+		log.Println("Error fetching events")
 	} else {
 		skills, prs, reviews := detectSkillsFromEvents(events)
 		result.Skills = skills
@@ -672,7 +677,7 @@ func detectLanguagesFromRepos(repos []GitHubRepo) []string {
 	// Count language occurrences
 	langCount := make(map[string]int)
 	for _, repo := range repos {
-		if repo.Language == "" {
+		if repo.Private || repo.Language == "" {
 			continue
 		}
 		gitafixID := mapGitHubLanguageTogitafixID(repo.Language)
