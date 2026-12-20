@@ -183,7 +183,12 @@ Issues from these repos get a **+1 priority boost**. This provides a slight pref
 ### Filters
 
 - **Repo diversity** - Each batch takes one issue per eligible repository before offering repeats. Blocking a repository or organisation refreshes the feed immediately.
-- **Programming language** - Matches your selected languages (case-insensitive)
+- **Programming language** - Matches your selected languages regardless of case.
+  Gitafix defaults to the repository’s primary language. In mixed projects,
+  a source path such as `frontend/src/page.tsx` and a matching TSX code block
+  can identify a TypeScript task in a Python repository. Test files, build
+  output and reproduction steps alone are weak evidence, so Gitafix keeps
+  the default in those cases. Existing cards update during routine checks.
 - **Human language** - Filters by detected language (English, Spanish, etc.) with confidence threshold
 - **GitHub stars** - Filter by minimum star count (1+, 10+, 100+, 1k+, 10k+)
 - **Issue freshness** - Filter by issue age (this week, month, quarter, year)
