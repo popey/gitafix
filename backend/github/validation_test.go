@@ -1,0 +1,94 @@
+package github
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"net/http"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"gitafix/database"
+)
+
+type transportFunc func(*http.Request) (*http.Response, error)
+
+func (f transportFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestRevalidate(t *testing.T) {
+	for _, test := range []struct {
+		name                 string
+		status, repoStatus   int
+		body, state, sibling string
+		fail                 bool
+	}{
+		{"removed repo", 404, 404, "", "unavailable", "unavailable", false},
+		{"removed issue", 410, 200, "", "unavailable", "open", false},
+		{"temporary failure", 502, 0, "", "open", "open", true},
+		{"quota", 429, 0, "", "open", "open", true},
+		{"repo check inconclusive", 404, 503, "", "open", "open", true},
+		{"incomplete", 200, 0, "{}", "open", "open", true},
+		{"closed", 200, 0, `{"id":1,"state":"closed","html_url":"https://github.com/example/demo/issues/12","closed_at":"2026-01-01T00:00:00Z"}`, "closed", "open", false},
+		{"reused path", 200, 0, `{"id":123,"state":"open","html_url":"https://github.com/example/demo/issues/12"}`, "unavailable", "open", false},
+		{"redirect", 301, 0, `{"id":1,"state":"open","html_url":"https://github.com/example/moved/issues/65"}`, "open", "open", false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if err := database.Initialize(filepath.Join(t.TempDir(), "issues.db")); err != nil {
+				t.Fatal(err)
+			}
+			defer database.Close()
+			if err := database.RunMigrations(); err != nil {
+				t.Fatal(err)
+			}
+			url := "https://github.com/example/demo/issues/12"
+			_, err := database.DB.Exec(`INSERT INTO users(id) VALUES('reader');
+   INSERT INTO issues(github_id,repo,title,url,created_at) VALUES
+    (1,'example/demo','test',?,CURRENT_TIMESTAMP),
+    (2,'example/demo','test','other',CURRENT_TIMESTAMP),
+    (3,'example/unrelated','test','other',CURRENT_TIMESTAMP);
+   INSERT INTO saved_issues(user_id,issue_id) VALUES('reader',1);
+   INSERT INTO swipe_history(user_id,issue_id,direction) VALUES('reader',2,'left')`, url)
+			if err != nil {
+				t.Fatal(err)
+			}
+			client := &http.Client{Transport: transportFunc(func(r *http.Request) (*http.Response, error) {
+				status, body := test.status, test.body
+				header := http.Header{}
+				switch r.URL.Path {
+				case "/repos/example/demo/issues/12":
+					if status == 301 {
+						header.Set("Location", "https://api.github.com/repos/example/moved/issues/65")
+					}
+				case "/repos/example/moved/issues/65":
+					status = 200
+				case "/repos/example/moved":
+					status, body = 200, `{"visibility":"public"}`
+				case "/repos/example/demo":
+					status = test.repoStatus
+					body = `{"visibility":"public"}`
+				default:
+					return nil, fmt.Errorf("unexpected request")
+				}
+				return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body)), Header: header}, nil
+			})}
+			changed, err := revalidate(context.Background(), client, "", cachedIssue{1, 1, "example/demo", url})
+			if (err != nil) != test.fail || changed == test.fail {
+				t.Fatalf("changed %t, err %v", changed, err)
+			}
+			deleteOldClosedIssues()
+			var state, sibling, other, repo, link string
+			var saves, swipes, checked int
+			err = database.DB.QueryRow(`SELECT state,repo,url,last_checked_at IS NOT NULL,
+   (SELECT state FROM issues WHERE id=2),(SELECT state FROM issues WHERE id=3),
+   (SELECT count(*) FROM saved_issues),(SELECT count(*) FROM swipe_history)
+   FROM issues WHERE id=1`).Scan(&state, &repo, &link, &checked, &sibling, &other, &saves, &swipes)
+			if err != nil || state != test.state || sibling != test.sibling || other != "open" || saves != 1 || swipes != 1 || (checked == 0) != test.fail {
+				t.Fatalf("state %s, sibling %s, other %s, saves %d, swipes %d, checked %d, err %v", state, sibling, other, saves, swipes, checked, err)
+			}
+			if test.status == 301 && (repo != "example/moved" || link != "https://github.com/example/moved/issues/65") {
+				t.Fatalf("got %s %s", repo, link)
+			}
+		})
+	}
+}

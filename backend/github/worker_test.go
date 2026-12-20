@@ -39,9 +39,9 @@ func TestQueueAndCleanup(t *testing.T) {
 	defer rows.Close()
 	var names []string
 	for rows.Next() {
-		var id int
+		var id, githubID int
 		var repo, url string
-		if err := rows.Scan(&id, &repo, &url); err != nil {
+		if err := rows.Scan(&id, &githubID, &repo, &url); err != nil {
 			t.Fatal(err)
 		}
 		names = append(names, repo)

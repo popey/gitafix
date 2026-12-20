@@ -129,7 +129,7 @@ func TestOriginPolicy(t *testing.T) {
 func TestLibraryAndSwipes(t *testing.T) {
 	h := testAPI(t)
 	for i := range 51 {
-		if _, err := database.DB.Exec(`INSERT INTO issues(github_id,title,repo,language,url,created_at) VALUES(?,?,'org/example','Go','https://github.com',CURRENT_TIMESTAMP)`, i, fmt.Sprint(i)); err != nil {
+		if _, err := database.DB.Exec(`INSERT INTO issues(github_id,title,repo,language,url,created_at,repo_stars,description) VALUES(?,?,'org/example','Go','https://github.com',CURRENT_TIMESTAMP,10,'Description long enough for discovery')`, i, fmt.Sprint(i)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -149,4 +149,30 @@ func TestLibraryAndSwipes(t *testing.T) {
 	}
 	call(t, h, a, "POST", "swipe/undo", `{"swipe_id":1}`, 200)
 	call(t, h, a, "GET", "site-stats", "", 200)
+}
+
+func TestBlockedRepoRemovedFromFeedAndProfile(t *testing.T) {
+	h := testAPI(t)
+	c := call(t, h, nil, "POST", "session", "{}", 204).Result().Cookies()[0]
+	_, err := database.DB.Exec(`INSERT INTO issues(github_id,title,repo,url,language,repo_stars,description,created_at,state) VALUES
+ (11,'Blocked','busy/repo','url','Go',5,'Long enough for the discovery feed',CURRENT_TIMESTAMP,'open'),
+ (12,'Visible','other/repo','url','Go',5,'Long enough for the discovery feed',CURRENT_TIMESTAMP,'open'),
+ (13,'Unavailable','dead/repo','url','Go',5,'Long enough for the discovery feed',CURRENT_TIMESTAMP,'unavailable')`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	call(t, h, c, "POST", "blocks", `{"item_type":"repo","item_name":"busy/repo"}`, 200)
+	for _, path := range []string{"issues", "library/available", "library/filtered"} {
+		var list models.IssuesResponse
+		err := json.Unmarshal(call(t, h, c, "GET", path, "", 200).Body.Bytes(), &list)
+		if err != nil || len(list.Issues) != 1 || list.Issues[0].Title != "Visible" || list.HasMore {
+			t.Fatalf("%s: %v %v", path, list, err)
+		}
+	}
+	var stats struct {
+		Remaining struct{ Available, Filtered int }
+	}
+	if err := json.Unmarshal(call(t, h, c, "GET", "stats", "", 200).Body.Bytes(), &stats); err != nil || stats.Remaining.Available != 1 || stats.Remaining.Filtered != 1 {
+		t.Fatalf("stats: %v %v", stats, err)
+	}
 }

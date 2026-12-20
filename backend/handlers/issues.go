@@ -2,7 +2,6 @@ package handlers
 
 import (
 	"encoding/json"
-	"fmt"
 	"log"
 	"net/http"
 	"slices"
@@ -33,267 +32,105 @@ func GetIssues(w http.ResponseWriter, r *http.Request) {
 	// Update user's last active timestamp
 	github.UpdateUserLastActive(userID)
 
-	// Get user's preferences including filter settings
-	var languagesJSON, humanLanguagesJSON, githubUsername string
-	var issueAgePreference, minRepoStars int
-	err := database.DB.QueryRow(`
-		SELECT languages, COALESCE(human_languages, '["en"]'), COALESCE(issue_age_preference, 0), COALESCE(min_repo_stars, 0), COALESCE(github_username, '')
-		FROM user_preferences WHERE user_id = ?
-	`, userID).Scan(&languagesJSON, &humanLanguagesJSON, &issueAgePreference, &minRepoStars, &githubUsername)
+	filter, params, githubUsername, err := issueFilter(r.Context(), userID)
 	if err != nil {
-		humanLanguagesJSON = `["en"]` // Default to English
-		issueAgePreference = 0        // 0 = no filter
-		minRepoStars = 0              // 0 = no filter (but still exclude zero-star)
-	} else if githubUsername != "" {
+		http.Error(w, "Preferences unavailable", 500)
+		return
+	}
+	if githubUsername != "" {
 		go maybeRefreshGitHubActivity(userID, githubUsername)
 	}
+	args := append([]any{userID, userID, userID}, params...)
+	args = append(args, userID, userID, limit+1)
 
-	var userLanguages []string
-	if languagesJSON != "" {
-		json.Unmarshal([]byte(languagesJSON), &userLanguages)
+	// Rank narrow rows before applying LIMIT. Fetch full descriptions only
+	// for the winners, with one extra match for the pagination flag.
+	query := `
+        WITH matches AS MATERIALIZED (
+            SELECT i.id, i.repo, RANDOM() AS shuffle,
+                COALESCE(i.last_checked_at,i.fetched_at,'') >= datetime('now','-24 hours') AS fresh,
+                (CASE
+                    WHEN i.tags LIKE '%good first issue%' OR i.tags LIKE '%first-timers-only%' OR i.tags LIKE '%good-first-issue%' THEN 3
+                    WHEN i.tags LIKE '%beginner%' OR i.tags LIKE '%easy%' OR i.tags LIKE '%starter%' THEN 2
+                    WHEN i.tags LIKE '%help wanted%' THEN 1
+                    ELSE 0
+                END +
+                CASE
+                    -- Boost known repos by +1
+                    WHEN EXISTS (SELECT 1 FROM user_known_repos ukr WHERE ukr.user_id = ? AND ukr.repo_full_name = i.repo) THEN 1
+                    ELSE 0
+                END +
+                CASE
+                    -- Boost favorite repos by +2
+                    WHEN EXISTS (SELECT 1 FROM user_favorites uf WHERE uf.user_id = ? AND uf.item_type = 'repo' AND uf.item_name = i.repo) THEN 2
+                    ELSE 0
+                END +
+                CASE
+                    -- Boost favorite orgs by +2
+                    WHEN EXISTS (SELECT 1 FROM user_favorites uf WHERE uf.user_id = ? AND uf.item_type = 'org' AND substr(i.repo,1,instr(i.repo,'/')-1) = uf.item_name COLLATE NOCASE) THEN 2
+                    ELSE 0
+                END +
+                CASE
+                    -- Penalize issues with low save rate (5+ swipes, <15% saves)
+                    WHEN (SELECT COUNT(*) FROM swipe_history sh WHERE sh.issue_id = i.id) >= 5
+                        AND (SELECT COUNT(*) FROM swipe_history sh WHERE sh.issue_id = i.id AND sh.direction = 'right') * 1.0
+                            / (SELECT COUNT(*) FROM swipe_history sh WHERE sh.issue_id = i.id) < 0.15
+                    THEN -1
+                    ELSE 0
+                END) AS score
+            FROM issues i
+            ` + filter + unswiped + `
+        ), ranked AS (
+            SELECT *,ROW_NUMBER() OVER (
+                PARTITION BY repo COLLATE NOCASE ORDER BY score DESC, fresh DESC, shuffle
+            ) AS position FROM matches
+        ), batch AS (
+            SELECT * FROM ranked ORDER BY position, score DESC, fresh DESC, shuffle LIMIT ?
+        )
+        SELECT i.id,i.github_id,i.title,i.description,i.repo,COALESCE(i.language,''),COALESCE(i.tags,'[]'),i.url,i.created_at,
+            COALESCE(i.comment_count,0),COALESCE(i.repo_stars,0),COALESCE(i.repo_description,''),
+            COALESCE(i.repo_contributors,0),COALESCE(i.repo_forks,0),
+            COALESCE(i.detected_language,''),COALESCE(i.language_confidence,0),b.fresh
+        FROM batch b JOIN issues i ON i.id=b.id
+        ORDER BY b.position,b.score DESC,b.fresh DESC,b.shuffle`
+
+	issues, stale, err := selectIssues(r, query, args)
+	if err == nil && github.RefreshStale(r.Context(), issues[:min(limit, len(issues))], stale) {
+		// Reapply all filters after moves and removals, including the block list.
+		issues, _, err = selectIssues(r, query, args)
 	}
-
-	var humanLanguages []string
-	json.Unmarshal([]byte(humanLanguagesJSON), &humanLanguages)
-	if len(humanLanguages) == 0 {
-		humanLanguages = []string{"en"} // Default to English
-	}
-
-	// Expand "C / C++" to both C and C++ for matching
-	expandedLanguages := expandLanguages(userLanguages)
-
-	// Build vibrancy filter (minimum stars)
-	// Always filter out zero-star repos (personal projects), unless user explicitly chose 0
-	effectiveMinStars := minRepoStars
-	if effectiveMinStars == 0 {
-		effectiveMinStars = 1 // Default: exclude zero-star repos
-	}
-	starsFilter := fmt.Sprintf("AND COALESCE(i.repo_stars, 0) >= %d", effectiveMinStars)
-
-	// Build age filter (issue freshness)
-	ageFilter := ""
-	if issueAgePreference > 0 {
-		ageFilter = fmt.Sprintf("AND i.created_at >= datetime('now', '-%d days')", issueAgePreference)
-	}
-
-	// Build block filter (exclude blocked repos and orgs)
-	// Blocked repos are matched exactly, blocked orgs are matched by prefix (org/)
-	blockFilter := `
-		AND i.repo NOT IN (SELECT item_name FROM user_blocks WHERE user_id = ? AND item_type = 'repo')
-		AND NOT EXISTS (
-			SELECT 1 FROM user_blocks ub
-			WHERE ub.user_id = ? AND ub.item_type = 'org'
-			AND i.repo LIKE (ub.item_name || '/%')
-		)
-	`
-
-	// Build query with optional language filter
-	// Prioritize by beginner-friendliness of labels:
-	// - "good first issue", "first-timers-only" = highest priority (score 3)
-	// - "beginner", "easy", "starter" = medium priority (score 2)
-	// - "help wanted" = lower priority (score 1)
-	// - no matching labels = lowest (score 0)
-	var query string
-	var args []interface{}
-
-	// Build human language filter placeholders (args added later, after prog langs)
-	humanLangPlaceholders := ""
-	for i := range humanLanguages {
-		if i > 0 {
-			humanLangPlaceholders += ", "
-		}
-		humanLangPlaceholders += "?"
-	}
-
-	// Human language filter: pass if matches user preference, OR no detection, OR very low confidence
-	// Lowered threshold from 0.5 to 0.1 - at 10% confidence detector is truly uncertain
-	// At higher confidence (even 16%), detection is likely correct so should be filtered
-	humanLangFilter := `
-		AND (
-			i.detected_language IN (` + humanLangPlaceholders + `)
-			OR i.detected_language IS NULL
-			OR i.detected_language = ''
-			OR COALESCE(i.language_confidence, 0) < 0.1
-		)
-	`
-
-	if len(expandedLanguages) > 0 {
-		// Args order must match placeholder order in query:
-		// 1. userID for known_repos (in SELECT CASE)
-		// 2. userID for favorite repos boost (in SELECT CASE)
-		// 3. userID for favorite orgs boost (in SELECT CASE)
-		// 4. programming languages (in WHERE IN clause)
-		// 5. human languages (in humanLangFilter)
-		// 6. userID for block repos filter
-		// 7. userID for block orgs filter
-		// 8. userID for swipe_history
-		// 9. limit
-		args = append(args, userID) // known_repos
-		args = append(args, userID) // favorite repos
-		args = append(args, userID) // favorite orgs
-
-		// Build placeholders for IN clause (case-insensitive)
-		progLangPlaceholders := ""
-		for i, lang := range expandedLanguages {
-			if i > 0 {
-				progLangPlaceholders += ", "
-			}
-			progLangPlaceholders += "LOWER(?)"
-			args = append(args, lang)
-		}
-
-		// Human language args
-		for _, lang := range humanLanguages {
-			args = append(args, lang)
-		}
-
-		// Block filter args
-		args = append(args, userID) // block repos
-		args = append(args, userID) // block orgs
-
-		query = `
-			SELECT i.id, i.github_id, i.title, i.description, i.repo, i.language, i.tags, i.url, i.created_at,
-				COALESCE(i.comment_count, 0), COALESCE(i.repo_stars, 0), COALESCE(i.repo_description, ''),
-				COALESCE(i.repo_contributors, 0), COALESCE(i.repo_forks, 0),
-				COALESCE(i.detected_language, ''), COALESCE(i.language_confidence, 0),
-				(CASE
-					WHEN i.tags LIKE '%good first issue%' OR i.tags LIKE '%first-timers-only%' OR i.tags LIKE '%good-first-issue%' THEN 3
-					WHEN i.tags LIKE '%beginner%' OR i.tags LIKE '%easy%' OR i.tags LIKE '%starter%' THEN 2
-					WHEN i.tags LIKE '%help wanted%' THEN 1
-					ELSE 0
-				END +
-				CASE
-					-- Boost known repos by +1
-					WHEN EXISTS (SELECT 1 FROM user_known_repos ukr WHERE ukr.user_id = ? AND ukr.repo_full_name = i.repo) THEN 1
-					ELSE 0
-				END +
-				CASE
-					-- Boost favorite repos by +2
-					WHEN EXISTS (SELECT 1 FROM user_favorites uf WHERE uf.user_id = ? AND uf.item_type = 'repo' AND uf.item_name = i.repo) THEN 2
-					ELSE 0
-				END +
-				CASE
-					-- Boost favorite orgs by +2
-					WHEN EXISTS (SELECT 1 FROM user_favorites uf WHERE uf.user_id = ? AND uf.item_type = 'org' AND i.repo LIKE (uf.item_name || '/%')) THEN 2
-					ELSE 0
-				END +
-				CASE
-					-- Penalize issues with low save rate (5+ swipes, <15% saves)
-					WHEN (SELECT COUNT(*) FROM swipe_history sh WHERE sh.issue_id = i.id) >= 5
-						AND (SELECT COUNT(*) FROM swipe_history sh WHERE sh.issue_id = i.id AND sh.direction = 'right') * 1.0
-							/ (SELECT COUNT(*) FROM swipe_history sh WHERE sh.issue_id = i.id) < 0.15
-					THEN -1
-					ELSE 0
-				END) as priority_score
-			FROM issues i
-			WHERE LOWER(i.language) IN (` + progLangPlaceholders + `)
-			AND COALESCE(i.state, 'open') = 'open'
-			` + humanLangFilter + `
-			AND LENGTH(COALESCE(i.description, '')) > 20
-			` + starsFilter + `
-			` + ageFilter + `
-			` + blockFilter + `
-			AND i.id NOT IN (
-				SELECT issue_id FROM swipe_history WHERE user_id = ?
-			)
-			ORDER BY priority_score DESC,
-                (COALESCE(i.last_checked_at,i.fetched_at) >= datetime('now','-7 days')) DESC,
-                RANDOM()
-			LIMIT ?
-		`
-		// Fetch more to allow for diversity filtering
-		fetchLimit := limit * 3
-		args = append(args, userID, fetchLimit)
-	} else {
-		// No programming language preference - return all issues (still filter by human language)
-		// Args order must match placeholder order in query:
-		// 1. userID for known_repos (in SELECT CASE)
-		// 2. userID for favorite repos boost (in SELECT CASE)
-		// 3. userID for favorite orgs boost (in SELECT CASE)
-		// 4. human languages (in humanLangFilter)
-		// 5. userID for block repos filter
-		// 6. userID for block orgs filter
-		// 7. userID for swipe_history
-		// 8. limit
-		args = append(args, userID) // known_repos
-		args = append(args, userID) // favorite repos
-		args = append(args, userID) // favorite orgs
-
-		for _, lang := range humanLanguages {
-			args = append(args, lang)
-		}
-
-		// Block filter args
-		args = append(args, userID) // block repos
-		args = append(args, userID) // block orgs
-
-		query = `
-			SELECT i.id, i.github_id, i.title, i.description, i.repo, i.language, i.tags, i.url, i.created_at,
-				COALESCE(i.comment_count, 0), COALESCE(i.repo_stars, 0), COALESCE(i.repo_description, ''),
-				COALESCE(i.repo_contributors, 0), COALESCE(i.repo_forks, 0),
-				COALESCE(i.detected_language, ''), COALESCE(i.language_confidence, 0),
-				(CASE
-					WHEN i.tags LIKE '%good first issue%' OR i.tags LIKE '%first-timers-only%' OR i.tags LIKE '%good-first-issue%' THEN 3
-					WHEN i.tags LIKE '%beginner%' OR i.tags LIKE '%easy%' OR i.tags LIKE '%starter%' THEN 2
-					WHEN i.tags LIKE '%help wanted%' THEN 1
-					ELSE 0
-				END +
-				CASE
-					-- Boost known repos by +1
-					WHEN EXISTS (SELECT 1 FROM user_known_repos ukr WHERE ukr.user_id = ? AND ukr.repo_full_name = i.repo) THEN 1
-					ELSE 0
-				END +
-				CASE
-					-- Boost favorite repos by +2
-					WHEN EXISTS (SELECT 1 FROM user_favorites uf WHERE uf.user_id = ? AND uf.item_type = 'repo' AND uf.item_name = i.repo) THEN 2
-					ELSE 0
-				END +
-				CASE
-					-- Boost favorite orgs by +2
-					WHEN EXISTS (SELECT 1 FROM user_favorites uf WHERE uf.user_id = ? AND uf.item_type = 'org' AND i.repo LIKE (uf.item_name || '/%')) THEN 2
-					ELSE 0
-				END +
-				CASE
-					-- Penalize issues with low save rate (5+ swipes, <15% saves)
-					WHEN (SELECT COUNT(*) FROM swipe_history sh WHERE sh.issue_id = i.id) >= 5
-						AND (SELECT COUNT(*) FROM swipe_history sh WHERE sh.issue_id = i.id AND sh.direction = 'right') * 1.0
-							/ (SELECT COUNT(*) FROM swipe_history sh WHERE sh.issue_id = i.id) < 0.15
-					THEN -1
-					ELSE 0
-				END) as priority_score
-			FROM issues i
-			WHERE COALESCE(i.state, 'open') = 'open'
-			` + humanLangFilter + `
-			AND LENGTH(COALESCE(i.description, '')) > 20
-			` + starsFilter + `
-			` + ageFilter + `
-			` + blockFilter + `
-			AND i.id NOT IN (
-				SELECT issue_id FROM swipe_history WHERE user_id = ?
-			)
-			ORDER BY priority_score DESC,
-                (COALESCE(i.last_checked_at,i.fetched_at) >= datetime('now','-7 days')) DESC,
-                RANDOM()
-			LIMIT ?
-		`
-		// Fetch more to allow for diversity filtering
-		fetchLimit := limit * 3
-		args = append(args, userID, fetchLimit)
-	}
-
-	rows, err := database.DB.Query(query, args...)
 	if err != nil {
+		if r.Context().Err() != nil {
+			return
+		}
 		http.Error(w, "Failed to fetch issues", http.StatusInternalServerError)
 		log.Printf("Error fetching issues: %v", err)
 		return
 	}
+	more := len(issues) > limit
+	issues = diversifyIssues(issues, limit)
+	var total int
+	database.DB.QueryRow("SELECT COUNT(*) FROM issues").Scan(&total)
+	if issues == nil {
+		issues = []models.Issue{}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(models.IssuesResponse{Issues: issues, Total: total, HasMore: more})
+}
+
+func selectIssues(r *http.Request, query string, args []any) ([]models.Issue, map[int64]bool, error) {
+	rows, err := database.DB.QueryContext(r.Context(), query, args...)
+	if err != nil {
+		return nil, nil, err
+	}
+	stale := make(map[int64]bool)
 	defer rows.Close()
 
 	var issues []models.Issue
 	for rows.Next() {
 		var issue models.Issue
 		var tagsJSON string
-		var priorityScore int // Used for ordering, not returned to client
+		var fresh bool
 
 		err := rows.Scan(
 			&issue.ID,
@@ -312,11 +149,10 @@ func GetIssues(w http.ResponseWriter, r *http.Request) {
 			&issue.RepoForks,
 			&issue.DetectedLanguage,
 			&issue.LanguageConfidence,
-			&priorityScore,
+			&fresh,
 		)
 		if err != nil {
-			log.Printf("Error scanning issue: %v", err)
-			continue
+			return nil, nil, err
 		}
 
 		// Parse tags JSON
@@ -324,33 +160,11 @@ func GetIssues(w http.ResponseWriter, r *http.Request) {
 			json.Unmarshal([]byte(tagsJSON), &issue.Tags)
 		}
 
+		stale[issue.ID] = !fresh
 		issues = append(issues, issue)
 	}
 
-	// Apply diversity filter to avoid consecutive issues from the same repo
-	issues = diversifyIssues(issues, limit)
-
-	// Get total count
-	var total int
-	database.DB.QueryRow("SELECT COUNT(*) FROM issues").Scan(&total)
-
-	// Check if there are more issues
-	var swipedCount int
-	database.DB.QueryRow("SELECT COUNT(*) FROM swipe_history WHERE user_id = ?", userID).Scan(&swipedCount)
-	hasMore := (total - swipedCount) > len(issues)
-
-	response := models.IssuesResponse{
-		Issues:  issues,
-		Total:   total,
-		HasMore: hasMore,
-	}
-
-	if response.Issues == nil {
-		response.Issues = []models.Issue{}
-	}
-
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(response)
+	return issues, stale, rows.Err()
 }
 
 func SeedIssuesIfEmpty() error {

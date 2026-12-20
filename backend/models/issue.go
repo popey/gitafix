@@ -20,7 +20,7 @@ type Issue struct {
 	RepoForks          int       `json:"repo_forks"`
 	DetectedLanguage   string    `json:"detected_language,omitempty"`   // ISO 639-1 code (e.g., "en", "fr")
 	LanguageConfidence float64   `json:"language_confidence,omitempty"` // 0.0-1.0 confidence score
-	State              string    `json:"state"`                         // "open" or "closed"
+	State              string    `json:"state"`                         // "open", "closed" or "unavailable"
 }
 
 type IssuesResponse struct {

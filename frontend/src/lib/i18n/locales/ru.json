@@ -77,7 +77,7 @@
     "loadingIssues": "Загрузка issue...",
     "failedToLoad": "Не удалось загрузить issue",
     "noMoreIssues": "Больше нет issue для показа!",
-    "checkBackLater": "Вернитесь позже за новыми issue.",
+    "checkBackLater": "Попробуйте ослабить фильтры в профиле или зайдите позже.",
     "tapToReadMore": "нажмите, чтобы узнать больше"
   },
   "swipeCard": {

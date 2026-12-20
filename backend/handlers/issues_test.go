@@ -723,3 +723,38 @@ func TestDiversifyIssues(t *testing.T) {
 		})
 	}
 }
+
+func TestDominantRepoDoesNotCrowdOutAlternatives(t *testing.T) {
+	setupTestDB(t)
+	for n := 1; n <= 55; n++ {
+		insertTestIssue(t, testIssue{GitHubID: int64(n), Repo: "busy/demo", Language: "Go", Title: "Top", Tags: `["good first issue"]`, Description: "A sufficiently long description"})
+	}
+	for n := 56; n <= 70; n++ {
+		insertTestIssue(t, testIssue{GitHubID: int64(n), Repo: fmt.Sprintf("other/demo%d", n), Language: "Go", Title: "Other", Tags: `["help wanted"]`, Description: "A sufficiently long description"})
+	}
+	for _, langs := range [][]string{nil, {"Go"}} {
+		setUserPreferences(t, testUserID, langs, []string{"en"})
+		result := callGetIssues(t, testUserID, 16)
+		repos := map[string]bool{}
+		for _, issue := range result.Issues {
+			repos[issue.Repo] = true
+		}
+		if len(repos) != 16 || !result.HasMore {
+			t.Errorf("expected 16 distinct repos with more available, got %v", getRepoOrder(result.Issues))
+		}
+	}
+	if _, err := database.DB.Exec("INSERT INTO user_blocks(user_id,item_type,item_name) VALUES(?,'repo','BUSY/demo')", testUserID); err != nil {
+		t.Fatal(err)
+	}
+	result := callGetIssues(t, testUserID, 16)
+	if len(result.Issues) != 15 || result.HasMore {
+		t.Errorf("expected 15 after block, got %d more=%v", len(result.Issues), result.HasMore)
+	}
+	if _, err := database.DB.Exec("INSERT INTO user_blocks(user_id,item_type,item_name) VALUES(?,'org','other')", testUserID); err != nil {
+		t.Fatal(err)
+	}
+	result = callGetIssues(t, testUserID, 16)
+	if len(result.Issues) != 0 || result.HasMore {
+		t.Error("all matches blocked, feed must be empty")
+	}
+}

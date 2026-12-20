@@ -82,6 +82,25 @@ try {
       }
       assert.equal((await saved).status(), 200);
       await page.reload();
+      if (!mobile) {
+        await page.locator('.card-stack .empty').waitFor();
+        sql(`INSERT INTO issues (github_id,title,repo,language,description,repo_stars,tags,url,created_at) VALUES
+          (2,'Dominant issue','busy/repo','Go','This issue should be blocked',20,'["good first issue"]','https://github.com/busy/repo/issues/1',CURRENT_TIMESTAMP),
+          (3,'Replacement issue','other/project','Go','This issue should be shown after blocking',20,'[]','https://github.com/other/project/issues/1',CURRENT_TIMESTAMP);`);
+        await page.locator('.card-stack .empty button').click();
+        for (const [title, index] of [['Dominant issue', 0], ['Replacement issue', 1]]) {
+          await page.locator('.card').filter({hasText: title}).waitFor();
+          await page.keyboard.press('ArrowUp');
+          await page.locator('.menu-container > button').click();
+          await page.locator('.menu-dropdown .danger').nth(index).click();
+          await page.locator('.menu-dropdown').waitFor({state:'hidden'});
+        }
+        await page.locator('.card-stack .empty').waitFor();
+        assert.equal(sql('SELECT COUNT(*) FROM user_blocks'), '2');
+        assert.equal(sql('SELECT COUNT(*) FROM swipe_history'), '1');
+        sql("UPDATE issues SET state='closed' WHERE github_id IN (2,3)");
+        console.log('Block, refill and genuine exhaustion passed');
+      }
       await page.locator('nav [aria-label="Saved issues"]').click();
       await page.getByText('A friendly issue').first().waitFor();
       await page.locator('nav [aria-label="Profile"]').click();
