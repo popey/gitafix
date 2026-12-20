@@ -195,31 +195,23 @@
     }
   }
 
-  async function blockRepo() {
-    if (!issue) return;
-    await blocks.add('repo', issue.repo);
-    showMenu = false;
-    // Close modal and skip to next issue
-    if (mode === 'swipe') {
-      dispatch('swipeNext', { direction: 'left' });
-    } else {
-      close();
-    }
-  }
+  let blocking = false;
+  let blockFailed = false;
 
-  async function blockOrg() {
-    if (!issue || !repoParts.org) return;
-    await blocks.add('org', repoParts.org);
-    showMenu = false;
-    // Close modal and skip to next issue
-    if (mode === 'swipe') {
-      dispatch('swipeNext', { direction: 'left' });
-    } else {
+  async function block(type, name) {
+    if (blocking || !name) return;
+    blocking = true;
+    blockFailed = !(await blocks.add(type, name));
+    blocking = false;
+    if (!blockFailed) {
+      // The queue was replaced. Swiping here would skip the first new card.
+      showMenu = false;
       close();
     }
   }
 
   function toggleMenu() {
+    blockFailed = false;
     showMenu = !showMenu;
   }
 
@@ -335,11 +327,12 @@
                   {isOrgFavorited ? $t('favorites.unfavoriteOrg') : $t('favorites.favoriteOrg')}
                 </button>
                 <div class="menu-divider"></div>
-                <button class="menu-item danger" on:click={blockRepo}>
+                {#if blockFailed}<p role="alert">{$t('common.retry')}</p>{/if}
+                <button class="menu-item danger" disabled={blocking} on:click={() => block('repo', issue.repo)}>
                   <i class="fa-solid fa-ban"></i>
                   {$t('blocks.blockRepo')}
                 </button>
-                <button class="menu-item danger" on:click={blockOrg}>
+                <button class="menu-item danger" disabled={blocking} on:click={() => block('org', repoParts.org)}>
                   <i class="fa-solid fa-ban"></i>
                   {$t('blocks.blockOrg')}
                 </button>

@@ -182,7 +182,7 @@ Issues from these repos get a **+1 priority boost**. This provides a slight pref
 
 ### Filters
 
-- **Repo diversity** - No consecutive issues from the same repository
+- **Repo diversity** - Each batch takes one issue per eligible repository before offering repeats. Blocking a repository or organisation refreshes the feed immediately.
 - **Programming language** - Matches your selected languages (case-insensitive)
 - **Human language** - Filters by detected language (English, Spanish, etc.) with confidence threshold
 - **GitHub stars** - Filter by minimum star count (1+, 10+, 100+, 1k+, 10k+)
@@ -194,6 +194,23 @@ Issues from these repos get a **+1 priority boost**. This provides a slight pref
 - **Swipe history** - Never shows issues you've already swiped
 
 All filter settings auto-save when changed. The "Issue Pool" stats on the Profile page update immediately to show how many issues match your current filters.
+
+### Issue availability
+
+The worker follows GitHub redirects and checks the stable issue ID before
+updating a link. If an issue is missing, it checks the repository separately
+before hiding other issues from that repository. Saves and swipe history
+remain intact. Public search results can restore an issue that reappears.
+
+With a token, the server also checks older recommendations when serving
+a batch. These checks share a budget of 16 issues per minute and 1.5 seconds
+per request. A cached link may still be stale between checks or during API
+outages. To recheck a specific cached open link on demand, run the following
+command in the deployed Compose project.
+
+```sh
+docker compose exec -T backend ./gitafix -recheck https://github.com/OWNER/REPO/issues/123
+```
 
 ## Testing
 

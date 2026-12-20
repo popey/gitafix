@@ -125,12 +125,12 @@
 </script>
 
 <div class="card-stack">
-  {#if $loading && $issues.length === 0}
+  {#if $loading && !currentCard}
     <div class="loading">
       <div class="spinner"></div>
       <p>{$t('cardStack.loadingIssues')}</p>
     </div>
-  {:else if $error && $issues.length === 0}
+  {:else if $error && !currentCard}
     <div class="error">
       <p>{$t('cardStack.failedToLoad')}</p>
       <button on:click={() => fetchIssues()}>{$t('common.retry')}</button>
@@ -139,6 +139,7 @@
     <div class="empty">
       <p>{$t('cardStack.noMoreIssues')}</p>
       <p class="hint">{$t('cardStack.checkBackLater')}</p>
+      <button on:click={() => fetchIssues()}>{$t('common.retry')}</button>
     </div>
   {:else}
     <div class="card-container">

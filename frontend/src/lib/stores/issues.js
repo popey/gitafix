@@ -21,16 +21,18 @@ export const remainingCount = derived(
 
 const BATCH_SIZE = 16;
 const PRELOAD_THRESHOLD = 4;
-let isFetching = false;
+// A reset invalidates pending responses from the previous filters or block list.
+let generation = 0;
 
 export async function fetchIssues() {
-  if (isFetching) return;
-  isFetching = true;
+  if (get(loading)) return;
+  const request = generation;
   loading.set(true);
   error.set(null);
 
   try {
     const response = await getIssues(BATCH_SIZE);
+    if (generation !== request) return;
     // Dedupe by issue ID to avoid showing same issue twice
     issues.update(current => {
       const existingIds = new Set(current.map(i => i.id));
@@ -38,15 +40,16 @@ export async function fetchIssues() {
       return [...current, ...newIssues];
     });
   } catch (e) {
+    if (generation !== request) return;
     error.set(e.message);
     console.error('Failed to fetch issues:', e);
   } finally {
-    loading.set(false);
-    isFetching = false;
+    if (generation === request) loading.set(false);
   }
 }
 
 export async function swipe(direction) {
+  const request = generation;
   const currentIssues = get(issues);
   const idx = get(currentIndex);
 
@@ -60,6 +63,7 @@ export async function swipe(direction) {
   let swipeId = null;
   try {
     const response = await recordSwipe(currentIssueData.id, direction);
+    if (generation !== request) return null;
     swipeId = response.swipe_id;
 
     // Store last swipe for undo
@@ -90,6 +94,7 @@ export async function undoLastSwipe() {
   try {
     // Call backend to undo the swipe
     await undoSwipe(last.swipeId);
+    if (get(lastSwipe) !== last) return false;
 
     // Move back to the previous card
     currentIndex.set(last.index);
@@ -105,6 +110,8 @@ export async function undoLastSwipe() {
 }
 
 export function resetIssues() {
+  generation++;
+  loading.set(false);
   issues.set([]);
   currentIndex.set(0);
   error.set(null);

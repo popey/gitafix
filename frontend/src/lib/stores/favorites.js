@@ -1,6 +1,6 @@
 import { writable } from 'svelte/store';
 import { getFavorites, addFavorite, removeFavorite, getBlocks, addBlock, removeBlock } from '../api/client.js';
-import { resetIssues } from './issues.js';
+import { fetchIssues, resetIssues } from './issues.js';
 
 // Favorites store
 function createFavoritesStore() {
@@ -59,14 +59,15 @@ function createBlocksStore() {
     add: async (itemType, itemName) => {
       try {
         await addBlock(itemType, itemName);
-        // Refresh the list
-        const response = await getBlocks();
-        set(response.blocks || []);
-        // Clear the issue queue so blocked repos are immediately excluded
-        resetIssues();
       } catch (err) {
         console.error('Failed to add block:', err);
+        return false;
       }
+      resetIssues();
+      void fetchIssues();
+      // Do not delay the replacement cards on a separate block list request.
+      update(items => [...items, { item_type: itemType, item_name: itemName }]);
+      return true;
     },
     remove: async (itemType, itemName) => {
       try {

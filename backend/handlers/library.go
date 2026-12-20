@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"strconv"
-	"strings"
 
 	"gitafix/database"
 	"gitafix/models"
@@ -31,6 +30,7 @@ func Library(w http.ResponseWriter, r *http.Request) {
 	list := chi.URLParam(r, "list")
 	switch list {
 	case "all":
+		query += "WHERE COALESCE(i.state,'open')='open' "
 	case "skipped":
 		query += `JOIN swipe_history sh ON sh.issue_id=i.id WHERE sh.user_id=? AND sh.direction='left' `
 		args = append(args, id)
@@ -40,25 +40,16 @@ func Library(w http.ResponseWriter, r *http.Request) {
 		args = append(args, id)
 		order = "s.timestamp"
 	case "available", "filtered":
-		query += `WHERE i.state='open'
-    AND i.id NOT IN (SELECT issue_id FROM swipe_history WHERE user_id=?)
-    AND i.id NOT IN (SELECT issue_id FROM saved_issues WHERE user_id=?) `
-		args = append(args, id, id)
-		if list == "filtered" {
-			var raw string
-			err := database.DB.QueryRowContext(r.Context(), `SELECT COALESCE((SELECT languages FROM user_preferences WHERE user_id=?),'[]')`, id).Scan(&raw)
-			var langs []string
-			if err != nil || json.Unmarshal([]byte(raw), &langs) != nil {
-				http.Error(w, "Preferences unavailable", 500)
-				return
-			}
-			if len(langs) > 0 {
-				expanded := expandLanguages(langs)
-				query += "AND i.language COLLATE NOCASE IN (?" + strings.Repeat(",?", len(expanded)-1) + ") "
-				for _, lang := range expanded {
-					args = append(args, lang)
-				}
-			}
+		filter, params, _, err := issueFilter(r.Context(), id)
+		if err != nil {
+			http.Error(w, "Preferences unavailable", 500)
+			return
+		}
+		query += filter
+		args = params
+		if list == "available" {
+			query += unswiped
+			args = append(args, id, id)
 		}
 	default:
 		http.NotFound(w, r)
