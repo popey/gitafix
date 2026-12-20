@@ -212,3 +212,62 @@ for contribution guidelines and [SECURITY.md](SECURITY.md) for private reporting
 ## License
 
 [MIT](LICENSE)
+
+## Monitoring and off-site copies
+
+Run these checks as an unprivileged service owner. The examples use
+`~/.local/share/gitafix` for the data, state and backups. Use a private
+directory (mode 700) and keep the environment file mode 600.
+
+Run the monitor every five minutes from cron. It needs Python 3 and curl.
+Use the site's HTTPS origin, without a path.
+
+```sh
+base="$HOME/.local/share/gitafix"
+python3 scripts/monitor.py "$base" https://example.org --env /private/path/to/.env
+```
+
+The monitor writes `monitor.json`, logs changes to syslog under
+`gitafix-monitor` and exits nonzero during a failure. It checks the homepage,
+health endpoint, a 45-minute validation timeout when work is waiting, a
+13-hour gap in new issues, failed SQLite backups and snapshots older than
+27 hours. A quiet feed can trigger the ingestion check even if the worker
+ran successfully. Run with `--site-only` from an independent machine to
+detect downtime when the application host itself is unreachable.
+
+Email is opt-in. Set the SMTP fields from [.env.example](.env.example) in
+the monitor's private environment file and enable `SMTP_ENABLED=true` last.
+Use one literal value per line. The monitor requires STARTTLS, sends changes
+and recoveries, and retries failed delivery at the next check. SMTP values
+stay outside the application containers.
+
+### Pull a daily snapshot
+
+The source host needs `backups/daily` populated by `scripts/backup.sh`.
+Use Python 3.11+ on the destination and install zstd on both hosts. Schedule
+this command hourly on the destination with a trusted SSH host key and
+an available SSH agent. It skips a snapshot already copied that day unless
+the source modification time changes.
+
+```sh
+python3 scripts/pull-backup.py user@source "$HOME/.local/share/gitafix/backups"
+```
+
+The transfer runs over SSH. The stored archives are compressed **without
+encryption at rest**. Keep them on private storage. The script checks the
+SHA-256 of the decompressed snapshot before publishing it, keeps 14 copies
+and marks the source snapshot time in `backups/offsite.ok` on the server.
+Add `--offsite` to the server monitor to report a missing marker or a gap
+over 36 hours. If the destination sleeps or the agent is locked, the next
+run tries again. Only the newest available daily copy is fetched.
+
+To rehearse a restore, decompress into a new private directory and compare
+the counts to the corresponding source snapshot. Expect `ok` and no rows
+from the foreign key check.
+
+```sh
+umask 077
+restore=$(mktemp -d)
+zstd -d /private/path/to/snapshot.db.zst -o "$restore/test.db"
+sqlite3 -readonly "$restore/test.db" 'PRAGMA integrity_check; PRAGMA foreign_key_check; SELECT count(*) FROM users; SELECT count(*) FROM saved_issues;'
+```
