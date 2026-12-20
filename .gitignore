@@ -15,6 +15,7 @@ backend/gitafix
 data/*
 !data/.gitkeep
 *.db
+*.db.zst
 *.db-*
 *.sqlite
 *.sqlite3

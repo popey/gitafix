@@ -80,6 +80,9 @@ jobs:
         with:
           persist-credentials: false
       - run: command -v sqlite3 || (sudo apt-get update && sudo apt-get install -y sqlite3)
+      - run: command -v zstd || (sudo apt-get update && sudo apt-get install -y zstd)
+      - run: bash scripts/test-backup.sh
+      - run: python3 -B scripts/test_monitor.py
       - run: docker compose build
       - run: sh scripts/smoke.sh
       - name: Scan release images for high and critical vulnerabilities
