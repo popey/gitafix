@@ -123,7 +123,6 @@ func validateIssues() {
 	changedCount := 0
 	checkedCount := 0
 	rateLimitHits := 0
-	backoffDelay := 1 * time.Second // Start with 1 second between requests
 
 	for _, issue := range issues {
 		if lowBudget(lastCoreRateLimit.Load()) {
@@ -134,20 +133,8 @@ func validateIssues() {
 		if err != nil {
 			if err == ErrRateLimited {
 				rateLimitHits++
-				// Exponential backoff: double the delay on each rate limit hit
-				backoffDelay = backoffDelay * 2
-				if backoffDelay > 5*time.Minute {
-					backoffDelay = 5 * time.Minute // Cap at 5 minutes
-				}
-				log.Printf("Rate limited! Backing off for %v (hit #%d)", backoffDelay, rateLimitHits)
-				time.Sleep(backoffDelay)
-
-				// If we've hit rate limits 3+ times, abort this validation run
-				if rateLimitHits >= 3 {
-					log.Printf("Too many rate limit hits (%d), aborting validation run", rateLimitHits)
-					break
-				}
-				continue
+				log.Println("GitHub rate limited validation, ending this batch")
+				break
 			}
 			log.Printf("Error checking issue %d: %v", issue.id, err)
 			// Avoid marking errors as fresh or spinning on a failed upstream.
@@ -155,8 +142,6 @@ func validateIssues() {
 			continue
 		}
 
-		// Successful request - reset backoff to base rate
-		backoffDelay = 1 * time.Second
 		checkedCount++
 
 		if changed {
