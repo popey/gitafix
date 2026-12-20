@@ -4,9 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"regexp"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -21,7 +24,38 @@ type cachedIssue struct {
 	repo, url    string
 }
 
+// A 403 can describe a single blocked repository even with ample quota.
+// Respect rate-limit responses across both scheduled and interactive checks.
+var validationPause struct {
+	sync.Mutex
+	until time.Time
+}
+
+func throttle(resp *http.Response) error {
+	until := time.Now().Add(time.Minute)
+	if seconds, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil && seconds > 0 {
+		until = time.Now().Add(time.Duration(seconds) * time.Second)
+	}
+	if resp.Header.Get("X-RateLimit-Remaining") == "0" {
+		if reset, err := strconv.ParseInt(resp.Header.Get("X-RateLimit-Reset"), 10, 64); err == nil && time.Unix(reset, 0).After(until) {
+			until = time.Unix(reset, 0)
+		}
+	}
+	validationPause.Lock()
+	if until.After(validationPause.until) {
+		validationPause.until = until
+	}
+	validationPause.Unlock()
+	return ErrRateLimited
+}
+
 func fetchStatus(ctx context.Context, client *http.Client, token, path string, result any) (missing bool, err error) {
+	validationPause.Lock()
+	paused := time.Now().Before(validationPause.until)
+	validationPause.Unlock()
+	if paused {
+		return false, ErrRateLimited
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.github.com/repos/"+path, nil)
 	if err != nil {
 		return false, err
@@ -39,8 +73,27 @@ func fetchStatus(ctx context.Context, client *http.Client, token, path string, r
 	switch resp.StatusCode {
 	case 404, 410:
 		return true, nil
-	case 403, 429:
-		return false, ErrRateLimited
+	case 429:
+		return false, throttle(resp)
+	case 403:
+		if resp.Header.Get("Retry-After") != "" || resp.Header.Get("X-RateLimit-Remaining") == "0" {
+			return false, throttle(resp)
+		}
+		var response struct {
+			Message string `json:"message"`
+		}
+		if err := json.NewDecoder(io.LimitReader(resp.Body, 8192)).Decode(&response); err != nil {
+			return false, throttle(resp)
+		}
+		msg := strings.ToLower(response.Message)
+		if strings.Contains(msg, "rate limit") || strings.Contains(msg, "abuse detection") {
+			return false, throttle(resp)
+		}
+		if strings.Contains(msg, "repository access blocked") {
+			return true, nil
+		}
+		// A permission error for this token cannot establish public availability.
+		return false, fmt.Errorf("GitHub denied access to this resource")
 	case 200:
 		return false, json.NewDecoder(resp.Body).Decode(result)
 	default:

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"gitafix/database"
 )
@@ -23,6 +24,9 @@ func TestRevalidate(t *testing.T) {
 		body, state, sibling string
 		fail                 bool
 	}{
+		{"blocked repo", 403, 403, `{"message":"Repository access blocked"}`, "unavailable", "unavailable", false},
+		{"permission denied", 403, 0, `{"message":"Resource not accessible by personal access token"}`, "open", "open", true},
+		{"secondary limit", 403, 0, `{"message":"You have exceeded a secondary rate limit"}`, "open", "open", true},
 		{"removed repo", 404, 404, "", "unavailable", "unavailable", false},
 		{"removed issue", 410, 200, "", "unavailable", "open", false},
 		{"temporary failure", 502, 0, "", "open", "open", true},
@@ -34,6 +38,7 @@ func TestRevalidate(t *testing.T) {
 		{"redirect", 301, 0, `{"id":1,"state":"open","html_url":"https://github.com/example/moved/issues/65"}`, "open", "open", false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
+			t.Cleanup(func() { validationPause.until = time.Time{} })
 			if err := database.Initialize(filepath.Join(t.TempDir(), "issues.db")); err != nil {
 				t.Fatal(err)
 			}
@@ -66,7 +71,9 @@ func TestRevalidate(t *testing.T) {
 					status, body = 200, `{"visibility":"public"}`
 				case "/repos/example/demo":
 					status = test.repoStatus
-					body = `{"visibility":"public"}`
+					if status == 200 {
+						body = `{"visibility":"public"}`
+					}
 				default:
 					return nil, fmt.Errorf("unexpected request")
 				}
@@ -75,6 +82,9 @@ func TestRevalidate(t *testing.T) {
 			changed, err := revalidate(context.Background(), client, "", cachedIssue{1, 1, "example/demo", url})
 			if (err != nil) != test.fail || changed == test.fail {
 				t.Fatalf("changed %t, err %v", changed, err)
+			}
+			if want := test.name == "quota" || test.name == "secondary limit"; want != validationPause.until.After(time.Now()) {
+				t.Fatal("unexpected global rate-limit state")
 			}
 			deleteOldClosedIssues()
 			var state, sibling, other, repo, link string
