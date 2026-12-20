@@ -266,7 +266,12 @@ func storeSearchResults(client *http.Client, token string, issues []SearchIssue,
 			break
 		}
 		// An open search hit refreshes existing entries without two more API calls.
-		result, err := database.DB.Exec("UPDATE issues SET last_checked_at=CURRENT_TIMESTAMP WHERE github_id=? AND state='open'", issue.ID)
+		location := issuePath.FindStringSubmatch(issue.HTMLURL)
+		if location == nil || location[1] != extractRepoName(issue.RepositoryURL) {
+			continue
+		}
+		result, err := database.DB.Exec(`UPDATE issues SET last_checked_at=CURRENT_TIMESTAMP,
+        repo=?,url=?,state='open',closed_at=NULL WHERE github_id=?`, location[1], issue.HTMLURL, issue.ID)
 		if err != nil {
 			log.Printf("Could not refresh issue timestamp: %v", err)
 			continue

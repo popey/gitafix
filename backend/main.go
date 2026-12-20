@@ -25,6 +25,7 @@ func main() {
 	// CLI flags
 	generateReport := flag.Bool("report", false, "Generate stats report and exit")
 	serveOnly := flag.Bool("serve-only", false, "Disable scheduled jobs and external issue fetching")
+	recheck := flag.String("recheck", "", "Revalidate a cached GitHub issue URL and exit")
 	flag.Parse()
 	// Load configuration
 	configPath := os.Getenv("CONFIG_PATH")
@@ -53,6 +54,12 @@ func main() {
 		log.Fatalf("Failed to run migrations: %v", err)
 	}
 
+	if *recheck != "" {
+		if err := github.RecheckURL(*recheck); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	// Handle -report flag: generate report and exit
 	if *generateReport {
 		dataDir := filepath.Dir(dbPath)

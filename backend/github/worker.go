@@ -1,25 +1,20 @@
 package github
 
 import (
-	"encoding/json"
-	"fmt"
+	"context"
 	"log"
 	"net/http"
 	"os"
-	"strings"
 	"time"
 
 	"gitafix/database"
 )
 
-// IssueState represents the state of a GitHub issue
-type IssueState struct {
-	State    string    `json:"state"`
-	ClosedAt time.Time `json:"closed_at"`
-}
-
 // StartWorkers starts background goroutines for issue validation and fetching
 func StartWorkers(validateInterval, fetchInterval time.Duration) {
+	feedChecks.Lock()
+	feedChecks.token = os.Getenv("GITHUB_TOKEN")
+	feedChecks.Unlock()
 	// Validation worker - runs frequently to remove closed issues
 	go func() {
 		// Run immediately on startup
@@ -85,9 +80,9 @@ const validationQueue = `
     AND id NOT IN (SELECT id FROM recent)
    ORDER BY COALESCE(last_checked_at,fetched_at) LIMIT 100
  )
- SELECT id,repo,url FROM issues WHERE id IN (SELECT id FROM recent)
+ SELECT id,github_id,repo,url FROM issues WHERE id IN (SELECT id FROM recent)
  UNION ALL
- SELECT id,repo,url FROM issues WHERE id IN (SELECT id FROM oldest)
+ SELECT id,github_id,repo,url FROM issues WHERE id IN (SELECT id FROM oldest)
  LIMIT 100`
 
 // validateIssues checks a batch of issues and updates their state
@@ -106,16 +101,10 @@ func validateIssues() {
 	}
 	defer rows.Close()
 
-	type issueToCheck struct {
-		id   int64
-		repo string
-		url  string
-	}
-
-	var issues []issueToCheck
+	var issues []cachedIssue
 	for rows.Next() {
-		var i issueToCheck
-		if err := rows.Scan(&i.id, &i.repo, &i.url); err != nil {
+		var i cachedIssue
+		if err := rows.Scan(&i.id, &i.githubID, &i.repo, &i.url); err != nil {
 			continue
 		}
 		issues = append(issues, i)
@@ -131,7 +120,7 @@ func validateIssues() {
 	client := &http.Client{Timeout: 10 * time.Second}
 	token := os.Getenv("GITHUB_TOKEN")
 
-	closedCount := 0
+	changedCount := 0
 	checkedCount := 0
 	rateLimitHits := 0
 	backoffDelay := 1 * time.Second // Start with 1 second between requests
@@ -141,15 +130,7 @@ func validateIssues() {
 			log.Println("Pausing validation to preserve GitHub quota")
 			break
 		}
-		// Extract issue number from URL
-		// Format: https://github.com/owner/repo/issues/123
-		issueNumber := extractIssueNumber(issue.url)
-		if issueNumber == "" {
-			continue
-		}
-
-		// Check issue state via GitHub API
-		state, err := checkIssueState(client, token, issue.repo, issueNumber)
+		changed, err := revalidate(context.Background(), client, token, issue)
 		if err != nil {
 			if err == ErrRateLimited {
 				rateLimitHits++
@@ -178,19 +159,8 @@ func validateIssues() {
 		backoffDelay = 1 * time.Second
 		checkedCount++
 
-		if state.State == "closed" {
-			// Mark as closed
-			_, err := database.DB.Exec(`
-				UPDATE issues SET state = 'closed', closed_at = ?, last_checked_at = ? WHERE id = ?
-			`, state.ClosedAt, time.Now(), issue.id)
-			if err != nil {
-				log.Printf("Error updating issue %d state: %v", issue.id, err)
-			} else {
-				closedCount++
-			}
-		} else {
-			// Update last checked time
-			database.DB.Exec(`UPDATE issues SET last_checked_at = ? WHERE id = ?`, time.Now(), issue.id)
+		if changed {
+			changedCount++
 		}
 
 		// Rate limit: 1 second between requests to stay well under limits
@@ -204,7 +174,7 @@ func validateIssues() {
 			log.Printf("Could not record validation: %v", err)
 		}
 	}
-	log.Printf("Validation complete: checked %d issues, found %d closed, rate limit hits: %d", checkedCount, closedCount, rateLimitHits)
+	log.Printf("Validation complete: checked %d issues, %d changed, rate limit hits: %d", checkedCount, changedCount, rateLimitHits)
 
 	// Log rate limit status after validation batch
 	LogRateLimits("Issue Validation")
@@ -230,58 +200,4 @@ func deleteOldClosedIssues() {
 	if rowsAffected > 0 {
 		log.Printf("Deleted %d issues closed for >24 hours", rowsAffected)
 	}
-}
-
-// extractIssueNumber gets the issue number from a GitHub URL
-func extractIssueNumber(url string) string {
-	// Format: https://github.com/owner/repo/issues/123
-	parts := strings.Split(url, "/")
-	if len(parts) < 2 {
-		return ""
-	}
-	return parts[len(parts)-1]
-}
-
-// checkIssueState fetches the current state of an issue from GitHub API
-func checkIssueState(client *http.Client, token, repo, issueNumber string) (*IssueState, error) {
-	issueURL := fmt.Sprintf("https://api.github.com/repos/%s/issues/%s", repo, issueNumber)
-
-	req, err := http.NewRequest("GET", issueURL, nil)
-	if err != nil {
-		return nil, err
-	}
-
-	req.Header.Set("Accept", "application/vnd.github.v3+json")
-	if token != "" {
-		req.Header.Set("Authorization", "token "+token)
-	}
-
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	// Track core API rate limit
-	updateRateLimit(resp, "core")
-
-	if resp.StatusCode == 404 {
-		// Issue was deleted or repo is private now
-		return &IssueState{State: "closed", ClosedAt: time.Now().UTC()}, nil
-	}
-
-	if resp.StatusCode == 403 || resp.StatusCode == 429 {
-		return nil, ErrRateLimited
-	}
-
-	if resp.StatusCode != 200 {
-		return nil, fmt.Errorf("GitHub API returned status %d", resp.StatusCode)
-	}
-
-	var state IssueState
-	if err := json.NewDecoder(resp.Body).Decode(&state); err != nil {
-		return nil, err
-	}
-
-	return &state, nil
 }

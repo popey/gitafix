@@ -1,0 +1,160 @@
+package github
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"regexp"
+	"sync"
+	"time"
+
+	"gitafix/database"
+	"gitafix/models"
+)
+
+var issuePath = regexp.MustCompile(`^https://github\.com/([A-Za-z0-9-]+/[A-Za-z0-9_.-]+)/issues/([1-9][0-9]*)$`)
+
+type cachedIssue struct {
+	id, githubID int64
+	repo, url    string
+}
+
+func fetchStatus(ctx context.Context, client *http.Client, token, path string, result any) (missing bool, err error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.github.com/repos/"+path, nil)
+	if err != nil {
+		return false, err
+	}
+	req.Header.Set("Accept", "application/vnd.github+json")
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return false, err
+	}
+	defer resp.Body.Close()
+	updateRateLimit(resp, "core")
+	switch resp.StatusCode {
+	case 404, 410:
+		return true, nil
+	case 403, 429:
+		return false, ErrRateLimited
+	case 200:
+		return false, json.NewDecoder(resp.Body).Decode(result)
+	default:
+		return false, fmt.Errorf("GitHub API status %d", resp.StatusCode)
+	}
+}
+
+// Return true when the feed should be selected again. A repository can be
+// renamed, or a single issue transferred. Only trust the original GitHub ID.
+func revalidate(ctx context.Context, client *http.Client, token string, item cachedIssue) (bool, error) {
+	parts := issuePath.FindStringSubmatch(item.url)
+	if parts == nil || parts[1] != item.repo {
+		return false, fmt.Errorf("invalid cached issue location")
+	}
+	var issue struct {
+		ID       int64      `json:"id"`
+		URL      string     `json:"html_url"`
+		State    string     `json:"state"`
+		ClosedAt *time.Time `json:"closed_at"`
+	}
+	missing, err := fetchStatus(ctx, client, token, item.repo+"/issues/"+parts[2], &issue)
+	if err != nil {
+		return false, err
+	}
+	if missing {
+		// An inaccessible issue alone says nothing about the other issues.
+		var repo RepoInfo
+		gone, err := fetchStatus(ctx, client, token, item.repo, &repo)
+		if err != nil {
+			return false, err
+		}
+		if gone || repo.Visibility == "private" || repo.Visibility == "internal" {
+			_, err = database.DB.ExecContext(ctx, `UPDATE issues SET state='unavailable',last_checked_at=CURRENT_TIMESTAMP
+    WHERE repo=? COLLATE NOCASE AND state='open'`, item.repo)
+			return true, err
+		}
+	}
+	// A reused owner/repo and issue number may identify an unrelated issue.
+	if missing || (issue.ID != 0 && issue.ID != item.githubID) {
+		_, err = database.DB.ExecContext(ctx, `UPDATE issues SET state='unavailable',last_checked_at=CURRENT_TIMESTAMP
+   WHERE id=? AND url=? AND state='open'`, item.id, item.url)
+		return true, err
+	}
+	canonical := issuePath.FindStringSubmatch(issue.URL)
+	if canonical == nil || issue.ID == 0 || (issue.State != "open" && issue.State != "closed") {
+		return false, fmt.Errorf("incomplete GitHub issue response")
+	}
+	if canonical[1] != item.repo {
+		var target RepoInfo
+		gone, err := fetchStatus(ctx, client, token, canonical[1], &target)
+		if err != nil {
+			return false, err
+		}
+		if gone || target.Visibility != "public" {
+			_, err = database.DB.ExecContext(ctx, "UPDATE issues SET state='unavailable',last_checked_at=CURRENT_TIMESTAMP WHERE id=? AND url=? AND state='open'", item.id, item.url)
+			return true, err
+		}
+	}
+	_, err = database.DB.ExecContext(ctx, `UPDATE issues SET state=?,closed_at=?,repo=?,url=?,last_checked_at=CURRENT_TIMESTAMP
+  WHERE id=? AND url=? AND state='open'`, issue.State, issue.ClosedAt, canonical[1], issue.URL, item.id, item.url)
+	return issue.State != "open" || issue.URL != item.url, err
+}
+
+// RecheckURL allows operators to investigate an exact cached link immediately.
+func RecheckURL(url string) error {
+	var i cachedIssue
+	err := database.DB.QueryRow("SELECT id,github_id,repo,url FROM issues WHERE url=? AND state='open'", url).Scan(&i.id, &i.githubID, &i.repo, &i.url)
+	if err != nil {
+		return err
+	}
+	_, err = revalidate(context.Background(), &http.Client{Timeout: 10 * time.Second}, os.Getenv("GITHUB_TOKEN"), i)
+	return err
+}
+
+// Only production workers enable opportunistic checks. Serialize them and
+// bound both request latency and extra quota use across all visitors.
+var feedChecks struct {
+	sync.Mutex
+	token string
+	reset time.Time
+	used  int
+}
+
+func RefreshStale(ctx context.Context, batch []models.Issue, stale map[int64]bool) bool {
+	if !feedChecks.TryLock() {
+		return false
+	}
+	defer feedChecks.Unlock()
+	if feedChecks.token == "" {
+		return false
+	}
+	if time.Now().After(feedChecks.reset) {
+		feedChecks.reset = time.Now().Add(time.Minute)
+		feedChecks.used = 0
+	}
+	ctx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+	defer cancel()
+	changed := false
+	for _, i := range batch {
+		if !stale[i.ID] {
+			continue
+		}
+		if ctx.Err() != nil || feedChecks.used >= 16 || lowBudget(lastCoreRateLimit.Load()) {
+			break
+		}
+		feedChecks.used++
+		refresh, err := revalidate(ctx, http.DefaultClient, feedChecks.token, cachedIssue{i.ID, i.GitHubID, i.Repo, i.URL})
+		if err != nil {
+			if err == ErrRateLimited {
+				feedChecks.used = 16
+			}
+			break
+		}
+		changed = changed || refresh
+	}
+	return changed
+}
