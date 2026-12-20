@@ -51,6 +51,7 @@
     "frameworksOptional": "Необязательно: выберите до {max} на каждый язык",
     "noFrameworks": "Нет доступных фреймворков для выбранных языков",
     "otherLanguage": "Другой язык...",
+    "saveFailed": "Не удалось сохранить настройки. Попробуйте ещё раз.",
     "letsGo": "Поехали!",
     "comingSoon": "Скоро:",
     "comingSoonPlatforms": "GitLab, Forgejo, Sourcehut",

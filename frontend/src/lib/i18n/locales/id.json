@@ -51,6 +51,7 @@
     "frameworksOptional": "Opsional: pilih hingga {max} per bahasa",
     "noFrameworks": "Tidak ada framework tersedia",
     "otherLanguage": "Bahasa lain...",
+    "saveFailed": "Preferensi Anda gagal disimpan. Silakan coba lagi.",
     "letsGo": "Ayo mulai!",
     "comingSoon": "Segera hadir:",
     "comingSoonPlatforms": "GitLab, Forgejo, Sourcehut",

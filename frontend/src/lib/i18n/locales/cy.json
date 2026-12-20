@@ -51,6 +51,7 @@
     "frameworksOptional": "Dewisol: dewiswch hyd at {max} fesul iaith",
     "noFrameworks": "Dim fframweithiau ar gael ar gyfer eich ieithoedd dewisol",
     "otherLanguage": "Iaith arall...",
+    "saveFailed": "Methu cadw eich dewisiadau. Rhowch gynnig arall arni.",
     "letsGo": "I ffwrdd â ni!",
     "comingSoon": "Yn dod yn fuan:",
     "comingSoonPlatforms": "GitLab, Forgejo, Sourcehut",

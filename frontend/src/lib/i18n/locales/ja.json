@@ -51,6 +51,7 @@
     "frameworksOptional": "任意：各言語につき最大 {max} まで",
     "noFrameworks": "利用可能なフレームワークがありません",
     "otherLanguage": "その他の言語...",
+    "saveFailed": "設定を保存できませんでした。もう一度お試しください。",
     "letsGo": "さあ始めよう！",
     "comingSoon": "近日対応：",
     "comingSoonPlatforms": "GitLab, Forgejo, Sourcehut",
