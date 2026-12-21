@@ -1,9 +1,11 @@
 <script>
-  import { createEventDispatcher, onMount } from 'svelte';
+  import { onMount } from 'svelte';
   import { getConfig, lookupGitHubProfile } from '../api/client.js';
   import { t, locale, locales, setLocale } from '../i18n/index.js';
+  import { completeOnboarding } from '../stores/user.js';
 
-  const dispatch = createEventDispatcher();
+  let saving = false;
+  let saveFailed = false;
 
   let step = 0; // Start at step 0 (welcome screen)
   const totalSteps = 5; // Welcome, Languages, GitHub, Programming, Frameworks
@@ -245,25 +247,29 @@
   }
 
   function prevStep() {
+    saveFailed = false;
     if (step > 0) {
       step--;
     }
   }
 
-  function complete() {
-    // Flatten frameworks from { python: ['django'], rust: ['tokio'] } to ['django', 'tokio']
-    const flatFrameworks = Object.values(selectedFrameworks).flat();
-
-    // Combine config languages with custom languages
-    const allLanguages = [...selectedLanguages, ...customLanguages];
-
-    dispatch('complete', {
-      skills: selectedSkills,
-      languages: allLanguages,
-      frameworks: flatFrameworks,
-      humanLanguages: selectedHumanLanguages,
-      githubUsername: githubProfile?.username || null,
-    });
+  async function complete() {
+    if (saving) return;
+    saving = true;
+    saveFailed = false;
+    try {
+      await completeOnboarding({
+        skills: selectedSkills,
+        languages: [...selectedLanguages, ...customLanguages],
+        frameworks: Object.values(selectedFrameworks).flat(),
+        humanLanguages: selectedHumanLanguages,
+        githubUsername: githubProfile?.username || null,
+      });
+    } catch {
+      saveFailed = true;
+    } finally {
+      saving = false;
+    }
   }
 
   // Step 0 (welcome) can always proceed
@@ -537,6 +543,7 @@
                   {@const currentCount = (selectedFrameworks[langId] || []).length}
                   <button
                     class="framework-chip"
+                    disabled={saving}
                     class:selected={isSelected}
                     class:disabled={!isSelected && currentCount >= limits.maxFrameworksPerLanguage}
                     on:click={() => toggleFramework(langId, fw.id)}
@@ -552,17 +559,26 @@
     </div>
   {/if}
 
+  {#if saveFailed}
+    <p role="alert">{$t('onboarding.saveFailed')}</p>
+  {/if}
   <div class="actions">
     {#if step > 0}
-      <button class="btn-back" on:click={prevStep}>{$t('common.back')}</button>
+      <button class="btn-back" disabled={saving} on:click={prevStep}>{$t('common.back')}</button>
     {/if}
 
     <button
       class="btn-next"
       on:click={nextStep}
-      disabled={!canProceed}
+      disabled={!canProceed || saving}
     >
-      {step === totalSteps - 1 ? $t('onboarding.letsGo') : step === 0 ? $t('welcome.getStarted') : $t('common.continue')}
+      {#if saving}
+        {$t('common.loading')}
+      {:else if saveFailed}
+        {$t('common.retry')}
+      {:else}
+        {step === totalSteps - 1 ? $t('onboarding.letsGo') : step === 0 ? $t('welcome.getStarted') : $t('common.continue')}
+      {/if}
     </button>
   </div>
   {/if}

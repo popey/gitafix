@@ -51,6 +51,7 @@
     "frameworksOptional": "選用：每種語言最多選擇 {max} 個",
     "noFrameworks": "你選擇的語言暫無可用框架",
     "otherLanguage": "其他語言...",
+    "saveFailed": "無法儲存你的偏好設定。請再試一次。",
     "letsGo": "開始吧！",
     "comingSoon": "即將支援：",
     "comingSoonPlatforms": "GitLab、Forgejo、Sourcehut",

@@ -26,34 +26,23 @@ export const userPreferences = writable(
 );
 
 export async function completeOnboarding(preferences) {
-  userPreferences.set(preferences);
+  // The first feed request uses the server's filters.
+  await updatePreferences({
+    github_username: preferences.githubUsername || '',
+    languages: preferences.languages || [],
+    human_languages: preferences.humanLanguages || ['en'],
+    frameworks: preferences.frameworks || [],
+    organizations: [],
+    issue_age_preference: 30,
+    tag_weights: {}
+  });
 
   if (typeof localStorage !== 'undefined') {
     localStorage.setItem('gitafix_preferences', JSON.stringify(preferences));
-  }
-
-  // Sync to backend BEFORE marking onboarding complete
-  // This ensures issue filtering works on first fetch
-  try {
-    await updatePreferences({
-      github_username: preferences.githubUsername || '',
-      languages: preferences.languages || [],
-      human_languages: preferences.humanLanguages || ['en'],
-      frameworks: preferences.frameworks || [],
-      organizations: [],
-      issue_age_preference: 30,
-      tag_weights: {}
-    });
-  } catch (err) {
-    console.warn('Failed to sync preferences to backend:', err);
-    // Continue anyway - better to show unfiltered issues than block forever
-  }
-
-  // Mark onboarding complete AFTER preferences are synced
-  onboardingComplete.set(true);
-  if (typeof localStorage !== 'undefined') {
     localStorage.setItem('gitafix_onboarding_complete', 'true');
   }
+  userPreferences.set(preferences);
+  onboardingComplete.set(true);
 }
 
 export function resetOnboarding() {

@@ -9,7 +9,7 @@
   import IssueListModal from './lib/components/IssueListModal.svelte';
   import SwipeToast from './lib/components/SwipeToast.svelte';
   import GlobalStats from './lib/components/GlobalStats.svelte';
-  import { view, onboardingComplete, completeOnboarding } from './lib/stores/user.js';
+  import { view, onboardingComplete } from './lib/stores/user.js';
   import { currentIssue, swipe } from './lib/stores/issues.js';
   import { removeSavedIssue } from './lib/stores/saved.js';
   import { theme, toggleTheme } from './lib/stores/theme.js';
@@ -110,10 +110,6 @@
     }
   }
 
-  function handleOnboardingComplete(event) {
-    completeOnboarding(event.detail);
-  }
-
   let listType;
   let page = 0;
   let more = false;
@@ -168,7 +164,7 @@
 {:else if !$onboardingComplete}
   <div class="app onboarding-screen">
     <main>
-      <Onboarding on:complete={handleOnboardingComplete} />
+      <Onboarding />
     </main>
   </div>
 {:else}

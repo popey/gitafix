@@ -65,6 +65,8 @@ func RunMigrations() error {
 		`CREATE INDEX IF NOT EXISTS idx_saved_issues_user ON saved_issues(user_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_issues_repo ON issues(repo)`,
 		// Add metadata columns to issues table
+		// Preserve the original language when a task uses another language.
+		`ALTER TABLE issues ADD COLUMN repo_language TEXT`,
 		`ALTER TABLE issues ADD COLUMN comment_count INTEGER DEFAULT 0`,
 		`ALTER TABLE issues ADD COLUMN repo_stars INTEGER DEFAULT 0`,
 		`ALTER TABLE issues ADD COLUMN repo_description TEXT`,

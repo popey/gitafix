@@ -14,6 +14,17 @@ const env = { ...process.env, PORT: '15010', CONFIG_PATH: '../config.json',
   GITHUB_TOKEN: '', DATABASE_PATH: db, LEGACY_MIGRATION_UNTIL: new Date(Date.now() + 600000).toISOString() };
 const sql = query => execFileSync('sqlite3', [db, query], { encoding: 'utf8' }).trim();
 const legacy = '58f49bf8-ad09-4f31-a0b3-752477fedfb9';
+
+async function selectLanguage(page, language) {
+  const next = page.locator('.btn-next');
+  await next.click();
+  await next.click();
+  await page.locator('.skills-grid button').first().click();
+  await next.click();
+  await page.locator('.language-btn').filter({ hasText: language }).click();
+  await next.click();
+}
+
 let api, server, browser;
 try {
   execFileSync('go', ['build', '-C', '../backend', '-o', binary, '.']);
@@ -55,14 +66,8 @@ try {
     try {
       await page.goto('http://127.0.0.1:18088/');
       if (!mobile) {
-        const next = page.locator('.btn-next');
-        await next.click();
-        await next.click();
-        await page.locator('.skills-grid button').first().click();
-        await next.click();
-        await page.locator('.language-btn').filter({ hasText: 'Go' }).click();
-        await next.click();
-        await next.click();
+        await selectLanguage(page, 'Go');
+        await page.locator('.btn-next').click();
       }
       await page.locator('.card strong').filter({ hasText: 'formatting' }).first().waitFor();
       assert.equal(await page.locator('.card img[src*="example.org"]').count(), 0);
@@ -115,6 +120,47 @@ try {
       console.error(errors, await page.locator('body').innerText());
       throw error;
     } finally { await context.close(); }
+  }
+  sql(`INSERT INTO issues (github_id,title,repo,language,description,repo_stars,tags,url,created_at) VALUES
+    (4,'Python task','example/python','Python','Fix the Python command line tool',20,'[]','https://github.com/example/python/issues/1',CURRENT_TIMESTAMP),
+    (5,'TypeScript task','example/web','TypeScript','Fix the TypeScript component',20,'["good first issue"]','https://github.com/example/web/issues/1',CURRENT_TIMESTAMP);`);
+  for (const width of [390, 1280]) {
+    const page = await browser.newPage({ locale: 'en-GB', serviceWorkers: 'block', viewport: { width, height: 800 } });
+    page.setDefaultTimeout(8000);
+    await page.route('**/*', route => route.request().url().startsWith('http://127.0.0.1:18088/')
+      ? route.continue() : route.abort());
+    let feeds = 0;
+    page.on('request', request => {
+      if (request.url().includes('/api/issues?')) feeds++;
+    });
+    await page.goto('http://127.0.0.1:18088/');
+    await selectLanguage(page, 'Python');
+    const failure = Promise.withResolvers();
+    await page.route('**/api/preferences', async route => {
+      await failure.promise;
+      await route.fulfill({ status: 503 });
+    }, { times: 1 });
+    const [save] = await Promise.all([
+      page.waitForRequest('**/api/preferences'),
+      page.locator('.btn-next').click()
+    ]);
+    assert.deepEqual(save.postDataJSON().languages, ['python']);
+    assert.equal(await page.locator('.btn-next').isDisabled(), true);
+    assert.equal(feeds, 0);
+    failure.resolve();
+    await page.getByRole('alert').waitFor();
+    assert.equal(await page.evaluate(() => localStorage.getItem('gitafix_onboarding_complete')), null);
+    assert.equal(feeds, 0);
+
+    async function expectPythonFeed(action) {
+      const [feed] = await Promise.all([page.waitForResponse('**/api/issues?*'), action()]);
+      assert.deepEqual((await feed.json()).issues.map(i => i.language), ['Python']);
+      await page.locator('.card').filter({ hasText: 'Python task' }).waitFor();
+    }
+    await expectPythonFeed(() => page.getByRole('button', { name: 'Retry' }).click());
+    await expectPythonFeed(() => page.reload());
+    await page.close();
+    console.log(`Preference failure, retry and reload passed at ${width}px`);
   }
 } finally {
   await browser?.close();

@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -22,6 +23,7 @@ var issuePath = regexp.MustCompile(`^https://github\.com/([A-Za-z0-9-]+/[A-Za-z0
 type cachedIssue struct {
 	id, githubID int64
 	repo, url    string
+	card         *models.Issue // Only set when checking a card about to be shown.
 }
 
 // A 403 can describe a single blocked repository even with ample quota.
@@ -112,6 +114,8 @@ func revalidate(ctx context.Context, client *http.Client, token string, item cac
 		ID       int64      `json:"id"`
 		URL      string     `json:"html_url"`
 		State    string     `json:"state"`
+		Title    string     `json:"title"`
+		Body     string     `json:"body"`
 		ClosedAt *time.Time `json:"closed_at"`
 	}
 	missing, err := fetchStatus(ctx, client, token, item.repo+"/issues/"+parts[2], &issue)
@@ -152,9 +156,22 @@ func revalidate(ctx context.Context, client *http.Client, token string, item cac
 			return true, err
 		}
 	}
-	_, err = database.DB.ExecContext(ctx, `UPDATE issues SET state=?,closed_at=?,repo=?,url=?,last_checked_at=CURRENT_TIMESTAMP
-  WHERE id=? AND url=? AND state='open'`, issue.State, issue.ClosedAt, canonical[1], issue.URL, item.id, item.url)
-	return issue.State != "open" || issue.URL != item.url, err
+	if issue.Title == "" {
+		return false, fmt.Errorf("missing GitHub issue title")
+	}
+	human, confidence := detectHumanLanguage(issue.Title, issue.Body)
+	var language string
+	err = database.DB.QueryRowContext(ctx, `UPDATE issues SET state=?,closed_at=?,repo=?,url=?,last_checked_at=CURRENT_TIMESTAMP,
+  `+refreshContent+` WHERE id=? AND url=? AND state='open' RETURNING language`,
+		issue.State, issue.ClosedAt, canonical[1], issue.URL,
+		issue.Title, issue.Body, human, confidence, issueLanguage(issue.Body), item.id, item.url).Scan(&language)
+	if err == sql.ErrNoRows {
+		// A concurrent refresh moved or closed this card.
+		return true, nil
+	}
+	card := item.card
+	edited := card != nil && (card.Language != language || card.Title != issue.Title || card.Description != issue.Body)
+	return issue.State != "open" || issue.URL != item.url || edited, err
 }
 
 // RecheckURL allows operators to investigate an exact cached link immediately.
@@ -200,7 +217,7 @@ func RefreshStale(ctx context.Context, batch []models.Issue, stale map[int64]boo
 			break
 		}
 		feedChecks.used++
-		refresh, err := revalidate(ctx, http.DefaultClient, feedChecks.token, cachedIssue{i.ID, i.GitHubID, i.Repo, i.URL})
+		refresh, err := revalidate(ctx, http.DefaultClient, feedChecks.token, cachedIssue{i.ID, i.GitHubID, i.Repo, i.URL, &i})
 		if err != nil {
 			if err == ErrRateLimited {
 				feedChecks.used = 16

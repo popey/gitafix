@@ -270,8 +270,12 @@ func storeSearchResults(client *http.Client, token string, issues []SearchIssue,
 		if location == nil || location[1] != extractRepoName(issue.RepositoryURL) {
 			continue
 		}
+		taskLanguage := issueLanguage(issue.Body)
+		detectedLang, langConfidence := detectHumanLanguage(issue.Title, issue.Body)
 		result, err := database.DB.Exec(`UPDATE issues SET last_checked_at=CURRENT_TIMESTAMP,
-        repo=?,url=?,state='open',closed_at=NULL WHERE github_id=?`, location[1], issue.HTMLURL, issue.ID)
+        `+refreshContent+`,
+        repo=?,url=?,state='open',closed_at=NULL WHERE github_id=?`,
+			issue.Title, issue.Body, detectedLang, langConfidence, taskLanguage, location[1], issue.HTMLURL, issue.ID)
 		if err != nil {
 			log.Printf("Could not refresh issue timestamp: %v", err)
 			continue
@@ -304,9 +308,12 @@ func storeSearchResults(client *http.Client, token string, issues []SearchIssue,
 			continue
 		}
 
-		language := repoInfo.Language
-		if language == "" {
-			language = fallbackLang
+		repoLanguage := repoInfo.Language
+		if repoLanguage == "" {
+			repoLanguage = fallbackLang
+		}
+		if taskLanguage == "" {
+			taskLanguage = repoLanguage
 		}
 
 		// Build tags from labels
@@ -316,14 +323,11 @@ func storeSearchResults(client *http.Client, token string, issues []SearchIssue,
 		}
 		tagsJSON, _ := json.Marshal(tags)
 
-		// Detect human language of issue text
-		detectedLang, langConfidence := detectHumanLanguage(issue.Title, issue.Body)
-
 		// Store issue with metadata including detected human language, contributor count, and forks
 		result, err = database.DB.Exec(`
-			INSERT OR IGNORE INTO issues (github_id, title, description, repo, language, tags, url, created_at, comment_count, repo_stars, repo_description, detected_language, language_confidence, repo_contributors, repo_forks)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		`, issue.ID, issue.Title, issue.Body, repo, language, string(tagsJSON), issue.HTMLURL, issue.CreatedAt, issue.Comments, repoInfo.StargazersCount, repoInfo.Description, detectedLang, langConfidence, repoInfo.Contributors, repoInfo.ForksCount)
+			INSERT OR IGNORE INTO issues (github_id, title, description, repo, repo_language, language, tags, url, created_at, comment_count, repo_stars, repo_description, detected_language, language_confidence, repo_contributors, repo_forks)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`, issue.ID, issue.Title, issue.Body, repo, repoLanguage, taskLanguage, string(tagsJSON), issue.HTMLURL, issue.CreatedAt, issue.Comments, repoInfo.StargazersCount, repoInfo.Description, detectedLang, langConfidence, repoInfo.Contributors, repoInfo.ForksCount)
 
 		if err != nil {
 			log.Printf("Error inserting issue %d: %v", issue.ID, err)

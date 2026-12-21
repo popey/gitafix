@@ -51,6 +51,7 @@
     "frameworksOptional": "Tùy chọn: chọn tối đa {max} cho mỗi ngôn ngữ",
     "noFrameworks": "Không có framework khả dụng cho các ngôn ngữ bạn đã chọn",
     "otherLanguage": "Ngôn ngữ khác...",
+    "saveFailed": "Không thể lưu tùy chọn của bạn. Vui lòng thử lại.",
     "letsGo": "Bắt đầu thôi!",
     "comingSoon": "Sắp có:",
     "comingSoonPlatforms": "GitLab, Forgejo, Sourcehut",

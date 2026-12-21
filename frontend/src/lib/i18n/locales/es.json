@@ -51,6 +51,7 @@
     "frameworksOptional": "Opcional: selecciona hasta {max} por lenguaje",
     "noFrameworks": "No hay frameworks para tus lenguajes",
     "otherLanguage": "Otro idioma...",
+    "saveFailed": "No se han podido guardar tus preferencias. Inténtalo de nuevo.",
     "letsGo": "¡Allá vamos!",
     "comingSoon": "Próximamente:",
     "comingSoonPlatforms": "GitLab, Forgejo, Sourcehut",
