@@ -45,7 +45,7 @@ func TestStoreIssueLanguage(t *testing.T) {
 		{webTask, "TypeScript"},
 	} {
 		issue.Body = test.body
-		storeSearchResults(client, "", []SearchIssue{issue}, "Go")
+		storeSearchResults(t.Context(), client, "", []SearchIssue{issue}, "Go")
 		var got string
 		if err := database.DB.QueryRow("SELECT language FROM issues WHERE github_id=1").Scan(&got); err != nil {
 			t.Fatal(err)

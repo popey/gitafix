@@ -1,6 +1,7 @@
 package github
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -331,7 +332,7 @@ func FetchIssuesFromKnownRepos(userID string) error {
 		}
 
 		// Store using existing function pattern
-		stored := storeSearchResults(client, token, issues, "")
+		stored := storeSearchResults(context.Background(), client, token, issues, "")
 		totalIssues += stored
 
 		requestCount++
