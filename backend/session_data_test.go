@@ -144,6 +144,10 @@ func TestPreferenceRemovalIsolation(t *testing.T) {
 				call(t, h, user.cookie, "POST", path, org, 200)
 				checkList(user, "org:sample", "repo:sample/one")
 			}
+			// A matching name alone must not remove an item of another type.
+			call(t, h, a.cookie, "DELETE", path, `{"item_type":"repo","item_name":"sample"}`, 200)
+			checkList(a, "org:sample", "repo:sample/one")
+
 			call(t, h, a.cookie, "DELETE", path, org, 200)
 			checkList(a, "repo:sample/one")
 			if path == "blocks" {
