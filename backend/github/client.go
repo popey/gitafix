@@ -1,6 +1,7 @@
 package github
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -168,42 +169,45 @@ func FetchAndStoreIssues() error {
 // FetchIssuesForLanguages searches GitHub for beginner-friendly issues in specific languages
 func FetchIssuesForLanguages(languages []string) error {
 	client := &http.Client{Timeout: 30 * time.Second}
-	token := os.Getenv("GITHUB_TOKEN")
+	return fetchIssuesForLanguages(context.Background(), client, os.Getenv("GITHUB_TOKEN"), languages)
+}
 
+func fetchIssuesForLanguages(ctx context.Context, client *http.Client, token string, languages []string) error {
 	totalStored := 0
-
 	for _, lang := range languages {
-		if lowBudget(lastSearchRateLimit.Load()) || lowBudget(lastCoreRateLimit.Load()) {
-			return fmt.Errorf("pausing issue fetch to preserve GitHub API quota")
-		}
 		log.Printf("Searching for %s issues with beginner-friendly labels...", lang)
-
-		// Search for issues with "good first issue" label in this language
-		issues, err := searchIssues(client, token, lang, "good first issue", 30)
-		if err != nil {
-			log.Printf("Error searching %s issues: %v", lang, err)
-			continue
+		for _, query := range []struct {
+			label string
+			limit int
+		}{{"good first issue", 30}, {"help wanted", 20}} {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if lowBudget(lastSearchRateLimit.Load()) || lowBudget(lastCoreRateLimit.Load()) {
+				return fmt.Errorf("pausing issue fetch to preserve GitHub API quota: %w", ErrRateLimited)
+			}
+			issues, err := searchIssues(ctx, client, token, lang, query.label, query.limit)
+			if err != nil {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				if lowBudget(lastSearchRateLimit.Load()) {
+					return ErrRateLimited
+				}
+				log.Printf("Error searching %s issues with label %q: %v", lang, query.label, err)
+				break
+			}
+			totalStored += storeSearchResults(ctx, client, token, issues, lang)
 		}
 
-		stored := storeSearchResults(client, token, issues, lang)
-		totalStored += stored
-
-		// Also search for "help wanted" to get more variety
-		issues2, err := searchIssues(client, token, lang, "help wanted", 20)
-		if err != nil {
-			log.Printf("Error searching %s help-wanted issues: %v", lang, err)
-		} else {
-			stored2 := storeSearchResults(client, token, issues2, lang)
-			totalStored += stored2
-		}
-
-		// Log rate limits after each language to show progress during long seeding
 		if search := lastSearchRateLimit.Load(); search != nil {
 			log.Printf("  Search API: %d/%d remaining", search.Remaining, search.Limit)
 		}
 
 		// Rate limit protection (search API: 30 req/min authenticated, 10 unauthenticated)
-		time.Sleep(2 * time.Second)
+		if err := waitForDiscovery(ctx, 2*time.Second); err != nil {
+			return err
+		}
 	}
 
 	var count int
@@ -216,8 +220,17 @@ func FetchIssuesForLanguages(languages []string) error {
 	return nil
 }
 
+func waitForDiscovery(ctx context.Context, delay time.Duration) error {
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(delay):
+		return nil
+	}
+}
+
 // searchIssues queries GitHub search API for issues
-func searchIssues(client *http.Client, token, language, label string, limit int) ([]SearchIssue, error) {
+func searchIssues(ctx context.Context, client *http.Client, token, language, label string, limit int) ([]SearchIssue, error) {
 	// Build search query: language + label + open issues only
 	query := fmt.Sprintf("language:%s label:\"%s\" state:open is:public is:issue", language, label)
 
@@ -227,7 +240,10 @@ func searchIssues(client *http.Client, token, language, label string, limit int)
 		limit,
 	)
 
-	req, _ := http.NewRequest("GET", searchURL, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, searchURL, nil)
+	if err != nil {
+		return nil, err
+	}
 	req.Header.Set("Accept", "application/vnd.github.v3+json")
 	if token != "" {
 		req.Header.Set("Authorization", "token "+token)
@@ -256,13 +272,13 @@ func searchIssues(client *http.Client, token, language, label string, limit int)
 }
 
 // storeSearchResults saves search results to database, fetching repo info as needed
-func storeSearchResults(client *http.Client, token string, issues []SearchIssue, fallbackLang string) int {
+func storeSearchResults(ctx context.Context, client *http.Client, token string, issues []SearchIssue, fallbackLang string) int {
 	stored := 0
 	skippedForks := 0
 	skippedArchived := 0
 
 	for _, issue := range issues {
-		if lowBudget(lastCoreRateLimit.Load()) {
+		if ctx.Err() != nil || lowBudget(lastCoreRateLimit.Load()) {
 			break
 		}
 		// An open search hit refreshes existing entries without two more API calls.
@@ -272,7 +288,7 @@ func storeSearchResults(client *http.Client, token string, issues []SearchIssue,
 		}
 		taskLanguage := issueLanguage(issue.Body)
 		detectedLang, langConfidence := detectHumanLanguage(issue.Title, issue.Body)
-		result, err := database.DB.Exec(`UPDATE issues SET last_checked_at=CURRENT_TIMESTAMP,
+		result, err := database.DB.ExecContext(ctx, `UPDATE issues SET last_checked_at=CURRENT_TIMESTAMP,
         `+refreshContent+`,
         repo=?,url=?,state='open',closed_at=NULL WHERE github_id=?`,
 			issue.Title, issue.Body, detectedLang, langConfidence, taskLanguage, location[1], issue.HTMLURL, issue.ID)
@@ -290,8 +306,7 @@ func storeSearchResults(client *http.Client, token string, issues []SearchIssue,
 			continue
 		}
 
-		// Get repo info (language, stars, fork status, archived status, contributors)
-		repoInfo := fetchRepoInfo(client, token, repo)
+		repoInfo := fetchRepoInfo(ctx, client, token, repo)
 		if repoInfo.Visibility != "public" {
 			continue
 		}
@@ -306,6 +321,11 @@ func storeSearchResults(client *http.Client, token string, issues []SearchIssue,
 		if repoInfo.Archived {
 			skippedArchived++
 			continue
+		}
+
+		// Only spend a second core request on an eligible repository.
+		if ctx.Err() == nil && !lowBudget(lastCoreRateLimit.Load()) {
+			repoInfo.Contributors = fetchContributorCount(ctx, client, token, repo)
 		}
 
 		repoLanguage := repoInfo.Language
@@ -324,7 +344,7 @@ func storeSearchResults(client *http.Client, token string, issues []SearchIssue,
 		tagsJSON, _ := json.Marshal(tags)
 
 		// Store issue with metadata including detected human language, contributor count, and forks
-		result, err = database.DB.Exec(`
+		result, err = database.DB.ExecContext(ctx, `
 			INSERT OR IGNORE INTO issues (github_id, title, description, repo, repo_language, language, tags, url, created_at, comment_count, repo_stars, repo_description, detected_language, language_confidence, repo_contributors, repo_forks)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		`, issue.ID, issue.Title, issue.Body, repo, repoLanguage, taskLanguage, string(tagsJSON), issue.HTMLURL, issue.CreatedAt, issue.Comments, repoInfo.StargazersCount, repoInfo.Description, detectedLang, langConfidence, repoInfo.Contributors, repoInfo.ForksCount)
@@ -340,7 +360,9 @@ func storeSearchResults(client *http.Client, token string, issues []SearchIssue,
 		}
 
 		// Small delay to avoid rate limits when fetching repo info
-		time.Sleep(100 * time.Millisecond)
+		if waitForDiscovery(ctx, 100*time.Millisecond) != nil {
+			break
+		}
 	}
 
 	if skippedForks > 0 || skippedArchived > 0 {
@@ -383,10 +405,13 @@ func extractRepoName(repoURL string) string {
 }
 
 // fetchRepoInfo gets repository metadata
-func fetchRepoInfo(client *http.Client, token, repo string) RepoInfo {
+func fetchRepoInfo(ctx context.Context, client *http.Client, token, repo string) RepoInfo {
 	repoURL := fmt.Sprintf("https://api.github.com/repos/%s", repo)
 
-	req, _ := http.NewRequest("GET", repoURL, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, repoURL, nil)
+	if err != nil {
+		return RepoInfo{}
+	}
 	req.Header.Set("Accept", "application/vnd.github.v3+json")
 	if token != "" {
 		req.Header.Set("Authorization", "token "+token)
@@ -401,21 +426,30 @@ func fetchRepoInfo(client *http.Client, token, repo string) RepoInfo {
 	// Track core API rate limit
 	updateRateLimit(resp, "core")
 
+	if resp.StatusCode != http.StatusOK {
+		log.Printf("Skipping %s: repository metadata returned HTTP %d", repo, resp.StatusCode)
+		return RepoInfo{}
+	}
 	var info RepoInfo
-	json.NewDecoder(resp.Body).Decode(&info)
-
-	// Fetch contributor count separately (not included in repo endpoint)
-	info.Contributors = fetchContributorCount(client, token, repo)
+	if err := json.NewDecoder(resp.Body).Decode(&info); err != nil {
+		if ctx.Err() == nil {
+			log.Printf("Skipping %s: could not decode repository metadata: %v", repo, err)
+		}
+		return RepoInfo{}
+	}
 
 	return info
 }
 
 // fetchContributorCount gets the number of contributors using pagination headers
-func fetchContributorCount(client *http.Client, token, repo string) int {
+func fetchContributorCount(ctx context.Context, client *http.Client, token, repo string) int {
 	// Use per_page=1 and parse Link header to get total count
 	contributorsURL := fmt.Sprintf("https://api.github.com/repos/%s/contributors?per_page=1&anon=true", repo)
 
-	req, _ := http.NewRequest("GET", contributorsURL, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, contributorsURL, nil)
+	if err != nil {
+		return 0
+	}
 	req.Header.Set("Accept", "application/vnd.github.v3+json")
 	if token != "" {
 		req.Header.Set("Authorization", "token "+token)
