@@ -184,10 +184,13 @@ func fetchIssuesForLanguages(ctx context.Context, client *http.Client, token str
 				return err
 			}
 			if lowBudget(lastSearchRateLimit.Load()) || lowBudget(lastCoreRateLimit.Load()) {
-				return ErrRateLimited
+				return fmt.Errorf("pausing issue fetch to preserve GitHub API quota: %w", ErrRateLimited)
 			}
 			issues, err := searchIssues(ctx, client, token, lang, query.label, query.limit)
 			if err != nil {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
 				if lowBudget(lastSearchRateLimit.Load()) {
 					return ErrRateLimited
 				}
@@ -423,8 +426,15 @@ func fetchRepoInfo(ctx context.Context, client *http.Client, token, repo string)
 	// Track core API rate limit
 	updateRateLimit(resp, "core")
 
+	if resp.StatusCode != http.StatusOK {
+		log.Printf("Skipping %s: repository metadata returned HTTP %d", repo, resp.StatusCode)
+		return RepoInfo{}
+	}
 	var info RepoInfo
-	if resp.StatusCode != http.StatusOK || json.NewDecoder(resp.Body).Decode(&info) != nil {
+	if err := json.NewDecoder(resp.Body).Decode(&info); err != nil {
+		if ctx.Err() == nil {
+			log.Printf("Skipping %s: could not decode repository metadata: %v", repo, err)
+		}
 		return RepoInfo{}
 	}
 

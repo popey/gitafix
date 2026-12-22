@@ -214,8 +214,13 @@ func TestDiscoverySearchFailure(t *testing.T) {
 					discoveryReply{target: searchTarget("Go", "good first issue", 30), body: results()},
 					discoveryReply{target: searchTarget("Go", "help wanted", 20), body: results()},
 				)
+				start := time.Now()
 				if err := fetchIssuesForLanguages(t.Context(), client, "", []string{"C#", "Go"}); err != nil {
 					t.Fatal(err)
+				}
+				// Both the failed C# search and the successful Go search incur a delay.
+				if elapsed := time.Since(start); elapsed != 4*time.Second {
+					t.Fatalf("elapsed %v, want 4s", elapsed)
 				}
 			})
 		})
@@ -240,7 +245,9 @@ func TestDiscoveryQuota(t *testing.T) {
 				exhausted.Set("X-RateLimit-Reset", strconv.FormatInt(time.Now().Add(time.Hour).Unix(), 10))
 				script := []discoveryReply{{target: searchTarget("Go", "good first issue", 30), body: results(), status: test.status}}
 				if test.core {
-					script[0].body = results(hit(1, "demo", "Example", ""))
+					// The first lookup exhausts core quota. Neither contributors
+					// nor the second repository should be requested.
+					script[0].body = results(hit(1, "demo", "Example", ""), hit(2, "other", "Another task", ""))
 					script = append(script, discoveryReply{target: "/repos/example/demo", body: `{"visibility":"public"}`})
 				}
 				script[len(script)-1].header = exhausted
@@ -248,13 +255,33 @@ func TestDiscoveryQuota(t *testing.T) {
 				if !errors.Is(err, ErrRateLimited) {
 					t.Fatalf("expected quota pause, got %v", err)
 				}
+				if paused := strings.Contains(err.Error(), "preserve GitHub API quota"); paused != (test.status == 200) {
+					t.Fatalf("unexpected reason for stopping after HTTP %d: %v", test.status, err)
+				}
 				core, search := lowBudget(lastCoreRateLimit.Load()), lowBudget(lastSearchRateLimit.Load())
 				if core != test.core || search == core {
 					t.Fatalf("exhausted quotas: core %t, search %t", core, search)
 				}
+				if test.core {
+					var contributors int
+					err := database.DB.QueryRow("SELECT repo_contributors FROM issues WHERE github_id=1").Scan(&contributors)
+					if err != nil || contributors != 0 {
+						t.Fatalf("first issue should be stored with zero contributors, got %d, err %v", contributors, err)
+					}
+				}
 			})
 		})
 	}
+}
+
+func TestDiscoveryCanceledBeforeSearch(t *testing.T) {
+	discoveryTest(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		if err := fetchIssuesForLanguages(ctx, discoveryClient(t), "", []string{"Go"}); !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected cancellation before the first request, got %v", err)
+		}
+	})
 }
 
 func TestDiscoveryCancellation(t *testing.T) {
