@@ -1,5 +1,6 @@
 <script>
   import { toast, dismissToast, handleUndo } from '../stores/toast.js';
+  import { lastSwipe } from '../stores/issues.js';
   import { t } from '../i18n/index.js';
 
   function truncate(str, maxLen = 25) {
@@ -8,7 +9,7 @@
   }
 </script>
 
-{#if $toast}
+{#if $toast && $toast.issue === $lastSwipe?.issue}
   <div class="toast" class:saved={$toast.direction === 'right'} class:skipped={$toast.direction === 'left'}>
     <span class="toast-text">
       <span class="toast-action">

@@ -23,6 +23,7 @@ const BATCH_SIZE = 16;
 const PRELOAD_THRESHOLD = 4;
 // A reset invalidates pending responses from the previous filters or block list.
 let generation = 0;
+let swipeGeneration = 0;
 
 export async function fetchIssues() {
   if (get(loading)) return;
@@ -36,7 +37,11 @@ export async function fetchIssues() {
     // Dedupe by issue ID to avoid showing same issue twice
     issues.update(current => {
       const existingIds = new Set(current.map(i => i.id));
-      const newIssues = response.issues.filter(i => !existingIds.has(i.id));
+      const newIssues = response.issues.filter(issue => {
+        if (existingIds.has(issue.id)) return false;
+        existingIds.add(issue.id);
+        return true;
+      });
       return [...current, ...newIssues];
     });
   } catch (e) {
@@ -49,31 +54,26 @@ export async function fetchIssues() {
 }
 
 export async function swipe(direction) {
-  const request = generation;
   const currentIssues = get(issues);
   const idx = get(currentIndex);
 
   const currentIssueData = currentIssues[idx];
   if (!currentIssueData) return null;
 
-  // Move to next card
+  // Invalidate older responses and pending undos as soon as the card moves.
+  const request = ++swipeGeneration;
+  lastSwipe.set(null);
   currentIndex.update(i => i + 1);
 
   // Record swipe in background
-  let swipeId = null;
+  let result = null;
   try {
     const response = await recordSwipe(currentIssueData.id, direction);
-    if (generation !== request) return null;
-    swipeId = response.swipe_id;
-
-    // Store last swipe for undo
-    lastSwipe.set({
-      swipeId,
-      issue: currentIssueData,
-      direction,
-      index: idx,
-    });
+    if (swipeGeneration !== request) return null;
+    result = { issue: currentIssueData, direction, swipeId: response.swipe_id };
+    lastSwipe.set({ ...result, index: idx });
   } catch (e) {
+    if (swipeGeneration !== request) return null;
     console.error('Failed to record swipe:', e);
   }
 
@@ -84,7 +84,7 @@ export async function swipe(direction) {
     fetchIssues();
   }
 
-  return { issue: currentIssueData, direction, swipeId };
+  return result;
 }
 
 export async function undoLastSwipe() {
@@ -111,6 +111,7 @@ export async function undoLastSwipe() {
 
 export function resetIssues() {
   generation++;
+  swipeGeneration++;
   loading.set(false);
   issues.set([]);
   currentIndex.set(0);

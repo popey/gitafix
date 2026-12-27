@@ -86,6 +86,8 @@ try {
         await page.keyboard.press('ArrowRight');
       }
       assert.equal((await saved).status(), 200);
+      await page.locator('.toast-title').filter({ hasText: 'A friendly issue' }).waitFor();
+      await page.locator('.toast-undo').waitFor();
       await page.reload();
       if (!mobile) {
         await page.locator('.card-stack .empty').waitFor();

@@ -223,10 +223,12 @@ docker compose exec -T backend ./gitafix -recheck https://github.com/OWNER/REPO/
 go vet -C backend ./...
 go test -C backend -race -shuffle=on ./...
 npm --prefix frontend ci
+npm --prefix frontend test
 npm --prefix frontend run build
 (cd frontend && npx playwright install chromium && npm run test:browser)
 ```
 
+The frontend store tests run offline with simulated API responses.
 Browser tests need the sqlite3 CLI. They use a temporary database, the built frontend and a local API without scheduled workers. The Go handler tests use a disposable SQLite database. API routes are registered
 in [backend/main.go](backend/main.go). See [CONTRIBUTING.md](CONTRIBUTING.md)
 for contribution guidelines and [SECURITY.md](SECURITY.md) for private reporting.
