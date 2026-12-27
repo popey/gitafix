@@ -35,7 +35,7 @@ gitafix helps developers discover beginner-friendly GitHub issues through a card
 
 ### Development
 
-Use Go with CGO and a C compiler, Node.js 24 and npm. From the repository root,
+Use Go with CGO and a C compiler, Node.js 26 and npm. From the repository root,
 run these commands in separate terminals.
 
 ```sh
