@@ -101,8 +101,14 @@ func Load(getenv func(string) string, transport http.RoundTripper) (map[string]*
 }
 
 func (cfg settings) validate(service service) error {
-	if n := cfg.RequestsPerMinute; n != nil && (*n < 1 || *n > 1200) {
-		return errors.New("requests_per_minute must be 1 to 1200")
+	// Allow at least one complete GitHub search, repository lookup and
+	// contributor count. The profile lookup also uses three requests.
+	minimum := 1
+	if cfg.Platform == "github" {
+		minimum = 3
+	}
+	if n := cfg.RequestsPerMinute; n != nil && (*n < minimum || *n > 1200) {
+		return fmt.Errorf("requests_per_minute must be %d to 1200", minimum)
 	}
 	if n := cfg.TimeoutSeconds; n != nil && (*n < 1 || *n > 60) {
 		return errors.New("timeout_seconds must be 1 to 60")
