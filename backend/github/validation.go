@@ -173,7 +173,7 @@ func (p provider) Lookup(ctx context.Context, ref issues.Reference) (issues.Issu
 			return issues.Issue{}, issues.ErrIncomplete
 		}
 		item.Project = project
-		if project.ID != ref.Project.ID {
+		if project.ID != ref.Project.ID && (canonical[1] != ref.Project.Name || !strings.HasPrefix(ref.Project.ID, "path:")) {
 			target.details(&item)
 		}
 	}
@@ -226,13 +226,7 @@ func RefreshStale(ctx context.Context, batch []models.Issue, stale map[int64]boo
 			break
 		}
 		feedChecks.used++
-		refresh, err := issues.Refresh(ctx, provider{client: githubClient}, issues.Cached{
-			ID: i.ID, State: issues.Open, Card: &i,
-			Reference: issues.Reference{
-				Source: issues.Source{Platform: i.Platform, Host: i.Host}, ExternalID: i.ExternalID, LookupKey: i.LookupKey, URL: i.URL,
-				Project: issues.Project{ID: i.ProjectID, Name: i.Repo, URL: i.ProjectURL, Namespace: i.Namespace, NamespaceID: i.NamespaceID},
-			},
-		})
+		refresh, err := issues.RefreshCard(ctx, provider{client: githubClient}, &i)
 		if err != nil {
 			if err == ErrRateLimited {
 				feedChecks.used = 16

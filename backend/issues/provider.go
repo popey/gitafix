@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"gitafix/models"
 	"gitafix/sources"
 )
 
@@ -135,6 +136,7 @@ func Refresh(ctx context.Context, p Provider, cached Cached) (bool, error) {
 	if cached.Source != p.Source() || cached.ID <= 0 || cached.State != Open {
 		return false, ErrIncomplete
 	}
+	started := time.Now().UTC()
 	item, err := p.Lookup(ctx, cached.Reference)
 	if err != nil {
 		return false, err
@@ -146,7 +148,7 @@ func Refresh(ctx context.Context, p Provider, cached Cached) (bool, error) {
 		if item.Reference != cached.Reference {
 			return false, ErrIncomplete
 		}
-		return cached.unavailable(ctx, item.State == ProjectUnavailable)
+		return cached.unavailable(ctx, item.State == ProjectUnavailable, started)
 	}
 	if !item.valid() {
 		return false, ErrIncomplete
@@ -158,4 +160,22 @@ func Refresh(ctx context.Context, p Provider, cached Cached) (bool, error) {
 	card := cached.Card
 	edited := card != nil && (card.Language != language || card.Title != item.Title || card.Description != item.Body)
 	return !written || item.State != Open || cached.Reference != item.Reference || edited, nil
+}
+
+// RefreshCard takes a current snapshot before checking an older feed result.
+func RefreshCard(ctx context.Context, p Provider, card *models.Issue) (bool, error) {
+	source := p.Source()
+	if card.Platform != source.Platform || card.Host != source.Host {
+		return false, ErrIncomplete
+	}
+	cached, err := find(ctx, source, card.ExternalID)
+	if err != nil {
+		return false, err
+	}
+	if cached.ID != card.ID || cached.URL != card.URL || cached.Project.ID != card.ProjectID ||
+		cached.Project.NamespaceID != card.NamespaceID || cached.State != Open {
+		return true, nil
+	}
+	cached.Card = card
+	return Refresh(ctx, p, cached)
 }

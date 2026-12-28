@@ -88,6 +88,8 @@ func TestRevalidateLanguage(t *testing.T) {
 		{"Please update the documentation", "Python", true},
 	} {
 		body = test.body
+		item = readCachedIssue(t, 1)
+		item.Card = &card
 		changed, err := issues.Refresh(t.Context(), provider{client: client}, item)
 		if err != nil || changed != test.changed {
 			t.Fatalf("changed = %t, err = %v", changed, err)

@@ -4,23 +4,28 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"strings"
+	"time"
 
 	"gitafix/database"
 	"gitafix/models"
 )
 
-const CachedColumns = `id,platform,host,external_id,repo,project_id,project_url,namespace,namespace_id,lookup_key,url,state`
+const CachedColumns = `id,platform,host,external_id,repo,project_id,project_url,namespace,namespace_id,lookup_key,url,state,
+    CAST(last_checked_at AS TEXT),(SELECT MAX(id) FROM issues)`
 
 type Cached struct {
 	ID int64
 	Reference
-	State State
-	Card  *models.Issue // Only set for a card about to be shown.
+	State     State
+	Card      *models.Issue // Only set for a card about to be shown.
+	checkedAt sql.NullString
+	lastID    int64
 }
 
 func (c *Cached) Dest() []any {
 	return []any{&c.ID, &c.Platform, &c.Host, &c.ExternalID, &c.Project.Name, &c.Project.ID, &c.Project.URL,
-		&c.Project.Namespace, &c.Project.NamespaceID, &c.LookupKey, &c.URL, &c.State}
+		&c.Project.Namespace, &c.Project.NamespaceID, &c.LookupKey, &c.URL, &c.State, &c.checkedAt, &c.lastID}
 }
 
 func find(ctx context.Context, source Source, id string) (Cached, error) {
@@ -36,15 +41,27 @@ func find(ctx context.Context, source Source, id string) (Cached, error) {
 // Match the snapshot observed before the request. A stale lookup must
 // neither insert a new record nor change a different or already closed one.
 const checkedIssue = `id=? AND platform=? AND host=? AND external_id=? AND repo=? AND project_id=?
-    AND project_url=? AND namespace=? AND namespace_id=? AND lookup_key=? AND url=? AND state=?`
+    AND project_url=? AND namespace=? AND namespace_id=? AND lookup_key=? AND url=? AND state=? AND last_checked_at IS ?`
 
 func (c Cached) args(values ...any) []any {
 	return append(values, c.ID, c.Platform, c.Host, c.ExternalID, c.Project.Name, c.Project.ID, c.Project.URL,
-		c.Project.Namespace, c.Project.NamespaceID, c.LookupKey, c.URL, c.State)
+		c.Project.Namespace, c.Project.NamespaceID, c.LookupKey, c.URL, c.State, c.checkedAt)
 }
 
-func (c Cached) unavailable(ctx context.Context, wholeProject bool) (bool, error) {
-	const update = `UPDATE issues SET state='unavailable',last_checked_at=CURRENT_TIMESTAMP WHERE `
+// SQLite CURRENT_TIMESTAMP has only second precision. Retain finer times so
+// a second check of an unchanged URL can supersede an in-flight response.
+const checkLayout = "2006-01-02 15:04:05.000000000"
+
+func (c Cached) checkedNow() string {
+	now := time.Now().UTC()
+	if previous, err := time.Parse(checkLayout, c.checkedAt.String); err == nil && !now.After(previous) {
+		now = previous.Add(time.Nanosecond)
+	}
+	return now.Format(checkLayout)
+}
+
+func (c Cached) unavailable(ctx context.Context, wholeProject bool, started time.Time) (bool, error) {
+	const update = `UPDATE issues SET state='unavailable',last_checked_at=? WHERE `
 	if wholeProject {
 		// Only GitHub paths are case insensitive. Limit the change to the
 		// checked project at this path, never siblings already moved elsewhere.
@@ -53,11 +70,12 @@ func (c Cached) unavailable(ctx context.Context, wholeProject bool) (bool, error
 			path += " COLLATE NOCASE"
 		}
 		_, err := database.DB.ExecContext(ctx, update+`platform=? AND host=? AND state='open' AND `+path+`
+            AND id<=? AND (id=? OR last_checked_at IS NULL OR last_checked_at<?)
             AND project_id=(SELECT project_id FROM issues WHERE `+checkedIssue+`)`,
-			c.args(c.Platform, c.Host, c.Project.Name)...)
+			c.args(c.checkedNow(), c.Platform, c.Host, c.Project.Name, c.lastID, c.ID, started.Format(checkLayout))...)
 		return err == nil, err
 	}
-	_, err := database.DB.ExecContext(ctx, update+checkedIssue, c.args()...)
+	_, err := database.DB.ExecContext(ctx, update+checkedIssue, c.args(c.checkedNow())...)
 	return err == nil, err
 }
 
@@ -93,20 +111,22 @@ func save(ctx context.Context, cached Cached, item Issue) (written bool, languag
 	} else {
 		// Legacy rows kept their repository language in language. On a
 		// transfer, clear project metadata that belonged to the old project.
+		sameProject := cached.Project.ID == p.ID || (cached.Platform == "github" && cached.Host == "github.com" &&
+			strings.HasPrefix(cached.Project.ID, "path:") && strings.EqualFold(cached.Project.Name, p.Name))
 		err = tx.QueryRowContext(ctx, `UPDATE issues SET
-            state=?,closed_at=?,last_checked_at=CURRENT_TIMESTAMP,
-            repo=?,project_id=:project,namespace_id=?,namespace=?,project_url=?,lookup_key=?,url=?,
+            state=?,closed_at=?,last_checked_at=?,
+            repo=?,project_id=?,namespace_id=?,namespace=?,project_url=?,lookup_key=?,url=?,
             title=?,description=?,detected_language=?,language_confidence=?,
-            repo_language=COALESCE(:lang,CASE WHEN project_id=:project THEN COALESCE(repo_language,language) END,''),
-            language=COALESCE(NULLIF(?,''),:lang,CASE WHEN project_id=:project THEN COALESCE(repo_language,language) END,''),
+            repo_language=COALESCE(:lang,CASE WHEN :same THEN COALESCE(repo_language,language) END,''),
+            language=COALESCE(NULLIF(?,''),:lang,CASE WHEN :same THEN COALESCE(repo_language,language) END,''),
             tags=COALESCE(?,tags),comment_count=COALESCE(?,comment_count),
-            repo_stars=COALESCE(?,CASE WHEN project_id=:project THEN repo_stars END),
-            repo_description=COALESCE(?,CASE WHEN project_id=:project THEN repo_description END),
-            repo_contributors=COALESCE(?,CASE WHEN project_id=:project THEN repo_contributors END),
-            repo_forks=COALESCE(?,CASE WHEN project_id=:project THEN repo_forks END)
+            repo_stars=COALESCE(?,CASE WHEN :same THEN repo_stars END),
+            repo_description=COALESCE(?,CASE WHEN :same THEN repo_description END),
+            repo_contributors=COALESCE(?,CASE WHEN :same THEN repo_contributors END),
+            repo_forks=COALESCE(?,CASE WHEN :same THEN repo_forks END)
             WHERE `+checkedIssue+` RETURNING language`,
-			cached.args(item.State, item.ClosedAt, p.Name, sql.Named("project", p.ID), p.NamespaceID, p.Namespace, p.URL, item.LookupKey, item.URL,
-				item.Title, item.Body, human, confidence, sql.Named("lang", item.ProjectLanguage), task, tags, item.Comments,
+			cached.args(item.State, item.ClosedAt, cached.checkedNow(), p.Name, p.ID, p.NamespaceID, p.Namespace, p.URL, item.LookupKey, item.URL,
+				item.Title, item.Body, human, confidence, sql.Named("lang", item.ProjectLanguage), sql.Named("same", sameProject), task, tags, item.Comments,
 				item.Stars, item.ProjectDescription, item.Contributors, item.Forks)...).Scan(&language)
 	}
 	if err == sql.ErrNoRows {
