@@ -57,7 +57,7 @@ func TestAuthenticatedIssueVisibility(t *testing.T) {
 					case "/search/issues":
 						return results(hit(1, "demo", "updated", ""))
 					case "/repos/example/demo/issues/7":
-						return `{"id":1,"title":"updated","state":"open","html_url":"https://github.com/example/demo/issues/7"}`
+						return `{"id":1,"title":"updated","state":"open","body":null,"html_url":"https://github.com/example/demo/issues/7"}`
 					case "/repos/example/demo":
 						return tc.metadata
 					case "/repos/example/demo/contributors":
@@ -149,18 +149,36 @@ func TestDisabledGitHub(t *testing.T) {
 }
 
 func TestContributorPagination(t *testing.T) {
+	const last = `<https://api.github.com/repositories/42/contributors?per_page=1&page=72>; rel="last"`
 	for _, tc := range []struct {
-		host string
-		want int
+		name, link, body string
+		want             *int
 	}{
-		{"api.github.com", 72},
-		{"example.org", 1},
+		{"empty", "", "[]", new(0)},
+		{"single", "", "[{}]", new(1)},
+		{"paginated", last, "[{}]", new(72)},
+		{"wrong host", strings.Replace(last, "api.github.com", "example.org", 1), "[{}]", nil},
+		{"wrong page size", strings.Replace(last, "per_page=1", "per_page=50", 1), "[{}]", nil},
+		{"wrong endpoint", strings.Replace(last, "contributors", "issues", 1), "[{}]", nil},
+		{"no last page", strings.Replace(last, "last", "next", 1), "[{}]", nil},
+		{"inconsistent", last, "[]", nil},
+		{"missing body", last, "", nil},
+		{"partial", "", "[{}]{", nil},
+		{"null", "", "null", nil},
+		{"no contributor", "", "[null]", nil},
 	} {
-		header := http.Header{}
-		header.Set("Link", `<https://`+tc.host+`/repos/example/demo/contributors?per_page=1&page=72>; rel="last"`)
-		client := discoveryClient(t, discoveryReply{target: "/repos/example/demo/contributors?anon=true&per_page=1", header: header})
-		if got := fetchContributorCount(t.Context(), client, "example/demo"); got != tc.want {
-			t.Errorf("%s: got %d contributors, want %d", tc.host, got, tc.want)
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			header := http.Header{}
+			header.Set("Link", tc.link)
+			client := discoveryClient(t, discoveryReply{target: "/repos/example/demo/contributors?anon=true&per_page=1", header: header, body: tc.body})
+			got := fetchContributorCount(t.Context(), client, "example/demo")
+			if tc.want == nil {
+				if got != nil {
+					t.Fatalf("expected unknown count, got %d", *got)
+				}
+			} else if got == nil || *got != *tc.want {
+				t.Fatalf("expected %d contributors", *tc.want)
+			}
+		})
 	}
 }

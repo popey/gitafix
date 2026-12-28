@@ -28,7 +28,7 @@ func TestGitHubRenameAndTransfer(t *testing.T) {
 			t.Fatal(err)
 		}
 		const repo = `{"visibility":"public","id":101,"owner":{"id":8},"language":"Go","stargazers_count":100,"forks_count":24,"description":"old project"}`
-		issue := SearchIssue{ID: 42, Title: "Update examples", Number: 1, CreatedAt: time.Now()}
+		issue := SearchIssue{ID: 42, State: "open", Title: "Update examples", Number: 1, CreatedAt: time.Now()}
 		search := func(path, metadata string, added int) {
 			t.Helper()
 			issue.RepositoryURL = "https://api.github.com/repos/" + path
@@ -96,7 +96,7 @@ func TestGitHubRenameAndTransfer(t *testing.T) {
 			t.Fatal(err)
 		}
 		client := discoveryClient(t,
-			discoveryReply{target: "/repos/sample/new/issues/1", body: `{"id":42,"title":"Transferred","state":"open","html_url":"https://github.com/other/destination/issues/77"}`},
+			discoveryReply{target: "/repos/sample/new/issues/1", body: `{"id":42,"title":"Transferred","state":"open","body":null,"html_url":"https://github.com/other/destination/issues/77"}`},
 			discoveryReply{target: "/repos/other/destination", body: `{"visibility":"public","id":202,"owner":{"id":9},"language":"Python","stargazers_count":0,"forks_count":2,"description":"new project"}`},
 		)
 		changed, err := issues.Refresh(t.Context(), provider{client: client}, readCachedIssue(t, 42))
@@ -132,7 +132,7 @@ func TestGitHubProjectScope(t *testing.T) {
 		}
 		stale := readCachedIssue(t, 1)
 		client := discoveryClient(t,
-			discoveryReply{target: "/repos/example/demo/issues/1", body: `{"id":1,"title":"Reported","state":"open","html_url":"https://github.com/example/demo/issues/1"}`},
+			discoveryReply{target: "/repos/example/demo/issues/1", body: `{"id":1,"title":"Reported","state":"open","body":null,"html_url":"https://github.com/example/demo/issues/1"}`},
 			discoveryReply{target: "/repos/example/demo", body: `{"visibility":"public","id":42,"owner":{"id":8}}`},
 		)
 		if changed, err := issues.Refresh(t.Context(), provider{client: client}, stale); err != nil || !changed {
@@ -219,7 +219,7 @@ func TestActivityBeforeNamespaceLookup(t *testing.T) {
 						t.Fatal(err)
 					}
 				} else {
-					client := discoveryClient(t, discoveryReply{target: "/repos/" + repo + "/issues/7", body: `{"id":42,"title":"New","state":"open","html_url":"https://github.com/example/project/issues/7"}`}, metadata)
+					client := discoveryClient(t, discoveryReply{target: "/repos/" + repo + "/issues/7", body: `{"id":42,"title":"New","state":"open","body":null,"html_url":"https://github.com/example/project/issues/7"}`}, metadata)
 					if changed, err := issues.Refresh(t.Context(), provider{client: client}, item); err != nil || !changed {
 						t.Fatalf("namespace update: changed %t, err %v", changed, err)
 					}
@@ -245,7 +245,11 @@ func TestDiscoveryPromotesLegacySiblingsAfterRefreshingBatch(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		sibling := SearchIssue{ID: 2, Number: 8, State: "open", Title: "Updated sibling", Body: webTask, CreatedAt: time.Now(),
+		text, err := json.Marshal(webTask)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sibling := SearchIssue{ID: 2, Number: 8, State: "open", Title: "Updated sibling", Body: text, CreatedAt: time.Now(),
 			HTMLURL: "https://github.com/example/demo/issues/8", RepositoryURL: "https://api.github.com/repos/example/demo"}
 		encoded, err := json.Marshal(sibling)
 		if err != nil {
@@ -258,7 +262,7 @@ func TestDiscoveryPromotesLegacySiblingsAfterRefreshingBatch(t *testing.T) {
 			discoveryReply{target: searchTarget("Go", "good first issue", 3), body: results(
 				hit(1, "demo", "Updated first", webTask), string(encoded), hit(3, "other", "Updated other", webTask))},
 			discoveryReply{target: "/repos/example/demo", body: `{"id":101,"owner":{"id":8},"visibility":"public"}`},
-			contributors("demo"), contributors("demo"),
+			contributors("demo"),
 			discoveryReply{target: "/repos/example/other", body: `{"id":102,"owner":{"id":8},"visibility":"public"}`},
 			contributors("other"),
 		)

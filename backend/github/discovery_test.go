@@ -106,7 +106,7 @@ func hit(id int, repo, title, body string) string {
 	if body != "" {
 		encodedBody = strconv.Quote(body)
 	}
-	return fmt.Sprintf(`{"id":%d,"number":7,"title":%q,"body":%s,"created_at":"2026-01-01T00:00:00Z",
+	return fmt.Sprintf(`{"id":%d,"number":7,"state":"open","title":%q,"body":%s,"created_at":"2026-01-01T00:00:00Z",
 		"html_url":"https://github.com/example/%s/issues/7","repository_url":"https://api.github.com/repos/example/%s",
 		"labels":[{"name":"good first issue"}],"comments":3}`, id, title, encodedBody, repo, repo)
 }
@@ -279,10 +279,10 @@ func TestDiscoveryQuota(t *testing.T) {
 					t.Fatalf("exhausted quotas: core %t, search %t", core, search)
 				}
 				if test.core {
-					var contributors int
+					var contributors *int
 					err := database.DB.QueryRow("SELECT repo_contributors FROM issues WHERE github_id=1").Scan(&contributors)
-					if err != nil || contributors != 0 {
-						t.Fatalf("first issue should be stored with zero contributors, got %d, err %v", contributors, err)
+					if err != nil || contributors != nil {
+						t.Fatalf("skipped contributor lookup should leave a null count, got %v, err %v", contributors, err)
 					}
 				}
 			})

@@ -114,16 +114,7 @@ func (p provider) Lookup(ctx context.Context, ref issues.Reference) (issues.Issu
 		err != nil || id <= 0 || strconv.FormatInt(id, 10) != ref.ExternalID {
 		return issues.Issue{}, fmt.Errorf("invalid cached issue location")
 	}
-	var hit struct {
-		ID       int64        `json:"id"`
-		URL      string       `json:"html_url"`
-		State    issues.State `json:"state"`
-		Title    string       `json:"title"`
-		Body     string       `json:"body"`
-		ClosedAt *time.Time   `json:"closed_at"`
-		Comments *int         `json:"comments"`
-		Labels   []Label      `json:"labels"`
-	}
+	var hit SearchIssue
 	missing, err := fetchStatus(ctx, p.client, ref.Project.Name+"/issues/"+ref.LookupKey, &hit)
 	if err != nil {
 		return issues.Issue{}, err
@@ -145,21 +136,19 @@ func (p provider) Lookup(ctx context.Context, ref issues.Reference) (issues.Issu
 		}
 		return unavailable, nil
 	}
-	canonical := parseIssueURL(hit.URL)
-	if canonical == nil || hit.ID <= 0 || (hit.State != issues.Open && hit.State != issues.Closed) {
+	canonical := parseIssueURL(hit.HTMLURL)
+	body, complete := hit.content()
+	if canonical == nil || !complete || hit.ID <= 0 || (hit.Number != 0 && strconv.Itoa(hit.Number) != canonical[2]) {
 		return issues.Issue{}, issues.ErrIncomplete
 	}
 	// A reused owner/repo and issue number may identify an unrelated issue.
 	if hit.ID != id {
 		return unavailable, nil
 	}
-	if strings.TrimSpace(hit.Title) == "" || (hit.State == issues.Closed) != (hit.ClosedAt != nil) {
-		return issues.Issue{}, issues.ErrIncomplete
-	}
 	item := issues.Issue{
-		Reference: ref, GitHubID: &hit.ID, Title: hit.Title, Body: hit.Body, State: hit.State, ClosedAt: hit.ClosedAt, Comments: hit.Comments,
+		Reference: ref, GitHubID: &hit.ID, Title: hit.Title, Body: body, State: hit.State, ClosedAt: hit.ClosedAt, Comments: hit.Comments,
 	}
-	item.URL, item.LookupKey = hit.URL, canonical[2]
+	item.URL, item.LookupKey = hit.HTMLURL, canonical[2]
 	item.Tags = tagNames(hit.Labels)
 	if p.client.Authenticated() || canonical[1] != ref.Project.Name || !native(ref.Project) {
 		var target RepoInfo

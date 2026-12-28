@@ -34,13 +34,13 @@ func TestRevalidate(t *testing.T) {
 		{"temporary failure", 502, 0, "", "open", "open", true},
 		{"quota", 429, 0, "", "open", "open", true},
 		{"repo check inconclusive", 404, 503, "", "open", "open", true},
-		{"invalid state", 200, 0, `{"id":1,"title":"test","state":"unknown","html_url":"https://github.com/example/demo/issues/12"}`, "open", "open", true},
-		{"missing close time", 200, 0, `{"id":1,"title":"test","state":"closed","html_url":"https://github.com/example/demo/issues/12"}`, "open", "open", true},
-		{"truncated", 200, 0, `{"id":1,"title":"test","state":"open","html_url":"https://github.com/example/demo/issues/12"}{`, "open", "open", true},
+		{"invalid state", 200, 0, `{"id":1,"title":"test","state":"unknown","body":null,"html_url":"https://github.com/example/demo/issues/12"}`, "open", "open", true},
+		{"missing close time", 200, 0, `{"id":1,"title":"test","state":"closed","body":null,"html_url":"https://github.com/example/demo/issues/12"}`, "open", "open", true},
+		{"truncated", 200, 0, `{"id":1,"title":"test","state":"open","body":null,"html_url":"https://github.com/example/demo/issues/12"}{`, "open", "open", true},
 		{"incomplete", 200, 0, "{}", "open", "open", true},
-		{"closed", 200, 200, `{"id":1,"title":"test","state":"closed","html_url":"https://github.com/example/demo/issues/12","closed_at":"2026-01-01T00:00:00Z"}`, "closed", "open", false},
-		{"reused path", 200, 0, `{"id":123,"state":"open","html_url":"https://github.com/example/demo/issues/12"}`, "unavailable", "open", false},
-		{"redirect", 301, 0, `{"id":1,"title":"test","state":"open","html_url":"https://github.com/example/moved/issues/65"}`, "open", "open", false},
+		{"closed", 200, 200, `{"id":1,"title":"test","state":"closed","body":null,"html_url":"https://github.com/example/demo/issues/12","closed_at":"2026-01-01T00:00:00Z"}`, "closed", "open", false},
+		{"reused path", 200, 0, `{"id":123,"title":"Another issue","state":"open","body":null,"html_url":"https://github.com/example/demo/issues/12"}`, "unavailable", "open", false},
+		{"redirect", 301, 0, `{"id":1,"title":"test","state":"open","body":null,"html_url":"https://github.com/example/moved/issues/65"}`, "open", "open", false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Cleanup(func() { validationPause.until = time.Time{} })

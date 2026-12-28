@@ -41,18 +41,35 @@ type SearchResult struct {
 	Items      []SearchIssue `json:"items"`
 }
 
-// SearchIssue represents an issue from search results
+// SearchIssue is the GitHub issue payload shared by searches and lookups.
 type SearchIssue struct {
-	ID            int64     `json:"id"`
-	Number        int       `json:"number"`
-	State         string    `json:"state"`
-	Title         string    `json:"title"`
-	Body          string    `json:"body"`
-	HTMLURL       string    `json:"html_url"`
-	Labels        []Label   `json:"labels"`
-	Comments      *int      `json:"comments"`
-	CreatedAt     time.Time `json:"created_at"`
-	RepositoryURL string    `json:"repository_url"`
+	ID            int64           `json:"id"`
+	Number        int             `json:"number"`
+	State         issues.State    `json:"state"`
+	Title         string          `json:"title"`
+	Body          json.RawMessage `json:"body"`
+	HTMLURL       string          `json:"html_url"`
+	Labels        []Label         `json:"labels"`
+	Comments      *int            `json:"comments"`
+	ClosedAt      *time.Time      `json:"closed_at"`
+	CreatedAt     time.Time       `json:"created_at"`
+	RepositoryURL string          `json:"repository_url"`
+}
+
+// GitHub sends an explicit null for an issue without text. A missing
+// field instead means we must not overwrite an existing description.
+func (i SearchIssue) content() (string, bool) {
+	var body string
+	if strings.TrimSpace(i.Title) == "" || json.Unmarshal(i.Body, &body) != nil {
+		return "", false
+	}
+	switch i.State {
+	case issues.Open:
+		return body, i.ClosedAt == nil
+	case issues.Closed:
+		return body, i.ClosedAt != nil && !i.ClosedAt.IsZero()
+	}
+	return "", false
 }
 
 type Label struct {
@@ -282,52 +299,54 @@ func fetchRepoInfo(ctx context.Context, client *sources.Client, repo string) Rep
 	return info
 }
 
-// fetchContributorCount gets the number of contributors using pagination headers
-func fetchContributorCount(ctx context.Context, client *sources.Client, repo string) int {
-	// Use per_page=1 and parse Link header to get total count
-	contributorsURL := fmt.Sprintf("https://api.github.com/repos/%s/contributors?per_page=1&anon=true", repo)
-
-	resp, err := request(ctx, client, contributorsURL)
+// A failed or skipped lookup must not overwrite a known count. The
+// contributors endpoint uses one item per page, so the last page is the
+// count. Without pagination only an actual empty list confirms zero.
+func fetchContributorCount(ctx context.Context, client *sources.Client, repo string) *int {
+	raw := fmt.Sprintf("https://api.github.com/repos/%s/contributors?per_page=1&anon=true", repo)
+	resp, err := request(ctx, client, raw)
 	if err != nil {
-		return 0
+		return nil
 	}
 	defer resp.Body.Close()
-
-	// Track core API rate limit
 	updateRateLimit(resp, "core")
-
-	if resp.StatusCode != 200 {
-		return 0
+	if resp.StatusCode != http.StatusOK {
+		return nil
 	}
-
-	// Parse Link header for last page number
-	// Format: <url>; rel="next", <url?page=N>; rel="last"
-	linkHeader := resp.Header.Get("Link")
-	if linkHeader == "" {
-		// No pagination = 1 or 0 contributors
-		// Check if response body has content
-		var contributors []struct{}
-		if err := json.NewDecoder(resp.Body).Decode(&contributors); err == nil {
-			return len(contributors)
+	var contributors []*struct{}
+	if decodeResponse(resp.Body, &contributors) != nil || contributors == nil || len(contributors) > 1 ||
+		(len(contributors) == 1 && contributors[0] == nil) {
+		return nil
+	}
+	links := resp.Header.Get("Link")
+	if links == "" {
+		return new(len(contributors))
+	}
+	if len(contributors) == 0 {
+		return nil
+	}
+	for _, link := range strings.Split(links, ",") {
+		raw, relation, ok := strings.Cut(link, ";")
+		if !ok || strings.TrimSpace(relation) != `rel="last"` {
+			continue
 		}
-		return 1
-	}
-
-	// Extract last page number from Link header
-	for _, link := range strings.Split(linkHeader, ",") {
-		if strings.Contains(link, `rel="last"`) {
-			raw, _, _ := strings.Cut(link, ";")
-			raw = strings.Trim(strings.TrimSpace(raw), "<>")
-			if sources.ValidAPIURL("github", raw) {
-				last, _ := url.Parse(raw)
-				if count, err := strconv.Atoi(last.Query().Get("page")); err == nil && count > 0 {
-					return count
-				}
-			}
+		raw = strings.TrimSpace(raw)
+		if !strings.HasPrefix(raw, "<") || !strings.HasSuffix(raw, ">") {
+			return nil
 		}
+		raw = raw[1 : len(raw)-1]
+		if !sources.ValidAPIURL("github", raw) {
+			return nil
+		}
+		last, _ := url.Parse(raw)
+		q := last.Query()
+		count, err := strconv.Atoi(q.Get("page"))
+		if err != nil || count < 1 || q.Get("per_page") != "1" || !strings.HasSuffix(last.Path, "/contributors") {
+			return nil
+		}
+		return &count
 	}
-
-	return 1
+	return nil
 }
 
 // A provider is configured for a single bounded search. Both the ordinary
@@ -358,15 +377,17 @@ func (p provider) Discover(ctx context.Context, q issues.Discovery) ([]issues.Is
 func (p provider) publicHits(ctx context.Context, q issues.Discovery, hits []SearchIssue) ([]issues.Issue, error) {
 	var batch []issues.Issue
 	metadata := make(map[string]RepoInfo)
+	contributors := make(map[string]*int)
 	seen := make(map[int64]bool)
 	for _, hit := range hits[:min(len(hits), q.Limit)] {
 		if ctx.Err() != nil || lowBudget(lastCoreRateLimit.Load()) {
 			break
 		}
 		parts := parseIssueURL(hit.HTMLURL)
+		body, complete := hit.content()
 		if hit.ID <= 0 || seen[hit.ID] || parts == nil || parts[1] != extractRepoName(hit.RepositoryURL) ||
-			strconv.Itoa(hit.Number) != parts[2] || hit.CreatedAt.IsZero() || (hit.State != "" && hit.State != "open") ||
-			strings.TrimSpace(hit.Title) == "" || (p.repo != "" && !strings.EqualFold(parts[1], p.repo)) {
+			strconv.Itoa(hit.Number) != parts[2] || hit.CreatedAt.IsZero() || hit.State != issues.Open ||
+			!complete || (p.repo != "" && !strings.EqualFold(parts[1], p.repo)) {
 			continue
 		}
 		seen[hit.ID] = true
@@ -378,7 +399,7 @@ func (p provider) publicHits(ctx context.Context, q issues.Discovery, hits []Sea
 		}
 		item := issues.Issue{
 			Reference: issues.Reference{Source: p.Source(), ExternalID: id, LookupKey: parts[2], URL: hit.HTMLURL, Project: cached},
-			State:     issues.Open, GitHubID: &hit.ID, Title: hit.Title, Body: hit.Body, CreatedAt: hit.CreatedAt,
+			State:     issues.Open, GitHubID: &hit.ID, Title: hit.Title, Body: body, CreatedAt: hit.CreatedAt,
 			Tags: tagNames(hit.Labels), Comments: hit.Comments,
 		}
 
@@ -402,15 +423,14 @@ func (p provider) publicHits(ctx context.Context, q issues.Discovery, hits []Sea
 					info.Language = p.language
 				}
 				info.details(&item)
-				// Only spend a second core request on an eligible repository.
-				contributors := 0
-				if ctx.Err() == nil && !lowBudget(lastCoreRateLimit.Load()) {
-					contributors = fetchContributorCount(ctx, p.client, repo)
+				// Share both successful and failed lookups across this batch.
+				if _, tried := contributors[repo]; !tried && ctx.Err() == nil && !lowBudget(lastCoreRateLimit.Load()) {
+					contributors[repo] = fetchContributorCount(ctx, p.client, repo)
+					if err := waitForDiscovery(ctx, 100*time.Millisecond); err != nil {
+						return nil, err
+					}
 				}
-				item.Contributors = &contributors
-				if err := waitForDiscovery(ctx, 100*time.Millisecond); err != nil {
-					return nil, err
-				}
+				item.Contributors = contributors[repo]
 			}
 		}
 		batch = append(batch, item)
