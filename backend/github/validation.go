@@ -175,8 +175,8 @@ func revalidate(ctx context.Context, client *sources.Client, item cachedIssue) (
 		return false, fmt.Errorf("incomplete GitHub issue response")
 	}
 	var p project
+	var target RepoInfo
 	if client.Authenticated() || canonical[1] != item.repo || strings.HasPrefix(item.projectID, "path:") {
-		var target RepoInfo
 		gone, err := fetchStatus(ctx, client, canonical[1], &target)
 		if err != nil {
 			return false, err
@@ -196,6 +196,17 @@ func revalidate(ctx context.Context, client *sources.Client, item cachedIssue) (
 		return false, err
 	}
 	defer tx.Rollback()
+	// A transfer keeps the issue ID but changes the repository that
+	// supplies language and ranking metadata. Set the new fallback before
+	// inferring the task language. No contributor count was fetched.
+	if p.id != "" && p.id != item.projectID && (canonical[1] != item.repo || !strings.HasPrefix(item.projectID, "path:")) {
+		_, err := tx.ExecContext(ctx, `UPDATE issues SET repo_language=?, repo_stars=?, repo_forks=?,
+            repo_description=?, repo_contributors=NULL WHERE `+checkedIssue,
+			item.args(target.Language, target.StargazersCount, target.ForksCount, target.Description)...)
+		if err != nil {
+			return false, err
+		}
+	}
 	var language string
 	err = tx.QueryRowContext(ctx, `UPDATE issues SET state=?,closed_at=?,repo=?,url=?,lookup_key=?,
         project_id=COALESCE(NULLIF(?,''),project_id),namespace_id=COALESCE(NULLIF(?,''),namespace_id),
