@@ -217,9 +217,16 @@ func scanIssue(rows *sql.Rows, issue *IssueStats, extra ...any) error {
 
 func topIssues(ctx context.Context, window, direction string) ([]IssueStats, error) {
 	var issues []IssueStats
+	// The (issue_id, direction) index covers the all-time ranking. For
+	// shorter windows it would require a table lookup per swipe to check
+	// timestamps. Read those rows sequentially before grouping instead.
+	from := "swipe_history sh"
+	if window != "" {
+		from += " NOT INDEXED"
+	}
 	err := readRows(ctx, `
 		WITH ranked AS (
-			SELECT sh.issue_id, COUNT(*) AS swipes FROM swipe_history sh
+			SELECT sh.issue_id, COUNT(*) AS swipes FROM `+from+`
 			WHERE `+inPeriod+` AND sh.direction=?2
 			GROUP BY sh.issue_id ORDER BY swipes DESC, sh.issue_id LIMIT 10
 		)
