@@ -39,14 +39,16 @@ func TestAuthenticatedIssueVisibility(t *testing.T) {
 		{"private", `{"visibility":"private"}`, "original", "unavailable", false},
 		{"internal", `{"visibility":"internal"}`, "original", "unavailable", false},
 		{"contradictory", `{"visibility":"public","private":true}`, "original", "unavailable", false},
-		{"missing visibility", `{}`, "original", "open", true},
-		{"wrong project", `{"visibility":"public","full_name":"other/demo"}`, "original", "open", true},
+		{"missing visibility", `{"id":42,"owner":{"id":8}}`, "original", "open", true},
+		{"wrong project", `{"visibility":"public","id":42,"owner":{"id":8},"full_name":"other/demo"}`, "original", "open", true},
 		{"public", `{"visibility":"public","id":42,"owner":{"id":8},"full_name":"example/demo"}`, "updated", "open", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			discoveryTest(t, func(t *testing.T) {
 				const link = "https://github.com/example/demo/issues/7"
-				if _, err := database.DB.Exec(`INSERT INTO issues(github_id,repo,title,url,created_at) VALUES (1,'example/demo','original',?,CURRENT_TIMESTAMP)`, link); err != nil {
+				if _, err := database.DB.Exec(`INSERT INTO issues
+					(github_id,external_id,project_id,namespace_id,lookup_key,repo,title,url,created_at)
+					VALUES (1,'1','42','8','7','example/demo','original',?,CURRENT_TIMESTAMP)`, link); err != nil {
 					t.Fatal(err)
 				}
 				useAuthenticatedGitHub(t, func(r *http.Request) string {
@@ -133,9 +135,29 @@ func TestDisabledGitHub(t *testing.T) {
 	t.Cleanup(func() { SetClient(old) })
 	SetClient(nil)
 	_, profileErr := FetchUserProfile(t.Context(), "demo")
-	for _, err := range []error{profileErr, FetchIssuesForLanguages([]string{"Go"}), FetchUserActivity("reader", "demo"), FetchIssuesFromKnownRepos("reader"), RecheckURL("https://github.com/example/demo/issues/1")} {
+	for _, err := range []error{
+		profileErr, FetchIssuesForLanguages([]string{"Go"}), FetchUserActivity("reader", "demo"),
+		FetchIssuesFromKnownRepos("reader"), RecheckURL("https://github.com/example/demo/issues/1"),
+	} {
 		if err != sources.ErrDisabled {
 			t.Fatalf("disabled source: %v", err)
+		}
+	}
+}
+
+func TestContributorPagination(t *testing.T) {
+	for _, tc := range []struct {
+		host string
+		want int
+	}{
+		{"api.github.com", 72},
+		{"example.org", 1},
+	} {
+		header := http.Header{}
+		header.Set("Link", `<https://`+tc.host+`/repos/example/demo/contributors?per_page=1&page=72>; rel="last"`)
+		client := discoveryClient(t, discoveryReply{target: "/repos/example/demo/contributors?anon=true&per_page=1", header: header})
+		if got := fetchContributorCount(t.Context(), client, "example/demo"); got != tc.want {
+			t.Errorf("%s: got %d contributors, want %d", tc.host, got, tc.want)
 		}
 	}
 }

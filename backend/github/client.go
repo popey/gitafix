@@ -927,7 +927,7 @@ func GetCachedProfile(username string) (*UserProfileResult, bool, error) {
 	result.normalize()
 
 	// Check if we should refresh in background (>12 hours old)
-	shouldRefresh := time.Since(fetchedAt) > 12*time.Hour
+	shouldRefresh := githubClient != nil && time.Since(fetchedAt) > 12*time.Hour
 
 	return result, shouldRefresh, nil
 }

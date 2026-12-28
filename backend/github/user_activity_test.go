@@ -11,6 +11,7 @@ import (
 
 func TestShouldRefreshUserActivity(t *testing.T) {
 	discoveryTest(t, func(t *testing.T) {
+		scriptActivity(t)
 		if ShouldRefreshUserActivity("reader") {
 			t.Fatal("refresh without preferences")
 		}

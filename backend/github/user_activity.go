@@ -189,6 +189,9 @@ func fetchContributedRepos(client *sources.Client, username string) ([]string, e
 	if !client.Authenticated() {
 		updateRateLimit(resp, "search")
 	}
+	if resp.StatusCode == http.StatusTooManyRequests || (resp.StatusCode == http.StatusForbidden && resp.Header.Get("X-RateLimit-Remaining") == "0") {
+		return nil, ErrRateLimited
+	}
 
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("GitHub search API returned status %d", resp.StatusCode)
@@ -426,6 +429,9 @@ const (
 // 1. User has never had their activity fetched, OR activity is stale (>7 days)
 // 2. AND user has been active recently (within 30 days)
 func ShouldRefreshUserActivity(userID string) bool {
+	if githubClient == nil {
+		return false
+	}
 	var fetchedAt, lastActiveAt *time.Time
 	err := database.DB.QueryRow(
 		`SELECT github_activity_fetched_at, last_active_at FROM user_preferences WHERE user_id = ?`,
