@@ -76,6 +76,7 @@ func migrateIssues(tx *sql.Tx) error {
         CREATE UNIQUE INDEX IF NOT EXISTS idx_issue_source ON issues(platform,host,external_id);
         CREATE UNIQUE INDEX IF NOT EXISTS idx_issue_github ON issues(github_id) WHERE github_id IS NOT NULL;
         CREATE INDEX IF NOT EXISTS idx_issue_project ON issues(platform,host,project_id);
+        CREATE INDEX IF NOT EXISTS idx_issue_namespace ON issues(platform,host,namespace_id);
         CREATE INDEX IF NOT EXISTS idx_issue_url ON issues(platform,host,url);
         CREATE INDEX IF NOT EXISTS idx_issue_source_check ON issues(platform,host,COALESCE(last_checked_at,fetched_at)) WHERE state='open';
         CREATE INDEX IF NOT EXISTS idx_issues_repo ON issues(repo);

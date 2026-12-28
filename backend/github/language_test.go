@@ -24,7 +24,7 @@ func TestStoreIssueLanguage(t *testing.T) {
 		t.Fatal(err)
 	}
 	client := &http.Client{Transport: transportFunc(func(r *http.Request) (*http.Response, error) {
-		body := `{"visibility":"public","language":"Python","stargazers_count":20}`
+		body := `{"visibility":"public","id":101,"owner":{"id":8},"language":"Python","stargazers_count":20}`
 		switch r.URL.Path {
 		case "/repos/example/mixed":
 		case "/repos/example/mixed/contributors":
@@ -97,9 +97,9 @@ func TestRevalidateLanguage(t *testing.T) {
 		t.Fatal(err)
 	}
 	card := models.Issue{Title: "Update page", Description: webTask, Language: "Python"}
-	item := cachedIssue{1, 1, "example/mixed", "https://github.com/example/mixed/issues/1", &card}
-	_, err := database.DB.Exec(`INSERT INTO issues(github_id,repo,url,title,description,language,created_at)
-		VALUES(1,?,?,?,?,?,CURRENT_TIMESTAMP)`, item.repo, item.url, card.Title, card.Description, card.Language)
+	item := cachedIssue{id: 1, githubID: 1, repo: "example/mixed", url: "https://github.com/example/mixed/issues/1", projectID: "101", lookupKey: "1", card: &card}
+	_, err := database.DB.Exec(`INSERT INTO issues(github_id,external_id,project_id,lookup_key,repo,url,title,description,language,created_at)
+        VALUES(1,'1','101','1',?,?,?,?,?,CURRENT_TIMESTAMP)`, item.repo, item.url, card.Title, card.Description, card.Language)
 	if err != nil {
 		t.Fatal(err)
 	}

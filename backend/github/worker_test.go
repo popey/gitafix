@@ -39,12 +39,11 @@ func TestQueueAndCleanup(t *testing.T) {
 	defer rows.Close()
 	var names []string
 	for rows.Next() {
-		var id, githubID int
-		var repo, url string
-		if err := rows.Scan(&id, &githubID, &repo, &url); err != nil {
+		var i cachedIssue
+		if err := rows.Scan(i.dest()...); err != nil {
 			t.Fatal(err)
 		}
-		names = append(names, repo)
+		names = append(names, i.repo)
 	}
 	if rows.Err() != nil || len(names) != 2 || names[0] != "recent" || names[1] != "old" {
 		t.Fatalf("bad queue %v", names)

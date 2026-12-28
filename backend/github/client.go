@@ -145,6 +145,10 @@ type Label struct {
 }
 
 type RepoInfo struct {
+	ID    int64 `json:"id"`
+	Owner struct {
+		ID int64 `json:"id"`
+	} `json:"owner"`
 	Visibility      string `json:"visibility"`
 	FullName        string `json:"full_name"`
 	Language        string `json:"language"`
@@ -211,8 +215,8 @@ func fetchIssuesForLanguages(ctx context.Context, client *http.Client, token str
 	}
 
 	var count int
-	database.DB.QueryRow("SELECT COUNT(*) FROM issues").Scan(&count)
-	log.Printf("Stored %d new issues. Database now contains %d total issues", totalStored, count)
+	database.DB.QueryRow("SELECT COUNT(*) FROM issues WHERE " + githubSource).Scan(&count)
+	log.Printf("Stored %d new issues. Database now contains %d GitHub issues", totalStored, count)
 
 	// Log rate limit status after bulk fetch
 	LogRateLimits("Issue Fetch")
@@ -281,28 +285,25 @@ func storeSearchResults(ctx context.Context, client *http.Client, token string, 
 		if ctx.Err() != nil || lowBudget(lastCoreRateLimit.Load()) {
 			break
 		}
-		// An open search hit refreshes existing entries without two more API calls.
 		location := issuePath.FindStringSubmatch(issue.HTMLURL)
-		if location == nil || location[1] != extractRepoName(issue.RepositoryURL) {
+		if issue.ID <= 0 || location == nil || location[1] != extractRepoName(issue.RepositoryURL) {
 			continue
 		}
+		repo, number := location[1], location[2]
 		taskLanguage := issueLanguage(issue.Body)
 		detectedLang, langConfidence := detectHumanLanguage(issue.Title, issue.Body)
+		// Repeated hits at a known location need no extra API calls. A new
+		// path or a legacy key needs verification through the repository API.
 		result, err := database.DB.ExecContext(ctx, `UPDATE issues SET last_checked_at=CURRENT_TIMESTAMP,
-        `+refreshContent+`,
-        repo=?,url=?,state='open',closed_at=NULL WHERE github_id=?`,
-			issue.Title, issue.Body, detectedLang, langConfidence, taskLanguage, location[1], issue.HTMLURL, issue.ID)
+            `+refreshContent+`,url=?,lookup_key=?,state='open',closed_at=NULL
+            WHERE `+githubSource+` AND external_id=? AND repo=? AND project_id NOT LIKE 'path:%'`,
+			issue.Title, issue.Body, detectedLang, langConfidence, taskLanguage, issue.HTMLURL,
+			number, strconv.FormatInt(issue.ID, 10), repo)
 		if err != nil {
-			log.Printf("Could not refresh issue timestamp: %v", err)
+			log.Printf("Could not refresh issue: %v", err)
 			continue
 		}
 		if n, _ := result.RowsAffected(); n > 0 {
-			continue
-		}
-		// Extract repo name from repository_url
-		// Format: https://api.github.com/repos/owner/repo
-		repo := extractRepoName(issue.RepositoryURL)
-		if repo == "" {
 			continue
 		}
 
@@ -323,39 +324,28 @@ func storeSearchResults(ctx context.Context, client *http.Client, token string, 
 			continue
 		}
 
+		project, ok := repoInfo.project(repo)
+		if !ok {
+			continue
+		}
+
 		// Only spend a second core request on an eligible repository.
 		if ctx.Err() == nil && !lowBudget(lastCoreRateLimit.Load()) {
 			repoInfo.Contributors = fetchContributorCount(ctx, client, token, repo)
 		}
 
-		repoLanguage := repoInfo.Language
-		if repoLanguage == "" {
-			repoLanguage = fallbackLang
+		if repoInfo.Language == "" {
+			repoInfo.Language = fallbackLang
 		}
 		if taskLanguage == "" {
-			taskLanguage = repoLanguage
+			taskLanguage = repoInfo.Language
 		}
-
-		// Build tags from labels
-		tags := make([]string, len(issue.Labels))
-		for i, label := range issue.Labels {
-			tags[i] = label.Name
-		}
-		tagsJSON, _ := json.Marshal(tags)
-
-		// Store issue with metadata including detected human language, contributor count, and forks
-		result, err = database.DB.ExecContext(ctx, `
-			INSERT OR IGNORE INTO issues (github_id, title, description, repo, repo_language, language, tags, url, created_at, comment_count, repo_stars, repo_description, detected_language, language_confidence, repo_contributors, repo_forks)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		`, issue.ID, issue.Title, issue.Body, repo, repoLanguage, taskLanguage, string(tagsJSON), issue.HTMLURL, issue.CreatedAt, issue.Comments, repoInfo.StargazersCount, repoInfo.Description, detectedLang, langConfidence, repoInfo.Contributors, repoInfo.ForksCount)
-
+		added, err := storeIssue(ctx, issue, repoInfo, project, repo, number, taskLanguage, detectedLang, langConfidence)
 		if err != nil {
-			log.Printf("Error inserting issue %d: %v", issue.ID, err)
+			log.Printf("Error storing issue %d: %v", issue.ID, err)
 			continue
 		}
-
-		rowsAffected, _ := result.RowsAffected()
-		if rowsAffected > 0 {
+		if added {
 			stored++
 		}
 
@@ -370,6 +360,48 @@ func storeSearchResults(ctx context.Context, client *http.Client, token string, 
 	}
 
 	return stored
+}
+
+// Refresh the local row in place. REPLACE would break references from
+// saves, swipes and flags. Only a new row starts with no last_checked_at.
+func storeIssue(ctx context.Context, issue SearchIssue, info RepoInfo, p project, repo, number, language, human string, confidence float64) (bool, error) {
+	tags := make([]string, len(issue.Labels))
+	for i, label := range issue.Labels {
+		tags[i] = label.Name
+	}
+	tagsJSON, _ := json.Marshal(tags)
+	tx, err := database.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	var inserted bool
+	err = tx.QueryRowContext(ctx, `
+        INSERT INTO issues (platform,host,external_id,github_id,project_id,namespace_id,namespace,project_url,
+            repo,lookup_key,url,title,description,repo_language,language,tags,created_at,comment_count,repo_stars,
+            repo_description,detected_language,language_confidence,repo_contributors,repo_forks)
+        VALUES ('github','github.com',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        ON CONFLICT(platform,host,external_id) DO UPDATE SET
+            project_id=excluded.project_id,namespace_id=excluded.namespace_id,namespace=excluded.namespace,
+            project_url=excluded.project_url,repo=excluded.repo,lookup_key=excluded.lookup_key,url=excluded.url,
+            title=excluded.title,description=excluded.description,repo_language=excluded.repo_language,
+            language=excluded.language,tags=excluded.tags,comment_count=excluded.comment_count,
+            repo_stars=excluded.repo_stars,repo_description=excluded.repo_description,
+            detected_language=excluded.detected_language,language_confidence=excluded.language_confidence,
+            repo_contributors=excluded.repo_contributors,repo_forks=excluded.repo_forks,
+            last_checked_at=CURRENT_TIMESTAMP,state='open',closed_at=NULL
+        RETURNING last_checked_at IS NULL`,
+		strconv.FormatInt(issue.ID, 10), issue.ID, p.id, p.namespaceID, p.namespace, p.url,
+		repo, number, issue.HTMLURL, issue.Title, issue.Body, info.Language, language, string(tagsJSON),
+		issue.CreatedAt, issue.Comments, info.StargazersCount, info.Description, human, confidence,
+		info.Contributors, info.ForksCount).Scan(&inserted)
+	if err != nil {
+		return false, err
+	}
+	if err := promoteProject(ctx, tx, repo, p.id, p.namespaceID); err != nil {
+		return false, err
+	}
+	return inserted, tx.Commit()
 }
 
 // detectHumanLanguage detects the written language of issue text

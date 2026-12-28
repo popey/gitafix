@@ -139,7 +139,7 @@ func TestFetchIssuesFromKnownRepos(t *testing.T) {
 		}
 		scriptActivity(t,
 			search("good-first-issue"), search(`"good first issue"`),
-			discoveryReply{target: "/repos/example/project", body: `{"visibility":"public","language":"Go"}`},
+			discoveryReply{target: "/repos/example/project", body: `{"visibility":"public","id":101,"owner":{"id":8},"language":"Go"}`},
 			discoveryReply{target: "/repos/example/project/contributors?anon=true&per_page=1", body: "[]"},
 		)
 		if err := FetchIssuesFromKnownRepos("reader"); err != nil {

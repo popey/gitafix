@@ -107,9 +107,9 @@ func TestDiscoveryRefresh(t *testing.T) {
 		task := hit(42, "mixed", "Update page", webTask)
 		client := discoveryClient(t,
 			discoveryReply{target: first, body: results(task, hit(43, "empty", "No body", ""))},
-			discoveryReply{target: "/repos/example/mixed", body: `{"visibility":"public","language":"Python","stargazers_count":20}`},
+			discoveryReply{target: "/repos/example/mixed", body: `{"visibility":"public","id":101,"owner":{"id":8},"language":"Python","stargazers_count":20}`},
 			discoveryReply{target: "/repos/example/mixed/contributors?anon=true&per_page=1", body: "[{}]"},
-			discoveryReply{target: "/repos/example/empty", body: `{"visibility":"public","language":null}`},
+			discoveryReply{target: "/repos/example/empty", body: `{"visibility":"public","id":102,"owner":{"id":8},"language":null}`},
 			discoveryReply{target: "/repos/example/empty/contributors?anon=true&per_page=1", body: "[]"},
 			discoveryReply{target: second, body: results(task)},
 			discoveryReply{target: first, body: results()},
@@ -248,7 +248,7 @@ func TestDiscoveryQuota(t *testing.T) {
 					// The first lookup exhausts core quota. Neither contributors
 					// nor the second repository should be requested.
 					script[0].body = results(hit(1, "demo", "Example", ""), hit(2, "other", "Another task", ""))
-					script = append(script, discoveryReply{target: "/repos/example/demo", body: `{"visibility":"public"}`})
+					script = append(script, discoveryReply{target: "/repos/example/demo", body: `{"visibility":"public","id":103,"owner":{"id":8}}`})
 				}
 				script[len(script)-1].header = exhausted
 				err := fetchIssuesForLanguages(t.Context(), discoveryClient(t, script...), "", []string{"Go"})

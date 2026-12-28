@@ -54,16 +54,16 @@ func fetchNewIssues() {
 
 	// Get current count
 	var before int
-	database.DB.QueryRow("SELECT COUNT(*) FROM issues WHERE COALESCE(state, 'open') = 'open'").Scan(&before)
+	database.DB.QueryRow("SELECT COUNT(*) FROM issues WHERE " + githubSource + " AND COALESCE(state, 'open') = 'open'").Scan(&before)
 
-	// Fetch new issues (this will INSERT OR IGNORE, so duplicates are fine)
+	// Fetch and refresh public GitHub issues.
 	if err := FetchAndStoreIssues(); err != nil {
 		log.Printf("Error fetching new issues: %v", err)
 		return
 	}
 
 	var after int
-	database.DB.QueryRow("SELECT COUNT(*) FROM issues WHERE COALESCE(state, 'open') = 'open'").Scan(&after)
+	database.DB.QueryRow("SELECT COUNT(*) FROM issues WHERE " + githubSource + " AND COALESCE(state, 'open') = 'open'").Scan(&after)
 
 	log.Printf("Issue fetch complete: %d open issues (added %d new)", after, after-before)
 }
@@ -71,18 +71,18 @@ func fetchNewIssues() {
 const validationQueue = `
  WITH recent AS (
    SELECT id FROM issues
-   WHERE state='open' AND created_at>=datetime('now','-30 days')
+   WHERE ` + githubSource + ` AND state='open' AND created_at>=datetime('now','-30 days')
     AND COALESCE(last_checked_at,fetched_at)<datetime('now','-24 hours')
    ORDER BY COALESCE(last_checked_at,fetched_at) LIMIT 50
  ), oldest AS (
-   SELECT id FROM issues WHERE state='open'
+   SELECT id FROM issues WHERE ` + githubSource + ` AND state='open'
     AND COALESCE(last_checked_at,fetched_at)<datetime('now','-24 hours')
     AND id NOT IN (SELECT id FROM recent)
    ORDER BY COALESCE(last_checked_at,fetched_at) LIMIT 100
  )
- SELECT id,github_id,repo,url FROM issues WHERE id IN (SELECT id FROM recent)
+ SELECT ` + cachedColumns + ` FROM issues WHERE id IN (SELECT id FROM recent)
  UNION ALL
- SELECT id,github_id,repo,url FROM issues WHERE id IN (SELECT id FROM oldest)
+ SELECT ` + cachedColumns + ` FROM issues WHERE id IN (SELECT id FROM oldest)
  LIMIT 100`
 
 // validateIssues checks a batch of issues and updates their state
@@ -104,7 +104,7 @@ func validateIssues() {
 	var issues []cachedIssue
 	for rows.Next() {
 		var i cachedIssue
-		if err := rows.Scan(&i.id, &i.githubID, &i.repo, &i.url); err != nil {
+		if err := rows.Scan(i.dest()...); err != nil {
 			continue
 		}
 		issues = append(issues, i)
@@ -171,7 +171,7 @@ func deleteOldClosedIssues() {
 
 	// Keep user history, saved items and reports intact.
 	result, err := database.DB.Exec(`
-   DELETE FROM issues WHERE state='closed' AND closed_at < ?
+   DELETE FROM issues WHERE `+githubSource+` AND state='closed' AND closed_at < ?
    AND NOT EXISTS (SELECT 1 FROM saved_issues WHERE issue_id=issues.id)
    AND NOT EXISTS (SELECT 1 FROM swipe_history WHERE issue_id=issues.id)
    AND NOT EXISTS (SELECT 1 FROM issue_flags WHERE issue_id=issues.id)
