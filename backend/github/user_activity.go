@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"sync"
 	"time"
 
 	"gitafix/database"
@@ -34,6 +35,44 @@ type PRSearchResult struct {
 	TotalCount int `json:"total_count"`
 }
 
+// All activity refreshes finish with the same anonymous search quota.
+// Defer the whole refresh so feed requests don't repeat the two core reads.
+// Authenticated searches and issue validation have independent quotas.
+var activityPause struct {
+	sync.Mutex
+	until time.Time
+}
+
+func activityPaused() bool {
+	activityPause.Lock()
+	defer activityPause.Unlock()
+	return time.Now().Before(activityPause.until)
+}
+
+func pauseActivity(header http.Header) error {
+	now := time.Now()
+	seconds, err := strconv.ParseUint(header.Get("Retry-After"), 10, 64)
+	if err != nil {
+		seconds = 0
+	}
+	if header.Get("X-RateLimit-Remaining") == "0" {
+		if reset, err := strconv.ParseInt(header.Get("X-RateLimit-Reset"), 10, 64); err == nil && reset > now.Unix() {
+			seconds = max(seconds, uint64(reset-now.Unix()))
+		}
+	}
+	if seconds == 0 {
+		seconds = 60
+	}
+	// Cap the pause at one hour before converting to a duration.
+	until := now.Add(time.Duration(min(seconds, 3600)) * time.Second)
+	activityPause.Lock()
+	if until.After(activityPause.until) {
+		activityPause.until = until
+	}
+	activityPause.Unlock()
+	return ErrRateLimited
+}
+
 // FetchUserActivity fetches all GitHub activity for a user and stores known repos
 func FetchUserActivity(userID string, username string) error {
 	if githubClient == nil {
@@ -41,6 +80,9 @@ func FetchUserActivity(userID string, username string) error {
 	}
 	if username == "" {
 		return fmt.Errorf("username is empty")
+	}
+	if activityPaused() {
+		return ErrRateLimited
 	}
 
 	client := githubClient
@@ -180,7 +222,7 @@ func fetchContributedRepos(client *sources.Client, username string) ([]string, e
 	// Anonymous search avoids one extra lookup per distinct repository.
 	resp, err := client.GetAnonymous(context.Background(), searchURL)
 	if err == sources.ErrBudget {
-		return nil, ErrRateLimited
+		return nil, pauseActivity(nil)
 	}
 	if err != nil {
 		return nil, err
@@ -191,8 +233,9 @@ func fetchContributedRepos(client *sources.Client, username string) ([]string, e
 	if !client.Authenticated() {
 		updateRateLimit(resp, "search")
 	}
-	if resp.StatusCode == http.StatusTooManyRequests || (resp.StatusCode == http.StatusForbidden && resp.Header.Get("X-RateLimit-Remaining") == "0") {
-		return nil, ErrRateLimited
+	limited := resp.Header.Get("X-RateLimit-Remaining") == "0" || resp.Header.Get("Retry-After") != ""
+	if resp.StatusCode == http.StatusTooManyRequests || (resp.StatusCode == http.StatusForbidden && limited) {
+		return nil, pauseActivity(resp.Header)
 	}
 
 	if resp.StatusCode != http.StatusOK {
@@ -375,7 +418,7 @@ const (
 // 1. User has never had their activity fetched, OR activity is stale (>7 days)
 // 2. AND user has been active recently (within 30 days)
 func ShouldRefreshUserActivity(userID string) bool {
-	if githubClient == nil {
+	if githubClient == nil || activityPaused() {
 		return false
 	}
 	var fetchedAt, lastActiveAt *time.Time

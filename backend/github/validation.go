@@ -131,7 +131,9 @@ func (p provider) Lookup(ctx context.Context, ref issues.Reference) (issues.Issu
 			unavailable.State = issues.ProjectUnavailable
 			return unavailable, nil
 		}
-		if _, ok := repo.project(ref.Project.Name); !repo.public(ref.Project.Name) || !ok {
+		// A redirect can identify a public repository by its new name.
+		// The missing issue is the only row we can retire in that case.
+		if repo.Visibility != "public" || repo.ID <= 0 {
 			return issues.Issue{}, issues.ErrIncomplete
 		}
 		return unavailable, nil
