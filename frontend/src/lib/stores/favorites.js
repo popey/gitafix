@@ -33,12 +33,17 @@ export function targetLabel(item) {
 function createList(name, getList, add, remove) {
   const { subscribe, set, update } = writable([]);
 
+  // A response started before a successful change may arrive last.
+  let pending;
   async function load() {
+    const request = pending = {};
     try {
       const response = await getList();
-      set(response[name] || []);
+      if (request === pending) set(response[name] || []);
     } catch (err) {
       console.error(`Failed to load ${name}:`, err);
+    } finally {
+      if (request === pending) pending = undefined;
     }
   }
 
@@ -57,6 +62,8 @@ function createList(name, getList, add, remove) {
         resetIssues();
         void fetchIssues();
         update(items => hasTarget(items, target) ? items : [...items, target]);
+        // If initial loading hasn't finished we still need older blocks.
+        if (pending) void load();
       } else {
         await load();
       }

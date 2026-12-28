@@ -227,3 +227,28 @@ test('only provisional GitHub targets follow a newly learned ID by path', () => 
   assert.equal(hasTarget([current], { ...current, target_id: '78' }), false);
   assert.equal(hasTarget([{ ...current, host: 'other.test' }], { ...pending, host: 'other.test' }), false);
 });
+
+test('a delayed initial list cannot undo a block or favourite', async t => {
+  const next = mockApi(t);
+  const target = { platform: 'gitlab', host: 'gitlab.com', item_type: 'repo',
+    target_id: '77', item_name: 'org/demo' };
+  const existing = { ...target, platform: 'github', host: 'github.com' };
+  for (const [name, list] of [['blocks', blocks], ['favorites', favorites]]) {
+    const path = `/api/${name}`;
+    const initial = list.load();
+    const stale = next(path);
+    const adding = list.add(target);
+    next(path).reply({ success: true });
+    await new Promise(setImmediate);
+    if (list === blocks) {
+      assert.ok(hasTarget(get(blocks), target));
+      await finishFeed(next(feed), cards(8));
+    }
+    next(path).reply({ [name]: [existing, target] });
+    await adding;
+    await new Promise(setImmediate);
+    stale.reply({ [name]: [existing] });
+    await initial;
+    assert.deepEqual(get(list), [existing, target]);
+  }
+});
