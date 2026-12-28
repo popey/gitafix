@@ -2,7 +2,7 @@
   import { createEventDispatcher } from 'svelte';
   import { renderMarkdown } from '../markdown.js';
   import { t } from '../i18n/index.js';
-  import { favorites, blocks } from '../stores/favorites.js';
+  import { favorites, blocks, issueTarget, hasTarget } from '../stores/favorites.js';
   import { flagIssue } from '../api/client.js';
 
   export let issue;
@@ -160,48 +160,25 @@
     return translate('time.yearsAgo', { n: Math.floor(diffDays / 365) });
   }
 
-  // Extract org and repo from "org/repo" format
-  function parseRepo(repoName) {
-    const parts = (repoName || '').split('/');
-    return {
-      org: parts[0] || '',
-      repo: parts[1] || repoName
-    };
-  }
-
-  $: repoParts = issue ? parseRepo(issue.repo) : { org: '', repo: '' };
+  $: repo = issueTarget(issue, 'repo');
+  $: org = issueTarget(issue, 'org');
+  $: prefix = org && issue.repo.startsWith(`${org.item_name}/`) ? org.item_name : '';
   $: issueAge = issue ? formatAge(issue.created_at, $t) : '';
   $: languageIcon = issue ? getDeviconClass(issue.language) : null;
+  $: isRepoFavorited = hasTarget($favorites, repo);
+  $: isOrgFavorited = hasTarget($favorites, org);
 
-  // Check if repo/org is favorited or blocked
-  $: isRepoFavorited = issue && favorites.isFavorite($favorites, 'repo', issue.repo);
-  $: isOrgFavorited = issue && repoParts.org && favorites.isFavorite($favorites, 'org', repoParts.org);
-
-  async function toggleRepoFavorite() {
-    if (!issue) return;
-    if (isRepoFavorited) {
-      await favorites.remove('repo', issue.repo);
-    } else {
-      await favorites.add('repo', issue.repo);
-    }
-  }
-
-  async function toggleOrgFavorite() {
-    if (!issue || !repoParts.org) return;
-    if (isOrgFavorited) {
-      await favorites.remove('org', repoParts.org);
-    } else {
-      await favorites.add('org', repoParts.org);
-    }
+  function toggleFavorite(target) {
+    return hasTarget($favorites, target) ? favorites.remove(target) : favorites.add(target);
   }
 
   let blocking = false;
   let blockFailed = false;
 
-  async function block(type, name) {
-    if (blocking || !name) return;
+  async function block(target) {
+    if (blocking || !target) return;
     blocking = true;
-    blockFailed = !(await blocks.add(type, name));
+    blockFailed = !(await blocks.add(target));
     blocking = false;
     if (!blockFailed) {
       // The queue was replaced. Swiping here would skip the first new card.
@@ -288,10 +265,12 @@
       <div class="modal-header">
         <div class="header-left">
           <div class="header-top">
-            <div class="repo-info">
-              <span class="org-name">{repoParts.org}</span>
-              <span class="repo-separator">/</span>
-              <span class="repo-name">{repoParts.repo}</span>
+            <div class="repo-info" title={issue.repo}>
+              {#if prefix}
+                <span class="org-name">{prefix}</span>
+                <span class="repo-separator">/</span>
+              {/if}
+              <span class="repo-name">{prefix ? issue.repo.slice(prefix.length + 1) : issue.repo}</span>
             </div>
             <div class="stats-inline">
               <span class="stat"><i class="fa-solid fa-star"></i> {formatNumber(issue.repo_stars)}</span>
@@ -304,15 +283,17 @@
           {/if}
         </div>
         <div class="header-actions">
-          <!-- Favorite repo button -->
-          <button
-            class="header-action-btn"
-            class:active={isRepoFavorited}
-            on:click={toggleRepoFavorite}
-            title={isRepoFavorited ? $t('favorites.unfavoriteRepo') : $t('favorites.favoriteRepo')}
-          >
-            <i class={isRepoFavorited ? 'fa-solid fa-heart' : 'fa-regular fa-heart'}></i>
-          </button>
+          {#if repo}
+            <!-- Favorite repo button -->
+            <button
+              class="header-action-btn"
+              class:active={isRepoFavorited}
+              on:click={() => toggleFavorite(repo)}
+              title={isRepoFavorited ? $t('favorites.unfavoriteRepo') : $t('favorites.favoriteRepo')}
+            >
+              <i class={isRepoFavorited ? 'fa-solid fa-heart' : 'fa-regular fa-heart'}></i>
+            </button>
+          {/if}
           <!-- More actions menu -->
           <div class="menu-container">
             <button class="header-action-btn" on:click={toggleMenu} title={$t('common.moreActions')}>
@@ -322,20 +303,26 @@
               <!-- svelte-ignore a11y_click_events_have_key_events a11y_interactive_supports_focus -->
               <div class="menu-backdrop" on:click={closeMenu} role="button"></div>
               <div class="menu-dropdown">
-                <button class="menu-item" on:click={toggleOrgFavorite}>
-                  <i class={isOrgFavorited ? 'fa-solid fa-heart' : 'fa-regular fa-heart'}></i>
-                  {isOrgFavorited ? $t('favorites.unfavoriteOrg') : $t('favorites.favoriteOrg')}
-                </button>
-                <div class="menu-divider"></div>
+                {#if org}
+                  <button class="menu-item" on:click={() => toggleFavorite(org)}>
+                    <i class={isOrgFavorited ? 'fa-solid fa-heart' : 'fa-regular fa-heart'}></i>
+                    {isOrgFavorited ? $t('favorites.unfavoriteOrg') : $t('favorites.favoriteOrg')}
+                  </button>
+                  <div class="menu-divider"></div>
+                {/if}
                 {#if blockFailed}<p role="alert">{$t('common.retry')}</p>{/if}
-                <button class="menu-item danger" disabled={blocking} on:click={() => block('repo', issue.repo)}>
-                  <i class="fa-solid fa-ban"></i>
-                  {$t('blocks.blockRepo')}
-                </button>
-                <button class="menu-item danger" disabled={blocking} on:click={() => block('org', repoParts.org)}>
-                  <i class="fa-solid fa-ban"></i>
-                  {$t('blocks.blockOrg')}
-                </button>
+                {#if repo}
+                  <button class="menu-item danger" disabled={blocking} on:click={() => block(repo)}>
+                    <i class="fa-solid fa-ban"></i>
+                    {$t('blocks.blockRepo')}
+                  </button>
+                {/if}
+                {#if org}
+                  <button class="menu-item danger" disabled={blocking} on:click={() => block(org)}>
+                    <i class="fa-solid fa-ban"></i>
+                    {$t('blocks.blockOrg')}
+                  </button>
+                {/if}
                 <div class="menu-divider"></div>
                 <button class="menu-item" on:click={openFlagModal}>
                   <i class="fa-solid fa-flag"></i>
@@ -529,6 +516,7 @@
   }
 
   .repo-info {
+    overflow-wrap: anywhere;
     display: flex;
     align-items: baseline;
     gap: 2px;

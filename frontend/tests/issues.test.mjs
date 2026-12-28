@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { get } from 'svelte/store';
-import { blocks } from '../src/lib/stores/favorites.js';
+import { blocks, favorites, hasTarget, issueTarget, targetLabel } from '../src/lib/stores/favorites.js';
 import {
   currentIssue, error, issues, lastSwipe, loading, remainingCount,
   resetIssues, swipe, undoLastSwipe
@@ -16,7 +16,7 @@ function mockApi(t) {
   const pending = [];
   t.mock.method(globalThis, 'fetch', (url, options) => {
     const { promise, resolve } = Promise.withResolvers();
-    pending.push({ url, body: options.body && JSON.parse(options.body), resolve });
+    pending.push({ url, method: options.method, body: options.body && JSON.parse(options.body), resolve });
     return promise;
   });
   t.after(() => assert.deepEqual(pending.map(r => r.url), [], 'unexpected requests'));
@@ -25,6 +25,7 @@ function mockApi(t) {
     const request = pending.shift();
     assert.equal(request?.url, url);
     return {
+      method: request.method,
       body: request.body,
       reply(data, status = 200) {
         request.resolve(Response.json(data, { status }));
@@ -75,8 +76,12 @@ for (const status of [200, 503]) {
     await record(next, 1);
     const old = next(feed);
 
-    const blocking = blocks.add('repo', 'example/blocked');
-    next('/api/blocks').reply({ success: true });
+    const target = { platform: 'github', host: 'github.com', item_type: 'repo',
+      target_id: '77', item_name: 'example/blocked' };
+    const blocking = blocks.add(target);
+    const block = next('/api/blocks');
+    assert.deepEqual(block.body, target);
+    block.reply({ success: true });
     assert.equal(await blocking, true);
     const replacement = next(feed);
     assert.equal(get(lastSwipe), null);
@@ -167,4 +172,48 @@ test('out-of-order swipe responses preserve the most recent swipe', async t => {
   assert.equal(get(currentIssue).id, 3);
   assert.equal(get(lastSwipe).issue.id, 2);
   assert.equal(get(lastSwipe).swipeId, 202);
+});
+
+test('targets distinguish hosts, projects and parent groups across renames', () => {
+  const issue = { platform: 'gitlab', host: 'gitlab.com', project_id: '47', repo: 'org/sub/demo',
+    namespace_id: '47', namespace: 'org/sub' };
+  const project = issueTarget(issue, 'repo');
+  const group = issueTarget(issue, 'org');
+  assert.equal(group.item_name, 'org/sub');
+  assert.equal(targetLabel(group), 'gitlab.com · org/sub');
+  assert.equal(hasTarget([project], group), false);
+  assert.equal(hasTarget([project], issueTarget({ ...issue, repo: 'renamed/project' }, 'repo')), true);
+  for (const change of [{ host: 'other.test' }, { platform: 'other' }, { project_id: '48' }]) {
+    assert.equal(hasTarget([project], issueTarget({ ...issue, ...change }, 'repo')), false);
+  }
+  assert.equal(issueTarget({ ...issue, namespace: '', namespace_id: '' }, 'org'), null);
+  assert.equal(issueTarget({ ...issue, namespace_id: '' }, 'org'), null);
+});
+
+test('favourites and profile removals carry identity without submitting row metadata', async t => {
+  const next = mockApi(t);
+  const target = { platform: 'gitlab', host: 'gitlab.com', item_type: 'org',
+    item_name: 'team/sub', target_id: '77' };
+  const row = { ...target, id: 1, created_at: '2026-01-01' };
+  const adding = favorites.add(target);
+  const create = next('/api/favorites');
+  assert.equal(create.method, 'POST');
+  assert.deepEqual(create.body, target);
+  create.reply({ success: true });
+  await new Promise(setImmediate);
+  next('/api/favorites').reply({ favorites: [row] });
+  assert.equal(await adding, true);
+  assert.ok(hasTarget(get(favorites), target));
+
+  for (const [name, list] of [['favorites', favorites], ['blocks', blocks]]) {
+    const removing = list.remove(row);
+    const request = next(`/api/${name}`);
+    assert.equal(request.method, 'DELETE');
+    assert.deepEqual(request.body, target);
+    request.reply({ success: true });
+    await new Promise(setImmediate);
+    next(`/api/${name}`).reply({ [name]: [] });
+    await removing;
+    assert.deepEqual(get(list), []);
+  }
 });
