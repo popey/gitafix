@@ -71,10 +71,14 @@ type Provider interface {
 
 var ErrIncomplete = errors.New("incomplete or inconsistent issue response")
 
+func (r Reference) valid() bool {
+	return r.ExternalID != "" && r.Project.ID != "" && r.Project.Name != "" && r.LookupKey != "" &&
+		sources.WebLink(r.Platform, r.Host, r.URL) != "" &&
+		(r.Project.URL == "" || sources.WebLink(r.Platform, r.Host, r.Project.URL) != "")
+}
+
 func (i Issue) valid() bool {
-	return i.ExternalID != "" && i.Project.ID != "" && i.Project.Name != "" &&
-		i.LookupKey != "" && strings.TrimSpace(i.Title) != "" &&
-		sources.ValidWebURL(i.Platform, i.URL) && sources.ValidWebURL(i.Platform, i.Project.URL) &&
+	return i.Reference.valid() && strings.TrimSpace(i.Title) != "" &&
 		((i.State == Open && i.ClosedAt == nil) || i.State == Closed)
 }
 
@@ -88,16 +92,16 @@ func Import(ctx context.Context, p Provider, limit int) (int, error) {
 		return 0, err
 	}
 	source := p.Source()
-	seen := make(map[string]Cached)
+	snapshots := make(map[string]Cached)
 	current := func(id string) (Project, error) {
-		if c, ok := seen[id]; ok {
+		if c, ok := snapshots[id]; ok {
 			return c.Project, nil
 		}
 		c, err := find(ctx, source, id)
 		if err != nil {
 			return Project{}, err
 		}
-		seen[id] = c
+		snapshots[id] = c
 		return c.Project, nil
 	}
 	batch, err := p.Discover(ctx, Discovery{Limit: limit, CachedProject: current})
@@ -107,18 +111,25 @@ func Import(ctx context.Context, p Provider, limit int) (int, error) {
 	if len(batch) > limit {
 		return 0, errors.New("provider exceeded discovery limit")
 	}
-	inserted := 0
+	// Validate the complete response before marking any row fresh.
 	for _, item := range batch {
 		if item.Source != source || !item.valid() || item.State != Open {
-			return inserted, ErrIncomplete
+			return 0, ErrIncomplete
 		}
 		if _, err := current(item.ExternalID); err != nil {
-			return inserted, err
+			return 0, err
 		}
-		cached := seen[item.ExternalID]
-		if cached.ID == 0 && item.CreatedAt.IsZero() {
-			return inserted, ErrIncomplete
+		if snapshots[item.ExternalID].ID == 0 && item.CreatedAt.IsZero() {
+			return 0, ErrIncomplete
 		}
+	}
+	inserted := 0
+	for _, item := range batch {
+		cached, ok := snapshots[item.ExternalID]
+		if !ok {
+			continue // Repeated hit on another page.
+		}
+		delete(snapshots, item.ExternalID)
 		written, _, err := save(ctx, cached, item)
 		if err != nil {
 			return inserted, err
@@ -133,7 +144,7 @@ func Import(ctx context.Context, p Provider, limit int) (int, error) {
 // Refresh returns true if the feed should be selected again, including when
 // a concurrent operation has moved or closed the previously selected row.
 func Refresh(ctx context.Context, p Provider, cached Cached) (bool, error) {
-	if cached.Source != p.Source() || cached.ID <= 0 || cached.State != Open {
+	if cached.Source != p.Source() || cached.ID <= 0 || cached.State != Open || !cached.Reference.valid() {
 		return false, ErrIncomplete
 	}
 	started := time.Now().UTC()
