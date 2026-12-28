@@ -365,3 +365,20 @@ func TestRefreshCardMetadata(t *testing.T) {
 		check(false)
 	})
 }
+
+func TestImportRollsBackBatchOnWriteFailure(t *testing.T) {
+	discoveryTest(t, func(t *testing.T) {
+		if _, err := database.DB.Exec(`CREATE TEMP TRIGGER reject_second BEFORE INSERT ON issues
+            WHEN NEW.external_id='local:2' BEGIN SELECT RAISE(ABORT,'synthetic failure'); END`); err != nil {
+			t.Fatal(err)
+		}
+		p := &offlineProvider{item: offlineIssue(1), extra: []issues.Issue{offlineIssue(2)}}
+		if n, err := issues.Import(t.Context(), p, 2); err == nil || n != 0 {
+			t.Fatalf("inserted %d, err %v", n, err)
+		}
+		var count int
+		if err := database.DB.QueryRow("SELECT count(*) FROM issues").Scan(&count); err != nil || count != 0 {
+			t.Fatalf("partial batch left %d rows, err %v", count, err)
+		}
+	})
+}

@@ -92,41 +92,96 @@ func (c Cached) unavailable(ctx context.Context, wholeProject bool, started time
 	return err == nil, err
 }
 
-// Both discovery and single-item lookups refresh rows in place. REPLACE
-// would break saves, swipes and flags. Only new issues start unchecked.
-func save(ctx context.Context, cached Cached, item Issue) (written bool, language string, err error) {
-	task := issueLanguage(item.Body)
-	human, confidence := detectHumanLanguage(item.Title, item.Body)
-	var tags *string
-	if item.Tags != nil {
-		encoded, err := json.Marshal(item.Tags)
-		if err != nil {
-			return false, "", err
-		}
-		tags = new(string(encoded))
+type change struct {
+	cached      Cached
+	item        Issue
+	task, human string
+	confidence  float64
+	tags        *string
+
+	written  bool
+	language string
+}
+
+// Discovery and single-item lookups refresh rows in place. Prepare content
+// before taking the write lock, and commit the entire bounded batch together.
+func save(ctx context.Context, changes []change) (int, error) {
+	if len(changes) == 0 {
+		return 0, ctx.Err()
 	}
+	for i := range changes {
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
+		c := &changes[i]
+		c.task = issueLanguage(c.item.Body)
+		c.human, c.confidence = detectHumanLanguage(c.item.Title, c.item.Body)
+		if c.item.Tags != nil {
+			encoded, err := json.Marshal(c.item.Tags)
+			if err != nil {
+				return 0, err
+			}
+			c.tags = new(string(encoded))
+		}
+	}
+
 	tx, err := database.DB.BeginTx(ctx, nil)
 	if err != nil {
-		return false, "", err
+		return 0, err
 	}
 	defer tx.Rollback()
+	inserted := 0
+	for i := range changes {
+		c := &changes[i]
+		if err := c.write(ctx, tx); err == sql.ErrNoRows {
+			continue // Another request changed this snapshot.
+		} else if err != nil {
+			return 0, err
+		}
+		c.written = true
+		if c.cached.ID == 0 {
+			inserted++
+		}
+	}
+	// Promoting a legacy project or owner also changes sibling identities.
+	// Wait until every hit has been checked against its original snapshot.
+	promoted := make(map[Project]bool)
+	for i := range changes {
+		c := &changes[i]
+		if !c.written || promoted[c.item.Project] {
+			continue
+		}
+		if err := PromoteProject(ctx, tx, c.item.Source, c.item.Project); err != nil {
+			return 0, err
+		}
+		promoted[c.item.Project] = true
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return inserted, nil
+}
+
+// REPLACE would break saves, swipes and flags. Only new issues start unchecked.
+func (c *change) write(ctx context.Context, tx *sql.Tx) error {
+	item, cached := c.item, c.cached
 	p := item.Project
 	if cached.ID == 0 {
-		err = tx.QueryRowContext(ctx, `
+		return tx.QueryRowContext(ctx, `
             INSERT INTO issues (platform,host,external_id,github_id,project_id,namespace_id,namespace,project_url,
                 repo,lookup_key,url,title,description,repo_language,language,tags,created_at,comment_count,repo_stars,
                 repo_description,detected_language,language_confidence,repo_contributors,repo_forks)
             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,COALESCE(?,''),COALESCE(NULLIF(?,''),?,''),COALESCE(?,'[]'),?,?,?,?,?,?,?,?)
             ON CONFLICT(platform,host,external_id) DO NOTHING RETURNING language`,
 			item.Platform, item.Host, item.ExternalID, item.GitHubID, p.ID, p.NamespaceID, p.Namespace, p.URL,
-			p.Name, item.LookupKey, item.URL, item.Title, item.Body, item.ProjectLanguage, task, item.ProjectLanguage, tags,
-			item.CreatedAt, item.Comments, item.Stars, item.ProjectDescription, human, confidence, item.Contributors, item.Forks).Scan(&language)
-	} else {
-		// Legacy rows kept their repository language in language. On a
-		// transfer, clear project metadata that belonged to the old project.
-		sameProject := cached.Project.ID == p.ID || (cached.Platform == "github" && cached.Host == "github.com" &&
-			strings.HasPrefix(cached.Project.ID, "path:") && strings.EqualFold(cached.Project.Name, p.Name))
-		err = tx.QueryRowContext(ctx, `UPDATE issues SET
+			p.Name, item.LookupKey, item.URL, item.Title, item.Body, item.ProjectLanguage, c.task, item.ProjectLanguage, c.tags,
+			item.CreatedAt, item.Comments, item.Stars, item.ProjectDescription, c.human, c.confidence, item.Contributors, item.Forks).Scan(&c.language)
+	}
+	// Legacy rows kept their repository language in language. On a
+	// transfer, clear project metadata that belonged to the old project.
+	sameProject := cached.Project.ID == p.ID || (cached.Platform == "github" && cached.Host == "github.com" &&
+		strings.HasPrefix(cached.Project.ID, "path:") && strings.EqualFold(cached.Project.Name, p.Name))
+	return tx.QueryRowContext(ctx, `UPDATE issues SET
             state=?,closed_at=?,last_checked_at=?,
             repo=?,project_id=?,namespace_id=?,namespace=?,project_url=?,lookup_key=?,url=?,
             title=?,description=?,detected_language=?,language_confidence=?,
@@ -138,23 +193,9 @@ func save(ctx context.Context, cached Cached, item Issue) (written bool, languag
             repo_contributors=COALESCE(?,CASE WHEN :same THEN repo_contributors END),
             repo_forks=COALESCE(?,CASE WHEN :same THEN repo_forks END)
             WHERE `+checkedIssue+` RETURNING language`,
-			cached.args(item.State, item.ClosedAt, cached.checkedNow(), p.Name, p.ID, p.NamespaceID, p.Namespace, p.URL, item.LookupKey, item.URL,
-				item.Title, item.Body, human, confidence, sql.Named("lang", item.ProjectLanguage), sql.Named("same", sameProject), task, tags, item.Comments,
-				item.Stars, item.ProjectDescription, item.Contributors, item.Forks)...).Scan(&language)
-	}
-	if err == sql.ErrNoRows {
-		return false, "", nil
-	}
-	if err != nil {
-		return false, "", err
-	}
-	if err := PromoteProject(ctx, tx, item.Source, p); err != nil {
-		return false, "", err
-	}
-	if err := tx.Commit(); err != nil {
-		return false, "", err
-	}
-	return true, language, nil
+		cached.args(item.State, item.ClosedAt, cached.checkedNow(), p.Name, p.ID, p.NamespaceID, p.Namespace, p.URL, item.LookupKey, item.URL,
+			item.Title, item.Body, c.human, c.confidence, sql.Named("lang", item.ProjectLanguage), sql.Named("same", sameProject), c.task, c.tags, item.Comments,
+			item.Stars, item.ProjectDescription, item.Contributors, item.Forks)...).Scan(&c.language)
 }
 
 // PromoteProject resolves provisional GitHub IDs with the issue update or

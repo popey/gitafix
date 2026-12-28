@@ -232,3 +232,57 @@ func TestActivityBeforeNamespaceLookup(t *testing.T) {
 		})
 	}
 }
+
+func TestDiscoveryPromotesLegacySiblingsAfterRefreshingBatch(t *testing.T) {
+	discoveryTest(t, func(t *testing.T) {
+		_, err := database.DB.Exec(`INSERT INTO issues(github_id,repo,title,url,created_at) VALUES
+            (1,'example/demo','First','https://github.com/example/demo/issues/7',CURRENT_TIMESTAMP),
+            (2,'example/demo','Closed sibling','https://github.com/example/demo/issues/8',CURRENT_TIMESTAMP),
+            (3,'example/other','Unavailable','https://github.com/example/other/issues/7',CURRENT_TIMESTAMP),
+            (4,'example/other','Not in batch','https://github.com/example/other/issues/8',CURRENT_TIMESTAMP);
+            UPDATE issues SET state='closed',closed_at=CURRENT_TIMESTAMP WHERE github_id=2;
+            UPDATE issues SET state='unavailable' WHERE github_id=3`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sibling := SearchIssue{ID: 2, Number: 8, State: "open", Title: "Updated sibling", Body: webTask, CreatedAt: time.Now(),
+			HTMLURL: "https://github.com/example/demo/issues/8", RepositoryURL: "https://api.github.com/repos/example/demo"}
+		encoded, err := json.Marshal(sibling)
+		if err != nil {
+			t.Fatal(err)
+		}
+		contributors := func(repo string) discoveryReply {
+			return discoveryReply{target: "/repos/example/" + repo + "/contributors?anon=true&per_page=1", body: "[]"}
+		}
+		client := discoveryClient(t,
+			discoveryReply{target: searchTarget("Go", "good first issue", 3), body: results(
+				hit(1, "demo", "Updated first", webTask), string(encoded), hit(3, "other", "Updated other", webTask))},
+			discoveryReply{target: "/repos/example/demo", body: `{"id":101,"owner":{"id":8},"visibility":"public"}`},
+			contributors("demo"), contributors("demo"),
+			discoveryReply{target: "/repos/example/other", body: `{"id":102,"owner":{"id":8},"visibility":"public"}`},
+			contributors("other"),
+		)
+		if n, err := issues.Import(t.Context(), provider{client: client, language: "Go", label: "good first issue"}, 3); n != 0 || err != nil {
+			t.Fatalf("inserted %d rows, error %v", n, err)
+		}
+		for i, want := range []struct {
+			title, project string
+			checked        bool
+		}{
+			{"Updated first", "101", true},
+			{"Updated sibling", "101", true},
+			{"Updated other", "102", true},
+			{"Not in batch", "102", false},
+		} {
+			var title, project, owner, state string
+			var checked, closed, inferred bool
+			err := database.DB.QueryRow(`SELECT title,project_id,namespace_id,state,last_checked_at IS NOT NULL,
+                closed_at IS NOT NULL,COALESCE(language='TypeScript',0) FROM issues WHERE github_id=?`, i+1).
+				Scan(&title, &project, &owner, &state, &checked, &closed, &inferred)
+			if err != nil || title != want.title || project != want.project || owner != "8" || state != "open" || closed || checked != want.checked || inferred != want.checked {
+				t.Errorf("issue %d: title %q, project %s, owner %s, state %s, checked %t, closed %t, inferred %t, err %v",
+					i+1, title, project, owner, state, checked, closed, inferred, err)
+			}
+		}
+	})
+}

@@ -124,22 +124,16 @@ func Import(ctx context.Context, p Provider, limit int) (int, error) {
 			return 0, ErrIncomplete
 		}
 	}
-	inserted := 0
+	changes := make([]change, 0, len(batch))
 	for _, item := range batch {
 		cached, ok := snapshots[item.ExternalID]
 		if !ok {
 			continue // Repeated hit on another page.
 		}
 		delete(snapshots, item.ExternalID)
-		written, _, err := save(ctx, cached, item)
-		if err != nil {
-			return inserted, err
-		}
-		if written && cached.ID == 0 {
-			inserted++
-		}
+		changes = append(changes, change{cached: cached, item: item})
 	}
-	return inserted, ctx.Err()
+	return save(ctx, changes)
 }
 
 // Refresh returns true if the feed should be selected again, including when
@@ -165,15 +159,16 @@ func Refresh(ctx context.Context, p Provider, cached Cached) (bool, error) {
 	if !item.valid() {
 		return false, ErrIncomplete
 	}
-	written, language, err := save(ctx, cached, item)
-	if err != nil {
+	changes := []change{{cached: cached, item: item}}
+	if _, err := save(ctx, changes); err != nil {
 		return false, err
 	}
+	result := changes[0]
 	card := cached.Card
-	edited := card != nil && (card.Language != language || card.Title != item.Title || card.Description != item.Body ||
+	edited := card != nil && (card.Language != result.language || card.Title != item.Title || card.Description != item.Body ||
 		(item.Tags != nil && !slices.Equal(card.Tags, item.Tags)) ||
 		(item.Comments != nil && (card.CommentCount == nil || *card.CommentCount != *item.Comments)))
-	return !written || item.State != Open || cached.Reference != item.Reference || edited, nil
+	return !result.written || item.State != Open || cached.Reference != item.Reference || edited, nil
 }
 
 // RefreshCard takes a current snapshot before checking an older feed result.
