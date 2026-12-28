@@ -88,7 +88,10 @@ func SiteStats(ctx context.Context, period string) (*PublicStats, error) {
 	}
 	stats := &PublicStats{Period: period, IssuesByLanguage: make(map[string]int)}
 	err := database.DB.QueryRowContext(ctx, `
-		SELECT (SELECT COUNT(*) FROM user_preferences),
+		-- A reader can swipe without first saving preferences. Keep unused
+        -- sessions out of the total, but always include active readers.
+        SELECT (SELECT COUNT(*) FROM (SELECT user_id FROM user_preferences
+            UNION SELECT user_id FROM swipe_history)),
 			COUNT(DISTINCT user_id) FILTER (WHERE timestamp > datetime('now', '-1 day')),
 			COUNT(DISTINCT user_id) FILTER (WHERE timestamp > datetime('now', '-7 days')),
 			COUNT(*), COUNT(*) FILTER (WHERE timestamp > datetime('now', '-1 day')),

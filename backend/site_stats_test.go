@@ -14,7 +14,7 @@ func TestEmptySiteStats(t *testing.T) {
 	w := call(t, h, user, "GET", "site-stats", "", 200)
 	stats := decodeResponse[map[string]any](t, w)
 	if w.Header().Get("Content-Type") != "application/json" || stats["period"] != "all" ||
-		stats["total_issues"] != float64(0) || stats["total_swipes"] != float64(0) || stats["save_rate"] != float64(0) {
+		stats["total_users"] != float64(0) || stats["total_issues"] != float64(0) || stats["total_swipes"] != float64(0) || stats["save_rate"] != float64(0) {
 		t.Fatalf("unexpected empty stats: %s", w.Body)
 	}
 	call(t, h, user, "GET", "site-stats?period=unknown", "", 400)
@@ -122,4 +122,13 @@ func TestSiteStatsJSON(t *testing.T) {
 		t.Fatal(err)
 	}
 	call(t, h, user, "GET", "site-stats", "", 500)
+}
+
+func TestSiteStatsIncludesSwipesWithoutPreferences(t *testing.T) {
+	h, user := mixedProjects(t)
+	call(t, h, user, "POST", "swipe", `{"issue_id":1,"direction":"right"}`, 200)
+	stats := decodeResponse[map[string]any](t, call(t, h, user, "GET", "site-stats", "", 200))
+	if stats["total_users"] != float64(1) || stats["active_users_today"] != float64(1) {
+		t.Fatalf("unexpected total and active users: %v, %v", stats["total_users"], stats["active_users_today"])
+	}
 }
