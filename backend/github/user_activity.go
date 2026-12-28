@@ -260,9 +260,10 @@ func GetUserKnownRepos(userID string) ([]string, error) {
 // We exclude "owned" repos since users don't need to "discover" their own issues
 func GetUserKnownReposForIssueFetch(userID string) ([]string, error) {
 	rows, err := database.DB.Query(
-		`SELECT DISTINCT repo_full_name FROM user_known_repos
-		 WHERE user_id = ? AND relationship != ?`,
-		userID, RelationshipOwned,
+		`SELECT repo_full_name COLLATE NOCASE FROM user_known_repos WHERE user_id = ?
+		 EXCEPT
+		 SELECT repo_full_name FROM user_known_repos WHERE user_id = ? AND relationship = ?`,
+		userID, userID, RelationshipOwned,
 	)
 	if err != nil {
 		return nil, err

@@ -6,7 +6,6 @@ import (
 	"log"
 	"net/http"
 	"regexp"
-	"time"
 
 	"gitafix/github"
 	"gitafix/models"
@@ -31,7 +30,7 @@ func GetGitHubUserProfile(w http.ResponseWriter, r *http.Request) {
 	cached, shouldRefresh, _ := github.GetCachedProfile(username)
 	if cached != nil {
 		// Return cached result
-		profile := toProfileResponse(cached, true)
+		profile := toProfileResponse(cached)
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(profile)
 
@@ -55,7 +54,7 @@ func GetGitHubUserProfile(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Return response
-	profile := toProfileResponse(result, false)
+	profile := toProfileResponse(result)
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(profile)
 }
@@ -71,13 +70,7 @@ func refreshProfile(username string) {
 }
 
 // toProfileResponse converts a UserProfileResult to the API response format
-func toProfileResponse(result *github.UserProfileResult, cached bool) *models.GitHubProfile {
-	var cachedAt *time.Time
-	if cached {
-		now := time.Now()
-		cachedAt = &now
-	}
-
+func toProfileResponse(result *github.UserProfileResult) *models.GitHubProfile {
 	return &models.GitHubProfile{
 		Username:  result.Username,
 		AvatarURL: result.AvatarURL,
@@ -88,8 +81,8 @@ func toProfileResponse(result *github.UserProfileResult, cached bool) *models.Gi
 			PRsFound:      result.PRsFound,
 			ReviewsFound:  result.ReviewsFound,
 		},
-		Cached:   cached,
-		CachedAt: cachedAt,
+		Cached:   result.CachedAt != nil,
+		CachedAt: result.CachedAt,
 	}
 }
 
