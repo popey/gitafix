@@ -175,3 +175,43 @@ func TestRefreshStaleSkipsOtherSources(t *testing.T) {
 		}
 	})
 }
+
+func TestActivityBeforeNamespaceLookup(t *testing.T) {
+	for _, via := range []string{"search", "validation"} {
+		t.Run(via, func(t *testing.T) {
+			discoveryTest(t, func(t *testing.T) {
+				const repo = "example/project"
+				const link = "https://github.com/example/project/issues/7"
+				_, err := database.DB.Exec(`INSERT INTO users(id) VALUES('reader');
+      INSERT INTO issues(github_id,repo,title,url,created_at) VALUES(42,'example/project','Legacy',?,CURRENT_TIMESTAMP);
+      INSERT INTO user_blocks(user_id,item_type,item_name) VALUES('reader','org','example')`, link)
+				if err != nil {
+					t.Fatal(err)
+				}
+				// Activity sometimes lacks owner metadata. A native project ID alone
+				// must not suppress the next repository lookup.
+				if err := storeKnownRepo("reader", repo, 101, 0, RelationshipStarred); err != nil {
+					t.Fatal(err)
+				}
+				item := readCachedIssue(t, 42)
+				if item.projectID != "101" || item.namespaceID != "path:example" {
+					t.Fatalf("unexpected activity keys %s, %s", item.projectID, item.namespaceID)
+				}
+				metadata := discoveryReply{target: "/repos/" + repo, body: `{"id":101,"owner":{"id":8},"visibility":"public","full_name":"example/project"}`}
+				if via == "search" {
+					client := discoveryClient(t, metadata, discoveryReply{target: "/repos/" + repo + "/contributors?anon=true&per_page=1", body: "[]"})
+					storeSearchResults(t.Context(), client, []SearchIssue{{ID: 42, Title: "New", Number: 7, HTMLURL: link, RepositoryURL: "https://api.github.com/repos/" + repo, CreatedAt: time.Now()}}, "Go")
+				} else {
+					client := discoveryClient(t, discoveryReply{target: "/repos/" + repo + "/issues/7", body: `{"id":42,"title":"New","state":"open","html_url":"https://github.com/example/project/issues/7"}`}, metadata)
+					if changed, err := revalidate(t.Context(), client, item); err != nil || !changed {
+						t.Fatalf("namespace update: changed %t, err %v", changed, err)
+					}
+				}
+				var key string
+				if err := database.DB.QueryRow(`SELECT b.target_id FROM user_blocks b JOIN issues i ON b.target_id=i.namespace_id WHERE i.github_id=42`).Scan(&key); err != nil || key != "8" {
+					t.Fatalf("block key %q, err %v", key, err)
+				}
+			})
+		})
+	}
+}

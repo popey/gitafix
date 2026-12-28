@@ -55,7 +55,7 @@ func FetchUserActivity(userID string, username string) error {
 	} else {
 		for _, repo := range starred {
 			if repo.public(client) && !repo.Archived && repoNamePattern.MatchString(repo.FullName) {
-				if err := storeKnownRepo(userID, repo.FullName, repo.ID, RelationshipStarred); err != nil {
+				if err := storeKnownRepo(userID, repo.FullName, repo.ID, repo.Owner.ID, RelationshipStarred); err != nil {
 					log.Printf("Warning: Failed to store starred repo %s: %v", repo.FullName, err)
 				}
 			}
@@ -78,7 +78,7 @@ func FetchUserActivity(userID string, username string) error {
 			if repo.Fork {
 				rel = RelationshipForked
 			}
-			if err := storeKnownRepo(userID, repo.FullName, repo.ID, rel); err != nil {
+			if err := storeKnownRepo(userID, repo.FullName, repo.ID, repo.Owner.ID, rel); err != nil {
 				log.Printf("Warning: Failed to store user repo %s: %v", repo.FullName, err)
 			}
 		}
@@ -93,7 +93,7 @@ func FetchUserActivity(userID string, username string) error {
 		log.Println("Warning: Failed to fetch contributed repos")
 	} else {
 		for _, repoName := range contributedRepos {
-			if err := storeKnownRepo(userID, repoName, 0, RelationshipContributed); err != nil {
+			if err := storeKnownRepo(userID, repoName, 0, 0, RelationshipContributed); err != nil {
 				log.Printf("Warning: Failed to store contributed repo %s: %v", repoName, err)
 			}
 		}
@@ -224,7 +224,7 @@ func fetchContributedRepos(client *sources.Client, username string) ([]string, e
 
 // Starred and owned repository responses carry native IDs. PR search only
 // supplies a path, so reuse a known ID before falling back to a provisional key.
-func storeKnownRepo(userID, repo string, id int64, relationship string) error {
+func storeKnownRepo(userID, repo string, id, ownerID int64, relationship string) error {
 	tx, err := database.DB.Begin()
 	if err != nil {
 		return err
@@ -233,7 +233,11 @@ func storeKnownRepo(userID, repo string, id int64, relationship string) error {
 	var targetID string
 	if id > 0 {
 		targetID = strconv.FormatInt(id, 10)
-		if err := promoteProject(context.Background(), tx, repo, targetID, ""); err != nil {
+		var namespaceID string
+		if ownerID > 0 {
+			namespaceID = strconv.FormatInt(ownerID, 10)
+		}
+		if err := promoteProject(context.Background(), tx, repo, targetID, namespaceID); err != nil {
 			return err
 		}
 		// Even a project without any cached issues can be renamed or gain

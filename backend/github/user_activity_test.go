@@ -58,7 +58,10 @@ func TestFetchUserActivity(t *testing.T) {
 	discoveryTest(t, func(t *testing.T) {
 		_, err := database.DB.Exec(`INSERT INTO users(id) VALUES('reader'),('other');
 			INSERT INTO user_preferences(user_id) VALUES('reader');
-			INSERT INTO user_known_repos(user_id,repo_full_name,relationship)
+            INSERT INTO issues(github_id,repo,title,url,created_at)
+            VALUES(7,'org/star','Legacy','https://github.com/org/star/issues/1',CURRENT_TIMESTAMP);
+            INSERT INTO user_blocks(user_id,item_type,item_name) VALUES('reader','org','org');
+            INSERT INTO user_known_repos(user_id,repo_full_name,relationship)
 			VALUES('other','org/star','owned'),('other','org/unrelated','starred')`)
 		if err != nil {
 			t.Fatal(err)
@@ -66,7 +69,7 @@ func TestFetchUserActivity(t *testing.T) {
 		cutoff := time.Now().AddDate(-2, 0, 0).Format(time.DateOnly)
 		scriptActivity(t,
 			discoveryReply{target: "/users/demo/starred?per_page=100", body: `[
-				{"id":55,"full_name":"org/star"}, {"id":55,"full_name":"org/star"}, {"full_name":"demo/own"},
+				{"id":55,"owner":{"id":9},"full_name":"org/star"}, {"id":55,"owner":{"id":9},"full_name":"org/star"}, {"full_name":"demo/own"},
 				{"full_name":"org/secret","private":true}, {"full_name":"org/old","archived":true}]`},
 			discoveryReply{target: "/users/demo/repos?per_page=100&sort=updated", body: `[
 				{"full_name":"demo/fork","fork":true}, {"id":56,"full_name":"demo/own"},
@@ -79,6 +82,14 @@ func TestFetchUserActivity(t *testing.T) {
 		)
 		if err := FetchUserActivity("reader", "demo"); err != nil {
 			t.Fatal(err)
+		}
+		// Activity can be the first metadata lookup after the upgrade.
+		var resolved int
+		err = database.DB.QueryRow(`SELECT count(*) FROM issues i JOIN user_blocks b
+            ON b.platform=i.platform AND b.host=i.host AND b.target_id=i.namespace_id
+            WHERE i.project_id='55' AND i.namespace_id='9' AND b.item_type='org'`).Scan(&resolved)
+		if err != nil || resolved != 1 {
+			t.Fatalf("activity did not resolve the legacy namespace block: count %d, err %v", resolved, err)
 		}
 		var fetched time.Time
 		err = database.DB.QueryRow("SELECT github_activity_fetched_at FROM user_preferences WHERE user_id='reader'").Scan(&fetched)

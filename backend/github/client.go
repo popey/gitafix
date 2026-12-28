@@ -160,21 +160,23 @@ type Label struct {
 	Name string `json:"name"`
 }
 
+type repoOwner struct {
+	ID int64 `json:"id"`
+}
+
 type RepoInfo struct {
-	ID    int64 `json:"id"`
-	Owner struct {
-		ID int64 `json:"id"`
-	} `json:"owner"`
-	Private         bool   `json:"private"`
-	Visibility      string `json:"visibility"`
-	FullName        string `json:"full_name"`
-	Language        string `json:"language"`
-	StargazersCount int    `json:"stargazers_count"`
-	ForksCount      int    `json:"forks_count"`
-	Description     string `json:"description"`
-	Fork            bool   `json:"fork"`
-	Archived        bool   `json:"archived"`
-	Contributors    int    // Fetched separately
+	ID              int64     `json:"id"`
+	Owner           repoOwner `json:"owner"`
+	Private         bool      `json:"private"`
+	Visibility      string    `json:"visibility"`
+	FullName        string    `json:"full_name"`
+	Language        string    `json:"language"`
+	StargazersCount int       `json:"stargazers_count"`
+	ForksCount      int       `json:"forks_count"`
+	Description     string    `json:"description"`
+	Fork            bool      `json:"fork"`
+	Archived        bool      `json:"archived"`
+	Contributors    int       // Fetched separately
 }
 
 // FetchAndStoreIssues searches GitHub for beginner-friendly issues across all languages
@@ -323,6 +325,7 @@ func storeSearchResults(ctx context.Context, client *sources.Client, issues []Se
 		result, err := database.DB.ExecContext(ctx, `UPDATE issues SET last_checked_at=CURRENT_TIMESTAMP,
             `+refreshContent+`,url=?,lookup_key=?,state='open',closed_at=NULL
             WHERE `+githubSource+` AND external_id=? AND repo=? AND project_id NOT LIKE 'path:%'
+            AND namespace_id<>'' AND namespace_id NOT LIKE 'path:%'
             AND (?='' OR (project_id=? AND namespace_id=?))`,
 			issue.Title, issue.Body, detectedLang, langConfidence, taskLanguage, issue.HTMLURL,
 			number, strconv.FormatInt(issue.ID, 10), repo, checked.id, checked.id, checked.namespaceID)
@@ -559,14 +562,15 @@ type GitHubUser struct {
 
 // GitHubRepo represents a user's repository
 type GitHubRepo struct {
-	ID         int64  `json:"id"`
-	Visibility string `json:"visibility"`
-	Private    bool   `json:"private"`
-	Name       string `json:"name"`
-	FullName   string `json:"full_name"`
-	Language   string `json:"language"`
-	Fork       bool   `json:"fork"`
-	Archived   bool   `json:"archived"`
+	Owner      repoOwner `json:"owner"`
+	ID         int64     `json:"id"`
+	Visibility string    `json:"visibility"`
+	Private    bool      `json:"private"`
+	Name       string    `json:"name"`
+	FullName   string    `json:"full_name"`
+	Language   string    `json:"language"`
+	Fork       bool      `json:"fork"`
+	Archived   bool      `json:"archived"`
 }
 
 func (repo GitHubRepo) public(client *sources.Client) bool {
