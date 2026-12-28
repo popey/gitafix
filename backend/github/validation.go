@@ -210,14 +210,14 @@ func RefreshStale(ctx context.Context, batch []models.Issue, stale map[int64]boo
 	defer cancel()
 	changed := false
 	for _, i := range batch {
-		if !stale[i.ID] {
+		if i.Platform != "github" || i.Host != "github.com" || i.GitHubID == nil || !stale[i.ID] {
 			continue
 		}
 		if ctx.Err() != nil || feedChecks.used >= 16 || lowBudget(lastCoreRateLimit.Load()) {
 			break
 		}
 		feedChecks.used++
-		refresh, err := revalidate(ctx, http.DefaultClient, feedChecks.token, cachedIssue{i.ID, i.GitHubID, i.Repo, i.URL, &i})
+		refresh, err := revalidate(ctx, http.DefaultClient, feedChecks.token, cachedIssue{i.ID, *i.GitHubID, i.Repo, i.URL, &i})
 		if err != nil {
 			if err == ErrRateLimited {
 				feedChecks.used = 16

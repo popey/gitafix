@@ -87,10 +87,7 @@ func GetIssues(w http.ResponseWriter, r *http.Request) {
         ), batch AS (
             SELECT * FROM ranked ORDER BY position, score DESC, fresh DESC, shuffle LIMIT ?
         )
-        SELECT i.id,i.github_id,i.title,i.description,i.repo,COALESCE(i.language,''),COALESCE(i.tags,'[]'),i.url,i.created_at,
-            COALESCE(i.comment_count,0),COALESCE(i.repo_stars,0),COALESCE(i.repo_description,''),
-            COALESCE(i.repo_contributors,0),COALESCE(i.repo_forks,0),
-            COALESCE(i.detected_language,''),COALESCE(i.language_confidence,0),b.fresh
+        SELECT ` + issueColumns + `, b.fresh
         FROM batch b JOIN issues i ON i.id=b.id
         ORDER BY b.position,b.score DESC,b.fresh DESC,b.shuffle`
 
@@ -129,35 +126,9 @@ func selectIssues(r *http.Request, query string, args []any) ([]models.Issue, ma
 	var issues []models.Issue
 	for rows.Next() {
 		var issue models.Issue
-		var tagsJSON string
 		var fresh bool
-
-		err := rows.Scan(
-			&issue.ID,
-			&issue.GitHubID,
-			&issue.Title,
-			&issue.Description,
-			&issue.Repo,
-			&issue.Language,
-			&tagsJSON,
-			&issue.URL,
-			&issue.CreatedAt,
-			&issue.CommentCount,
-			&issue.RepoStars,
-			&issue.RepoDescription,
-			&issue.RepoContributors,
-			&issue.RepoForks,
-			&issue.DetectedLanguage,
-			&issue.LanguageConfidence,
-			&fresh,
-		)
-		if err != nil {
+		if err := scanIssue(rows, &issue, &fresh); err != nil {
 			return nil, nil, err
-		}
-
-		// Parse tags JSON
-		if tagsJSON != "" {
-			json.Unmarshal([]byte(tagsJSON), &issue.Tags)
 		}
 
 		stale[issue.ID] = !fresh
@@ -169,7 +140,7 @@ func selectIssues(r *http.Request, query string, args []any) ([]models.Issue, ma
 
 func SeedIssuesIfEmpty() error {
 	var count int
-	err := database.DB.QueryRow("SELECT COUNT(*) FROM issues").Scan(&count)
+	err := database.DB.QueryRow("SELECT COUNT(*) FROM issues WHERE platform='github' AND host='github.com'").Scan(&count)
 	if err != nil {
 		return err
 	}

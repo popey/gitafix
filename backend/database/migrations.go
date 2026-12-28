@@ -1,11 +1,69 @@
 package database
 
 import (
+	"context"
+	"database/sql"
+	"database/sql/driver"
+	"errors"
 	"log"
 	"strings"
 )
 
-func RunMigrations() error {
+func RunMigrations() (err error) {
+	// SQLite's table rebuild procedure requires disabling foreign keys
+	// outside the transaction. Pin all steps to a single connection.
+	ctx := context.Background()
+	conn, err := DB.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, "PRAGMA foreign_keys=OFF"); err != nil {
+		return err
+	}
+	defer func() {
+		if _, restoreErr := conn.ExecContext(ctx, "PRAGMA foreign_keys=ON"); restoreErr != nil {
+			// Never return a connection without enforcement to the pool.
+			conn.Raw(func(any) error { return driver.ErrBadConn })
+			err = errors.Join(err, restoreErr)
+		}
+	}()
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := migrate(tx); err != nil {
+		return err
+	}
+	var broken bool
+	if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_foreign_key_check)").Scan(&broken); err != nil {
+		return err
+	}
+	if broken {
+		return errors.New("migration would leave broken foreign keys")
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	log.Println("Database migrations completed successfully")
+	return nil
+}
+
+// replaceTable finishes a rebuild after INSERT INTO <table>_new SELECT ...
+// Table names are constants supplied by migrations. Preserve the high water
+// mark even when the last allocated row or all rows have been deleted.
+func replaceTable(tx *sql.Tx, table string) error {
+	if _, err := tx.Exec(`UPDATE sqlite_sequence
+        SET seq=MAX(seq,COALESCE((SELECT seq FROM sqlite_sequence WHERE name=?),0))
+        WHERE name=?`, table, table+"_new"); err != nil {
+		return err
+	}
+	_, err := tx.Exec("DROP TABLE " + table + "; ALTER TABLE " + table + "_new RENAME TO " + table)
+	return err
+}
+
+func migrate(tx *sql.Tx) error {
 	migrations := []string{
 		`CREATE TABLE IF NOT EXISTS issues (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -63,7 +121,6 @@ func RunMigrations() error {
 		// Create indexes for performance
 		`CREATE INDEX IF NOT EXISTS idx_swipe_history_user ON swipe_history(user_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_saved_issues_user ON saved_issues(user_id)`,
-		`CREATE INDEX IF NOT EXISTS idx_issues_repo ON issues(repo)`,
 		// Add metadata columns to issues table
 		// Preserve the original language when a task uses another language.
 		`ALTER TABLE issues ADD COLUMN repo_language TEXT`,
@@ -151,14 +208,11 @@ func RunMigrations() error {
 		`CREATE INDEX IF NOT EXISTS idx_issue_flags_issue ON issue_flags(issue_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_swipes_issue_direction ON swipe_history(issue_id,direction)`,
 		`CREATE INDEX IF NOT EXISTS idx_saved_issue ON saved_issues(issue_id)`,
-		`CREATE INDEX IF NOT EXISTS idx_issue_check ON issues(COALESCE(last_checked_at,fetched_at)) WHERE state='open'`,
 		`CREATE TABLE IF NOT EXISTS worker_status(name TEXT PRIMARY KEY,last_success TIMESTAMP NOT NULL)`,
-		`CREATE INDEX IF NOT EXISTS idx_issue_date ON issues(created_at DESC,id DESC)`,
-		`CREATE INDEX IF NOT EXISTS idx_issue_language_date ON issues(LOWER(language),created_at DESC)`,
 	}
 
 	for _, migration := range migrations {
-		_, err := DB.Exec(migration)
+		_, err := tx.Exec(migration)
 		if err != nil {
 			// Ignore "duplicate column" errors from ALTER TABLE
 			if strings.Contains(migration, "ALTER TABLE") && strings.Contains(err.Error(), "duplicate column") {
@@ -169,6 +223,5 @@ func RunMigrations() error {
 		}
 	}
 
-	log.Println("Database migrations completed successfully")
-	return nil
+	return migrateIssues(tx)
 }

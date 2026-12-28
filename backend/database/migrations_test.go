@@ -27,6 +27,10 @@ func TestRunMigrations(t *testing.T) {
 	// the reference for both upgrade starts and the fresh install's restart.
 	fresh := filepath.Join(dir, "fresh.db")
 	current := checkStartup(t, fresh, true, original)
+	// The GitHub-only unique key and not-null constraint give way to
+	// a provider-scoped key. Keep checking every other historical column.
+	replaceSchemaRow(t, original.schema["columns"], `["issues","github_id","INTEGER",1,null,0]`, `["issues","github_id","INTEGER",0,null,0]`)
+	replaceSchemaRow(t, original.schema["unique keys"], `["issues","u",["github_id"]]`, `["issues","c",["platform","host","external_id"]]`)
 	compare(t, original.schema, current, true)
 
 	t.Run("fresh", func(t *testing.T) {
@@ -39,6 +43,15 @@ func TestRunMigrations(t *testing.T) {
 			compare(t, current, upgraded, false)
 		}
 	})
+}
+
+func replaceSchemaRow(t *testing.T, rows []string, old, current string) {
+	t.Helper()
+	i := slices.Index(rows, old)
+	if i < 0 {
+		t.Fatalf("missing historical schema row %s", old)
+	}
+	rows[i] = current
 }
 
 // Capture the expected rows and schema independently of RunMigrations.
