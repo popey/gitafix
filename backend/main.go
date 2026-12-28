@@ -36,7 +36,7 @@ func main() {
 		log.Printf("Warning: Failed to load config from %s: %v", configPath, err)
 	}
 
-	github.InitLanguageMap()
+	github.InitLanguageMap(config.Get().Languages)
 
 	// Initialize database
 	dbPath := os.Getenv("DATABASE_PATH")

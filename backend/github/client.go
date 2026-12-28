@@ -547,6 +547,17 @@ type UserProfileResult struct {
 	ReposAnalyzed int
 	PRsFound      int
 	ReviewsFound  int
+	CachedAt      *time.Time
+}
+
+// Keep list fields as JSON arrays, including for empty profiles and older cache entries.
+func (r *UserProfileResult) normalizeLists() {
+	if r.Languages == nil {
+		r.Languages = []string{}
+	}
+	if r.Skills == nil {
+		r.Skills = []string{}
+	}
 }
 
 // ErrUserNotFound indicates the GitHub user doesn't exist
@@ -559,15 +570,10 @@ var ErrRateLimited = fmt.Errorf("github api rate limited")
 var languageMap map[string]string
 
 // InitLanguageMap builds the reverse lookup from config
-func InitLanguageMap() {
+func InitLanguageMap(languages []config.Language) {
 	languageMap = make(map[string]string)
 
-	cfg := config.Get()
-	if cfg == nil {
-		return
-	}
-
-	for _, lang := range cfg.Languages {
+	for _, lang := range languages {
 		// Handle single github_name
 		if lang.GitHubName != "" {
 			languageMap[strings.ToLower(lang.GitHubName)] = lang.ID
@@ -584,7 +590,7 @@ func InitLanguageMap() {
 // mapGitHubLanguageTogitafixID converts a GitHub language to gitafix ID
 func mapGitHubLanguageTogitafixID(githubLang string) string {
 	if languageMap == nil {
-		InitLanguageMap()
+		InitLanguageMap(config.Get().Languages)
 	}
 	return languageMap[strings.ToLower(githubLang)]
 }
@@ -629,7 +635,7 @@ func FetchUserProfile(username string) (*UserProfileResult, error) {
 
 	// Log rate limit status after profile fetch
 	LogRateLimits("User Profile")
-
+	result.normalizeLists()
 	return result, nil
 }
 
@@ -847,13 +853,6 @@ func GetCachedProfile(username string) (*UserProfileResult, bool, error) {
 	json.Unmarshal([]byte(languagesJSON), &languages)
 	json.Unmarshal([]byte(skillsJSON), &skills)
 
-	if languages == nil {
-		languages = []string{}
-	}
-	if skills == nil {
-		skills = []string{}
-	}
-
 	result := &UserProfileResult{
 		Username:      username,
 		AvatarURL:     avatarURL,
@@ -862,7 +861,9 @@ func GetCachedProfile(username string) (*UserProfileResult, bool, error) {
 		ReposAnalyzed: reposAnalyzed,
 		PRsFound:      prsFound,
 		ReviewsFound:  reviewsFound,
+		CachedAt:      &fetchedAt,
 	}
+	result.normalizeLists()
 
 	// Check if we should refresh in background (>12 hours old)
 	shouldRefresh := time.Since(fetchedAt) > 12*time.Hour
