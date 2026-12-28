@@ -221,12 +221,19 @@ docker compose exec -T backend ./gitafix -recheck https://github.com/OWNER/REPO/
 
 ```sh
 go vet -C backend ./...
-go test -C backend -race -shuffle=on ./...
+go test -C backend -race -shuffle=on -coverpkg=./... -coverprofile=coverage.out ./...
+go tool -C backend cover -func=coverage.out
 npm --prefix frontend ci
 npm --prefix frontend test
 npm --prefix frontend run build
 (cd frontend && npx playwright install chromium && npm run test:browser)
 ```
+
+The Go commands measure statement coverage across all backend packages, including
+handler code exercised by the router tests. Browser and shell tests are excluded.
+The backend CI job reports the total and up to ten uncovered functions without
+a pass threshold. Download the `go-coverage` artifact and extract `coverage.out`
+into `backend/` at the tested commit to inspect it with the same `go tool` command.
 
 The frontend store tests run offline with simulated API responses.
 Browser tests need the sqlite3 CLI. They use a temporary database, the built frontend and a local API without scheduled workers. The Go handler tests use a disposable SQLite database. API routes are registered
