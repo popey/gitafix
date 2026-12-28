@@ -37,8 +37,27 @@ var defaultLanguages = []string{
 
 // SearchResult from GitHub search API
 type SearchResult struct {
-	Incomplete bool          `json:"incomplete_results"`
-	Items      []SearchIssue `json:"items"`
+	Incomplete bool        `json:"incomplete_results"`
+	Items      searchItems `json:"items"`
+}
+
+// A malformed issue must not discard other hits from a valid search page.
+// publicHits checks the required fields and visibility of each decoded issue.
+type searchItems []SearchIssue
+
+func (items *searchItems) UnmarshalJSON(data []byte) error {
+	var raw []json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil || raw == nil {
+		return issues.ErrIncomplete
+	}
+	*items = make(searchItems, 0, len(raw))
+	for _, entry := range raw {
+		var hit SearchIssue
+		if json.Unmarshal(entry, &hit) == nil {
+			*items = append(*items, hit)
+		}
+	}
+	return nil
 }
 
 // SearchIssue is the GitHub issue payload shared by searches and lookups.
@@ -147,7 +166,6 @@ func fetchIssuesForLanguages(ctx context.Context, client *sources.Client, langua
 					return ErrRateLimited
 				}
 				log.Printf("Error searching %s issues with label %q: %v", lang, query.label, err)
-				break
 			}
 		}
 
@@ -199,6 +217,7 @@ func fetchRepoGoodFirstIssues(ctx context.Context, client *sources.Client, repo 
 		return nil, issues.ErrIncomplete
 	}
 	var hits []SearchIssue
+	var failed error
 	for n, label := range []string{"good-first-issue", `"good first issue"`} {
 		if n > 0 {
 			if err := waitForDiscovery(ctx, 2*time.Second); err != nil {
@@ -215,12 +234,23 @@ func fetchRepoGoodFirstIssues(ctx context.Context, client *sources.Client, repo 
 		raw := fmt.Sprintf("https://api.github.com/search/issues?q=%s&per_page=%d", url.QueryEscape(query), size)
 		page, err := searchPage(ctx, client, raw)
 		if err != nil {
-			return nil, err
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			if err == ErrRateLimited || lowBudget(lastSearchRateLimit.Load()) {
+				return nil, ErrRateLimited
+			}
+			// The two labels are independent. Keep results from either one.
+			failed = err
+			continue
 		}
 		hits = append(hits, page[:min(len(page), size)]...)
 		if len(hits) >= limit {
 			break
 		}
+	}
+	if len(hits) == 0 {
+		return nil, failed
 	}
 	return hits, nil
 }
@@ -248,7 +278,9 @@ func searchPage(ctx context.Context, client *sources.Client, searchURL string) (
 		return nil, err
 	}
 
-	if result.Incomplete || result.Items == nil {
+	// incomplete_results describes search coverage. Returned hits still
+	// carry the usual issue data and pass through the same checks.
+	if result.Items == nil {
 		return nil, issues.ErrIncomplete
 	}
 	return result.Items, nil
