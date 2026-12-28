@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	"database/sql"
 	"log"
 	"time"
 
@@ -67,21 +68,24 @@ func fetchNewIssues() {
 	log.Printf("Issue fetch complete: %d open issues (added %d new)", after, after-before)
 }
 
+const dueForValidation = githubSource + ` AND state='open'
+    AND COALESCE(last_checked_at,fetched_at)<datetime('now','-24 hours')`
+
+// Queue local IDs only. Earlier lookups in this batch can resolve a
+// project's legacy identity or mark all of its issues unavailable.
 const validationQueue = `
  WITH recent AS (
-   SELECT id FROM issues
-   WHERE ` + githubSource + ` AND state='open' AND created_at>=datetime('now','-30 days')
-    AND COALESCE(last_checked_at,fetched_at)<datetime('now','-24 hours')
-   ORDER BY COALESCE(last_checked_at,fetched_at) LIMIT 50
+   SELECT id FROM issues WHERE ` + dueForValidation + `
+    AND created_at>=datetime('now','-30 days')
+   ORDER BY COALESCE(last_checked_at,fetched_at), id LIMIT 50
  ), oldest AS (
-   SELECT id FROM issues WHERE ` + githubSource + ` AND state='open'
-    AND COALESCE(last_checked_at,fetched_at)<datetime('now','-24 hours')
+   SELECT id FROM issues WHERE ` + dueForValidation + `
     AND id NOT IN (SELECT id FROM recent)
-   ORDER BY COALESCE(last_checked_at,fetched_at) LIMIT 100
+   ORDER BY COALESCE(last_checked_at,fetched_at), id LIMIT 100
  )
- SELECT ` + issues.CachedColumns + ` FROM issues WHERE id IN (SELECT id FROM recent)
+ SELECT id FROM recent
  UNION ALL
- SELECT ` + issues.CachedColumns + ` FROM issues WHERE id IN (SELECT id FROM oldest)
+ SELECT id FROM oldest
  LIMIT 100`
 
 // validateIssues checks a batch of issues and updates their state
@@ -100,13 +104,18 @@ func validateIssues() {
 	}
 	defer rows.Close()
 
-	var queue []issues.Cached
+	var queue []int64
 	for rows.Next() {
-		var i issues.Cached
-		if err := rows.Scan(i.Dest()...); err != nil {
-			continue
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			log.Printf("Error reading validation queue: %v", err)
+			return
 		}
-		queue = append(queue, i)
+		queue = append(queue, id)
+	}
+	if err := rows.Err(); err != nil {
+		log.Printf("Error reading validation queue: %v", err)
+		return
 	}
 
 	if len(queue) == 0 {
@@ -122,10 +131,19 @@ func validateIssues() {
 	checkedCount := 0
 	rateLimitHits := 0
 
-	for _, issue := range queue {
+	for _, id := range queue {
 		if lowBudget(lastCoreRateLimit.Load()) {
 			log.Println("Pausing validation to preserve GitHub quota")
 			break
+		}
+		var issue issues.Cached
+		err := database.DB.QueryRow("SELECT "+issues.CachedColumns+" FROM issues WHERE id=? AND "+dueForValidation, id).Scan(issue.Dest()...)
+		if err == sql.ErrNoRows {
+			continue // Already checked, removed or no longer open.
+		}
+		if err != nil {
+			log.Printf("Error loading issue %d for validation: %v", id, err)
+			continue
 		}
 		changed, err := issues.Refresh(context.Background(), provider{client: client}, issue)
 		if err != nil {
