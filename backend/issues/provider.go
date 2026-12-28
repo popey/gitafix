@@ -92,6 +92,10 @@ func Import(ctx context.Context, p Provider, limit int) (int, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
+	lastID, started, err := discoveryStart(ctx)
+	if err != nil {
+		return 0, err
+	}
 	source := p.Source()
 	snapshots := make(map[string]Cached)
 	current := func(id string) (Project, error) {
@@ -131,6 +135,9 @@ func Import(ctx context.Context, p Provider, limit int) (int, error) {
 			continue // Repeated hit on another page.
 		}
 		delete(snapshots, item.ExternalID)
+		if cached.ID > lastID || cached.checkedAt.String > started {
+			continue // A newer result committed before the provider returned this ID.
+		}
 		changes = append(changes, change{cached: cached, item: item})
 	}
 	return save(ctx, changes)
@@ -142,7 +149,7 @@ func Refresh(ctx context.Context, p Provider, cached Cached) (bool, error) {
 	if cached.Source != p.Source() || cached.ID <= 0 || cached.State != Open || !cached.Reference.valid() {
 		return false, ErrIncomplete
 	}
-	started := time.Now().UTC()
+	started := checkTime()
 	item, err := p.Lookup(ctx, cached.Reference)
 	if err != nil {
 		return false, err

@@ -6,7 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 
@@ -18,11 +21,12 @@ import (
 // This adapter has only in-memory data. Its opaque upstream IDs, nested
 // project paths and missing metrics exercise assumptions outside GitHub.
 type offlineProvider struct {
-	item   issues.Issue
-	extra  []issues.Issue
-	err    error
-	during func()
-	limit  int
+	item      issues.Issue
+	extra     []issues.Issue
+	err       error
+	during    func()
+	limit     int
+	omitCache bool
 }
 
 func (*offlineProvider) Source() issues.Source {
@@ -32,8 +36,10 @@ func (*offlineProvider) Source() issues.Source {
 func (p *offlineProvider) Discover(_ context.Context, q issues.Discovery) ([]issues.Issue, error) {
 	p.limit = q.Limit
 	if p.during != nil {
-		if _, err := q.CachedProject(p.item.ExternalID); err != nil {
-			return nil, err
+		if !p.omitCache {
+			if _, err := q.CachedProject(p.item.ExternalID); err != nil {
+				return nil, err
+			}
 		}
 		p.during()
 	}
@@ -379,6 +385,77 @@ func TestImportRollsBackBatchOnWriteFailure(t *testing.T) {
 		var count int
 		if err := database.DB.QueryRow("SELECT count(*) FROM issues").Scan(&count); err != nil || count != 0 {
 			t.Fatalf("partial batch left %d rows, err %v", count, err)
+		}
+	})
+}
+
+func TestSearchCannotReopenIssueClosedDuringRequest(t *testing.T) {
+	discoveryTest(t, func(t *testing.T) {
+		ctx := t.Context()
+		const link = "https://github.com/example/mixed/issues/7"
+		if _, err := database.DB.Exec(`INSERT INTO issues(github_id,project_id,namespace_id,repo,title,url,created_at)
+            VALUES(42,'15','5','example/mixed','Original',?,CURRENT_TIMESTAMP)`, link); err != nil {
+			t.Fatal(err)
+		}
+		target := searchTarget("Go", "good first issue", 1)
+		search := provider{language: "Go", label: "good first issue"}
+		search.client = testClient(t, "", func(r *http.Request) (*http.Response, error) {
+			if r.URL.Path != "/search/issues" {
+				t.Fatalf("unexpected request %s", r.URL.Path)
+			}
+			// The newer lookup commits before the older search can inspect the cache.
+			client := discoveryClient(t, discoveryReply{target: "/repos/example/mixed/issues/7", body: `{
+                "id":42,"number":7,"state":"closed","title":"Closed after search started","body":null,
+                "html_url":"https://github.com/example/mixed/issues/7",
+                "created_at":"2026-01-01T00:00:00Z","closed_at":"2026-01-02T00:00:00Z"}`})
+			if changed, err := issues.Refresh(ctx, provider{client: client}, readCachedIssue(t, 42)); err != nil || !changed {
+				t.Fatalf("close changed=%t, err %v", changed, err)
+			}
+			body := results(hit(42, "mixed", "Stale open result", ""))
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+		})
+		verify := func(wantState, wantTitle string) {
+			t.Helper()
+			if n, err := issues.Import(ctx, search, 1); err != nil || n != 0 {
+				t.Fatalf("inserted %d, err %v", n, err)
+			}
+			var state, title string
+			var closed bool
+			err := database.DB.QueryRow("SELECT state,title,closed_at IS NOT NULL FROM issues WHERE github_id=42").Scan(&state, &title, &closed)
+			if err != nil || state != wantState || title != wantTitle || closed != (wantState == "closed") {
+				t.Fatalf("state %q, title %q, closed %t, err %v", state, title, closed, err)
+			}
+		}
+		verify("closed", "Closed after search started")
+		// A later search can reopen it, even on the same virtual clock tick.
+		search.client = discoveryClient(t, discoveryReply{target: target, body: results(hit(42, "mixed", "Reopened", ""))})
+		verify("open", "Reopened")
+	})
+}
+
+func TestDiscoveryWithoutCacheSkipsNewerRows(t *testing.T) {
+	discoveryTest(t, func(t *testing.T) {
+		ctx := t.Context()
+		first, second := offlineIssue(1), offlineIssue(2)
+		if _, err := issues.Import(ctx, &offlineProvider{item: first}, 1); err != nil {
+			t.Fatal(err)
+		}
+		late := &offlineProvider{item: first, extra: []issues.Issue{second}, omitCache: true, during: func() {
+			first.Title, second.Title = "Edited during search", "Inserted during search"
+			if n, err := issues.Import(ctx, &offlineProvider{item: first, extra: []issues.Issue{second}}, 2); err != nil || n != 1 {
+				t.Fatalf("nested import: inserted %d, err %v", n, err)
+			}
+		}}
+		if n, err := issues.Import(ctx, late, 2); err != nil || n != 0 {
+			t.Fatalf("late import: inserted %d, err %v", n, err)
+		}
+		for _, item := range []issues.Issue{first, second} {
+			var title string
+			var checked bool
+			err := database.DB.QueryRow("SELECT title,last_checked_at IS NOT NULL FROM issues WHERE external_id=?", item.ExternalID).Scan(&title, &checked)
+			if err != nil || title != item.Title || checked != (item.ExternalID == first.ExternalID) {
+				t.Errorf("issue %s: title %q, checked %t, err %v", item.ExternalID, title, checked, err)
+			}
 		}
 	})
 }

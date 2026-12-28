@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"strings"
+	"sync"
 	"time"
 
 	"gitafix/database"
@@ -61,16 +62,33 @@ func (c Cached) args(values ...any) []any {
 		c.Project.Namespace, c.Project.NamespaceID, c.LookupKey, c.URL, c.State, c.checkedAt)
 }
 
-// SQLite CURRENT_TIMESTAMP has only second precision. Retain finer times so
-// a second check of an unchanged URL can supersede an in-flight response.
+// Start times and completed checks must be strictly ordered even when
+// several operations share a clock tick. SQLite CURRENT_TIMESTAMP alone
+// has only second precision.
 const checkLayout = "2006-01-02 15:04:05.000000000"
 
-func (c Cached) checkedNow() string {
+var checkClock struct {
+	sync.Mutex
+	last time.Time
+}
+
+func checkTime() time.Time {
+	checkClock.Lock()
+	defer checkClock.Unlock()
 	now := time.Now().UTC()
-	if previous, err := time.Parse(checkLayout, c.checkedAt.String); err == nil && !now.After(previous) {
-		now = previous.Add(time.Nanosecond)
+	if !now.After(checkClock.last) {
+		now = checkClock.last.Add(time.Nanosecond)
 	}
-	return now.Format(checkLayout)
+	checkClock.last = now
+	return now
+}
+
+// Mark the catalogue before discovery starts. New rows have no last check,
+// so record the largest allocated ID as well as the time of the request.
+func discoveryStart(ctx context.Context) (int64, string, error) {
+	var lastID int64
+	err := database.DB.QueryRowContext(ctx, "SELECT COALESCE(MAX(id),0) FROM issues").Scan(&lastID)
+	return lastID, checkTime().Format(checkLayout), err
 }
 
 func (c Cached) unavailable(ctx context.Context, wholeProject bool, started time.Time) (bool, error) {
@@ -85,10 +103,10 @@ func (c Cached) unavailable(ctx context.Context, wholeProject bool, started time
 		_, err := database.DB.ExecContext(ctx, update+`platform=? AND host=? AND state='open' AND `+path+`
             AND id<=? AND (id=? OR last_checked_at IS NULL OR last_checked_at<?)
             AND project_id=(SELECT project_id FROM issues WHERE `+checkedIssue+`)`,
-			c.args(c.checkedNow(), c.Platform, c.Host, c.Project.Name, c.lastID, c.ID, started.Format(checkLayout))...)
+			c.args(checkTime().Format(checkLayout), c.Platform, c.Host, c.Project.Name, c.lastID, c.ID, started.Format(checkLayout))...)
 		return err == nil, err
 	}
-	_, err := database.DB.ExecContext(ctx, update+checkedIssue, c.args(c.checkedNow())...)
+	_, err := database.DB.ExecContext(ctx, update+checkedIssue, c.args(checkTime().Format(checkLayout))...)
 	return err == nil, err
 }
 
@@ -193,7 +211,7 @@ func (c *change) write(ctx context.Context, tx *sql.Tx) error {
             repo_contributors=COALESCE(?,CASE WHEN :same THEN repo_contributors END),
             repo_forks=COALESCE(?,CASE WHEN :same THEN repo_forks END)
             WHERE `+checkedIssue+` RETURNING language`,
-		cached.args(item.State, item.ClosedAt, cached.checkedNow(), p.Name, p.ID, p.NamespaceID, p.Namespace, p.URL, item.LookupKey, item.URL,
+		cached.args(item.State, item.ClosedAt, checkTime().Format(checkLayout), p.Name, p.ID, p.NamespaceID, p.Namespace, p.URL, item.LookupKey, item.URL,
 			item.Title, item.Body, c.human, c.confidence, sql.Named("lang", item.ProjectLanguage), sql.Named("same", sameProject), c.task, c.tags, item.Comments,
 			item.Stars, item.ProjectDescription, item.Contributors, item.Forks)...).Scan(&c.language)
 }
