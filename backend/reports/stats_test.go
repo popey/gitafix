@@ -188,3 +188,52 @@ func TestIndependentIssueAndProjectLinks(t *testing.T) {
 		t.Fatalf("unexpected issue or project links:\n%s", md)
 	}
 }
+
+func TestUnavailableIssueDoesNotUndoProjectRename(t *testing.T) {
+	dir := reportDB(t)
+	// The old path was checked last, but a failed check cannot tell us
+	// where the project is now. The old path may even have been reused.
+	_, err := database.DB.Exec(`
+		INSERT INTO users(id) VALUES ('reader');
+		INSERT INTO issues(id,github_id,project_id,repo,project_url,title,url,created_at,state,last_checked_at) VALUES
+			(1,11,'21','team/old','https://github.com/team/old','Old ticket',
+				'https://github.com/team/old/issues/1','2026-01-01','unavailable','2026-01-04'),
+			(2,12,'21','team/current','https://github.com/team/current','New ticket',
+				'https://github.com/team/current/issues/2','2026-01-02','open','2026-01-03');
+		INSERT INTO swipe_history(user_id,issue_id,direction) VALUES ('reader',1,'right'), ('reader',2,'right');
+		INSERT INTO user_favorites(user_id,item_type,target_id,item_name) VALUES ('reader','repo','21','team/current');
+		INSERT INTO user_blocks(user_id,item_type,target_id,item_name) VALUES ('reader','repo','21','team/current');
+		INSERT INTO issue_flags(user_id,issue_id,reasons) VALUES ('reader',1,'["outdated"]');`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(projectURL string) {
+		t.Helper()
+		r, err := GenerateReport()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, list := range [][]RepoStats{r.MostSavedRepos, r.MostFavoritedRepos, r.MostBlockedRepos} {
+			if len(list) != 1 || list[0].URL != projectURL || (projectURL != "" && list[0].Name != "team/current") {
+				t.Errorf("stale project: %+v", list)
+			}
+		}
+		if len(r.MostSavedIssues) != 2 || len(r.FlaggedIssues) != 1 {
+			t.Fatalf("lost history: %+v", r)
+		}
+		for _, item := range []IssueStats{r.MostSavedIssues[0], r.FlaggedIssues[0].IssueStats} {
+			if item.URL != "" || item.RepoURL != projectURL || (projectURL != "" && item.Repo != "team/current") {
+				t.Errorf("stale ticket: %+v", item)
+			}
+		}
+		if md := reportFile(t, dir); strings.Contains(md, "https://github.com/team/old") ||
+			(projectURL == "" && strings.Contains(md, "https://github.com/")) {
+			t.Errorf("linked an unavailable path:\n%s", md)
+		}
+	}
+	check("https://github.com/team/current")
+	if _, err := database.DB.Exec("UPDATE issues SET state='unavailable'"); err != nil {
+		t.Fatal(err)
+	}
+	check("")
+}

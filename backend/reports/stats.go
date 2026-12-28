@@ -60,9 +60,14 @@ func GenerateReport() (*StatsReport, error) {
 	}
 
 	err = readRows(ctx, `
-		SELECT `+issueColumns+`, GROUP_CONCAT(f.reasons, ', ' ORDER BY f.id), COUNT(*) AS flags
-		FROM issue_flags f JOIN issues i ON f.issue_id=i.id
-		GROUP BY i.id ORDER BY flags DESC, MAX(f.created_at) DESC, i.id LIMIT 20`,
+		WITH ranked AS (
+			SELECT issue_id, GROUP_CONCAT(reasons, ', ' ORDER BY id) AS reasons,
+				COUNT(*) AS flags, MAX(created_at) AS latest FROM issue_flags
+			GROUP BY issue_id ORDER BY flags DESC, latest DESC, issue_id LIMIT 20
+		)
+		SELECT `+issueColumns+`, r.reasons, r.flags
+		FROM ranked r JOIN issues i ON i.id=r.issue_id `+projectJoin+`
+		ORDER BY r.flags DESC, r.latest DESC, i.id`,
 		func(rows *sql.Rows) error {
 			var issue FlaggedIssueStats
 			if err := scanIssue(rows, &issue.IssueStats, &issue.Reasons, &issue.FlagCount); err != nil {

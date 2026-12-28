@@ -191,8 +191,18 @@ func SiteStats(ctx context.Context, period string) (*PublicStats, error) {
 	return stats, nil
 }
 
-const issueColumns = `i.platform, i.host, i.external_id, i.project_id, i.title, i.repo,
-	i.project_url, COALESCE(i.language, ''), i.url`
+// A failed check can be newer than a successful rename. Only use locations
+// confirmed by available issues, and do this after ranking to bound the work.
+const projectJoin = `
+	LEFT JOIN issues p ON p.id=(
+		SELECT id FROM issues WHERE platform=i.platform AND host=i.host AND project_id=i.project_id
+			AND state IS NOT 'unavailable'
+		ORDER BY COALESCE(last_checked_at,fetched_at) DESC, id DESC LIMIT 1
+	)`
+
+const issueColumns = `i.platform, i.host, i.external_id, i.project_id, i.title, COALESCE(p.repo,i.repo),
+	COALESCE(p.project_url,''), COALESCE(i.language,''),
+	CASE WHEN i.state='unavailable' THEN '' ELSE i.url END`
 
 func scanIssue(rows *sql.Rows, issue *IssueStats, extra ...any) error {
 	dest := []any{&issue.Platform, &issue.Host, &issue.ExternalID, &issue.ProjectID,
@@ -208,10 +218,14 @@ func scanIssue(rows *sql.Rows, issue *IssueStats, extra ...any) error {
 func topIssues(ctx context.Context, window, direction string) ([]IssueStats, error) {
 	var issues []IssueStats
 	err := readRows(ctx, `
-		SELECT `+issueColumns+`, COUNT(*) AS swipes
-		FROM swipe_history sh JOIN issues i ON sh.issue_id=i.id
-		WHERE `+inPeriod+` AND sh.direction=?2
-		GROUP BY i.id ORDER BY swipes DESC, i.id LIMIT 10`,
+		WITH ranked AS (
+			SELECT sh.issue_id, COUNT(*) AS swipes FROM swipe_history sh
+			WHERE `+inPeriod+` AND sh.direction=?2
+			GROUP BY sh.issue_id ORDER BY swipes DESC, sh.issue_id LIMIT 10
+		)
+		SELECT `+issueColumns+`, r.swipes
+		FROM ranked r JOIN issues i ON i.id=r.issue_id `+projectJoin+`
+		ORDER BY r.swipes DESC, i.id`,
 		func(rows *sql.Rows) error {
 			var issue IssueStats
 			if err := scanIssue(rows, &issue, &issue.Count); err != nil {
@@ -229,18 +243,14 @@ func topIssues(ctx context.Context, window, direction string) ([]IssueStats, err
 func topTargets(ctx context.Context, counts string, args ...any) ([]RepoStats, error) {
 	var targets []RepoStats
 	err := readRows(ctx, `
-		WITH ranked(platform, host, item_type, target_id, name, n) AS (
+		WITH ranked(platform, host, item_type, project_id, name, n) AS (
 			`+counts+`
 			ORDER BY COUNT(*) DESC, platform, host, item_type, target_id LIMIT 10
 		)
-		SELECT r.platform, r.host, r.item_type, r.target_id,
-			COALESCE(i.repo, r.name), COALESCE(i.project_url, ''), r.n
-		FROM ranked r LEFT JOIN issues i ON i.id=(
-			SELECT id FROM issues WHERE r.item_type='repo' AND platform=r.platform
-				AND host=r.host AND project_id=r.target_id
-			ORDER BY COALESCE(last_checked_at,fetched_at) DESC, id DESC LIMIT 1
-		)
-		ORDER BY r.n DESC, r.platform, r.host, r.item_type, r.target_id`,
+		SELECT i.platform, i.host, i.item_type, i.project_id,
+			COALESCE(p.repo, i.name), COALESCE(p.project_url, ''), i.n
+		FROM ranked i `+projectJoin+` AND i.item_type='repo'
+		ORDER BY i.n DESC, i.platform, i.host, i.item_type, i.project_id`,
 		func(rows *sql.Rows) error {
 			var t RepoStats
 			if err := rows.Scan(&t.Platform, &t.Host, &t.ItemType, &t.TargetID, &t.Name, &t.URL, &t.Count); err != nil {
