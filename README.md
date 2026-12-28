@@ -160,7 +160,10 @@ ISSUE_SOURCES='[{"platform":"github","requests_per_minute":300,"timeout_seconds"
 
 Each source gets a separate rolling one-minute budget, including redirects.
 The default is 600 requests for GitHub and 60 for other services. Choose
-1 to 1,200 requests per minute and a timeout of 1 to 60 seconds (default 30).
+3 to 1,200 requests per minute for GitHub, or 1 to 1,200 for other services.
+A GitHub search, repository lookup and contributor count take three requests
+before any redirects. Keep room for validation and concurrent profile lookups.
+The timeout is 1 to 60 seconds (default 30).
 Existing GitHub quota reserves and shorter validation deadlines still apply.
 Authenticated issue refreshes check repository visibility. PR activity searches
 use anonymous access because those results omit repository visibility.

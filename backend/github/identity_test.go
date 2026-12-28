@@ -25,7 +25,7 @@ func TestGitHubRenameAndTransfer(t *testing.T) {
             VALUES('gitlab','gitlab.com','42','101','sample/old','Untouched','https://gitlab.com/sample/old/-/issues/1',CURRENT_TIMESTAMP)`); err != nil {
 			t.Fatal(err)
 		}
-		const repo = `{"visibility":"public","id":101,"owner":{"id":8},"language":"Go"}`
+		const repo = `{"visibility":"public","id":101,"owner":{"id":8},"language":"Go","stargazers_count":100,"forks_count":24,"description":"old project"}`
 		issue := SearchIssue{ID: 42, Title: "Update examples", Number: 1, CreatedAt: time.Now()}
 		search := func(path, metadata string, added int) {
 			t.Helper()
@@ -83,19 +83,27 @@ func TestGitHubRenameAndTransfer(t *testing.T) {
 		}
 		check("sample/new", "101", "sample", "8", "1")
 
-		if _, err := database.DB.Exec(`INSERT INTO issues(github_id,external_id,project_id,repo,title,url,created_at)
+		if _, err := database.DB.Exec(`UPDATE issues SET repo_contributors=12 WHERE github_id=42;
+            INSERT INTO issues(github_id,external_id,project_id,repo,title,url,created_at)
             VALUES(43,'43','101','sample/new','Sibling','https://github.com/sample/new/issues/2',CURRENT_TIMESTAMP)`); err != nil {
 			t.Fatal(err)
 		}
 		client := discoveryClient(t,
 			discoveryReply{target: "/repos/sample/new/issues/1", body: `{"id":42,"title":"Transferred","state":"open","html_url":"https://github.com/other/destination/issues/77"}`},
-			discoveryReply{target: "/repos/other/destination", body: `{"visibility":"public","id":202,"owner":{"id":9}}`},
+			discoveryReply{target: "/repos/other/destination", body: `{"visibility":"public","id":202,"owner":{"id":9},"language":"Python","stargazers_count":0,"forks_count":2,"description":"new project"}`},
 		)
 		changed, err := revalidate(t.Context(), client, readCachedIssue(t, 42))
 		if err != nil || !changed {
 			t.Fatalf("transfer changed=%t, err %v", changed, err)
 		}
 		check("other/destination", "202", "other", "9", "77")
+		var moved int
+		err = database.DB.QueryRow(`SELECT count(*) FROM issues WHERE id=? AND language='Python'
+            AND repo_language='Python' AND repo_stars=0 AND repo_forks=2
+            AND repo_description='new project' AND COALESCE(repo_contributors,0)=0`, id).Scan(&moved)
+		if err != nil || moved != 1 {
+			t.Fatalf("transfer did not replace project metadata: count %d, err %v", moved, err)
+		}
 		if sibling := readCachedIssue(t, 43); sibling.repo != "sample/new" || sibling.projectID != "101" {
 			t.Fatalf("transferred sibling: %+v", sibling)
 		}

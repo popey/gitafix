@@ -66,6 +66,8 @@ func TestInvalidSourceSettings(t *testing.T) {
 		`[{"platform":"github","token":"private-value"}]`,
 		`[{"platform":"github","api_origin":"https://example.org"}]`,
 		`[{"platform":"github","requests_per_minute":0}]`,
+		`[{"platform":"github","requests_per_minute":1}]`,
+		`[{"platform":"github","requests_per_minute":2}]`,
 		`[{"platform":"github","requests_per_minute":1201}]`,
 		`[{"platform":"github","timeout_seconds":-1}]`,
 		`[{"platform":"github","timeout_seconds":61}]`,
@@ -240,15 +242,17 @@ func TestBudgetTimeoutAndCancellation(t *testing.T) {
 		defer cancel()
 		calls := 0
 		clients := clientsFor(t, map[string]string{"GITHUB_TOKEN": "example", "ISSUE_SOURCES": `[
-			{"platform":"github","requests_per_minute":2,"timeout_seconds":3},
+			{"platform":"github","requests_per_minute":3,"timeout_seconds":3},
 			{"platform":"gitlab","seeds":[{"id":"1"}],"requests_per_minute":1}]`},
 			func(r *http.Request) (*http.Response, error) {
 				calls++
 				switch calls {
 				case 1:
 					return reply(301, "/moved"), nil
-				case 4, 5:
-					if calls == 5 {
+				case 2:
+					return reply(301, "/moved-again"), nil
+				case 5, 6:
+					if calls == 6 {
 						cancel()
 					}
 					<-r.Context().Done()
@@ -262,7 +266,7 @@ func TestBudgetTimeoutAndCancellation(t *testing.T) {
 			t.Fatal(err)
 		}
 		resp.Body.Close()
-		if _, err := c.GetAnonymous(ctx, api); err != ErrBudget || calls != 2 {
+		if _, err := c.GetAnonymous(ctx, api); err != ErrBudget || calls != 3 {
 			t.Fatalf("redirect wasn't budgeted: %v", err)
 		}
 		resp, err = clients["gitlab"].Get(ctx, "https://gitlab.com/api/v4/projects/1")
@@ -278,7 +282,7 @@ func TestBudgetTimeoutAndCancellation(t *testing.T) {
 		if _, err := c.Get(ctx, api); !errors.Is(err, context.Canceled) {
 			t.Fatalf("in-flight cancellation: %v", err)
 		}
-		if _, err := c.Get(ctx, api); !errors.Is(err, context.Canceled) || calls != 5 {
+		if _, err := c.Get(ctx, api); !errors.Is(err, context.Canceled) || calls != 6 {
 			t.Fatalf("prior cancellation: %v, calls %d", err, calls)
 		}
 	})
