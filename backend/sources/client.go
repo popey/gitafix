@@ -64,6 +64,15 @@ func validAPI(platform string, u *url.URL) bool {
 	return true
 }
 
+// WebLink returns a stored browser URL only when the record's source identity
+// and the link both match the service. Bug links may use a different host.
+func WebLink(platform, host, raw string) string {
+	if host != services[platform].host || !ValidWebURL(platform, raw) {
+		return ""
+	}
+	return raw
+}
+
 func ValidWebURL(platform, raw string) bool {
 	service, ok := services[platform]
 	u, err := url.Parse(raw)
