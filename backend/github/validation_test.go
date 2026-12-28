@@ -104,3 +104,47 @@ func TestRevalidate(t *testing.T) {
 		})
 	}
 }
+
+func TestRecheckMissingIssueAfterRepositoryRename(t *testing.T) {
+	for _, tc := range []struct {
+		name, metadata string
+		incomplete     bool
+	}{
+		{"public", `{"id":42,"full_name":"example/new","visibility":"public"}`, false},
+		{"missing visibility", `{"id":42,"full_name":"example/new"}`, true},
+		{"missing identity", `{"full_name":"example/new","visibility":"public"}`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			discoveryTest(t, func(t *testing.T) {
+				const link = "https://github.com/example/old/issues/7"
+				if _, err := database.DB.Exec(`INSERT INTO issues
+					(github_id,external_id,project_id,lookup_key,repo,title,url,created_at) VALUES
+					(1,'1','42','7','example/old','Deleted',?,CURRENT_TIMESTAMP),
+					(2,'2','42','8','example/old','Sibling','https://github.com/example/old/issues/8',CURRENT_TIMESTAMP)`, link); err != nil {
+					t.Fatal(err)
+				}
+				scriptActivity(t,
+					discoveryReply{target: "/repos/example/old/issues/7", status: 301, header: http.Header{"Location": {"/repos/example/new/issues/7"}}},
+					discoveryReply{target: "/repos/example/new/issues/7", status: 410},
+					discoveryReply{target: "/repos/example/old", status: 301, header: http.Header{"Location": {"/repos/example/new"}}},
+					discoveryReply{target: "/repos/example/new", body: tc.metadata},
+				)
+				if err := RecheckURL(link); (err != nil) != tc.incomplete {
+					t.Fatalf("recheck: %v", err)
+				}
+				for id := 1; id <= 2; id++ {
+					var state string
+					var checked bool
+					err := database.DB.QueryRow(`SELECT state,last_checked_at IS NOT NULL FROM issues WHERE github_id=?`, id).Scan(&state, &checked)
+					want := "open"
+					if id == 1 && !tc.incomplete {
+						want = "unavailable"
+					}
+					if err != nil || state != want || checked != (want == "unavailable") {
+						t.Fatalf("issue %d: state %s, checked %t, err %v", id, state, checked, err)
+					}
+				}
+			})
+		})
+	}
+}

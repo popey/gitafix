@@ -162,7 +162,9 @@ func revalidate(ctx context.Context, client *sources.Client, item cachedIssue) (
 		if gone || repo.Private || repo.Visibility == "private" || repo.Visibility == "internal" {
 			return item.unavailable(ctx, true)
 		}
-		if !repo.public(item.repo) {
+		// A redirect can identify a public repository by its new name.
+		// The missing issue is the only row we can retire in that case.
+		if repo.Visibility != "public" || repo.ID <= 0 {
 			return false, fmt.Errorf("incomplete GitHub repository response")
 		}
 	}
