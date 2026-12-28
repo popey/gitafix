@@ -1,0 +1,177 @@
+package github
+
+import (
+	"testing"
+	"time"
+
+	"gitafix/database"
+	"gitafix/models"
+)
+
+func readCachedIssue(t *testing.T, githubID int64) cachedIssue {
+	t.Helper()
+	var item cachedIssue
+	err := database.DB.QueryRow("SELECT "+cachedColumns+" FROM issues WHERE github_id=?", githubID).Scan(item.dest()...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return item
+}
+
+func TestGitHubRenameAndTransfer(t *testing.T) {
+	discoveryTest(t, func(t *testing.T) {
+		// Same upstream ID and display path, independent tracker.
+		if _, err := database.DB.Exec(`INSERT INTO issues(platform,host,external_id,project_id,repo,title,url,created_at)
+            VALUES('gitlab','gitlab.com','42','101','sample/old','Untouched','https://gitlab.com/sample/old/-/issues/1',CURRENT_TIMESTAMP)`); err != nil {
+			t.Fatal(err)
+		}
+		const repo = `{"visibility":"public","id":101,"owner":{"id":8},"language":"Go"}`
+		issue := SearchIssue{ID: 42, Title: "Update examples", Number: 1, CreatedAt: time.Now()}
+		search := func(path, metadata string, added int) {
+			t.Helper()
+			issue.RepositoryURL = "https://api.github.com/repos/" + path
+			issue.HTMLURL = "https://github.com/" + path + "/issues/1"
+			var replies []discoveryReply
+			if metadata != "" {
+				replies = append(replies, discoveryReply{target: "/repos/" + path, body: metadata})
+				if metadata == repo {
+					replies = append(replies, discoveryReply{target: "/repos/" + path + "/contributors?anon=true&per_page=1", body: "[]"})
+				}
+			}
+			if got := storeSearchResults(t.Context(), discoveryClient(t, replies...), "", []SearchIssue{issue}, "Go"); got != added {
+				t.Fatalf("%s: added %d, want %d", path, got, added)
+			}
+		}
+		search("sample/old", repo, 1)
+		id := readCachedIssue(t, 42).id
+		search("sample/old", "", 0)
+		_, err := database.DB.Exec(`INSERT INTO users(id) VALUES('reader');
+            INSERT INTO saved_issues(user_id,issue_id) VALUES('reader',?);
+            INSERT INTO swipe_history(user_id,issue_id,direction) VALUES('reader',?,'right');
+            INSERT INTO issue_flags(user_id,issue_id,reasons) VALUES('reader',?,'[]');
+            UPDATE issues SET state='closed',closed_at=CURRENT_TIMESTAMP,last_checked_at=NULL WHERE id=?`, id, id, id, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Do not reopen or guess a new identity on an incomplete response.
+		search("sample/new", `{"visibility":"public","id":101}`, 0)
+		var unchanged int
+		err = database.DB.QueryRow(`SELECT count(*) FROM issues WHERE github_id=42 AND state='closed'
+            AND repo='sample/old' AND project_id='101' AND last_checked_at IS NULL`).Scan(&unchanged)
+		if err != nil || unchanged != 1 {
+			t.Fatalf("partial lookup changed issue: unchanged=%d, err %v", unchanged, err)
+		}
+		search("sample/new", repo, 0)
+		search("sample/new", "", 0)
+
+		check := func(path, project, owner, ownerID, number string) {
+			t.Helper()
+			var count int
+			err := database.DB.QueryRow(`SELECT count(*) FROM issues i
+                JOIN saved_issues s ON s.issue_id=i.id
+                JOIN swipe_history h ON h.issue_id=i.id
+                JOIN issue_flags f ON f.issue_id=i.id
+                WHERE i.id=? AND i.platform='github' AND i.host='github.com' AND i.external_id='42'
+                AND i.github_id=42 AND i.state='open' AND i.closed_at IS NULL AND i.last_checked_at IS NOT NULL
+                AND i.repo=? AND i.project_id=? AND i.namespace=? AND i.namespace_id=? AND i.lookup_key=?
+                AND i.project_url='https://github.com/'||i.repo AND i.url=i.project_url||'/issues/'||i.lookup_key
+                AND EXISTS(SELECT 1 FROM issues WHERE platform='gitlab' AND external_id='42' AND title='Untouched'
+                    AND repo='sample/old' AND last_checked_at IS NULL)`, id, path, project, owner, ownerID, number).Scan(&count)
+			if err != nil || count != 1 {
+				t.Fatalf("%s: found %d linked issues, err %v", path, count, err)
+			}
+		}
+		check("sample/new", "101", "sample", "8", "1")
+
+		if _, err := database.DB.Exec(`INSERT INTO issues(github_id,external_id,project_id,repo,title,url,created_at)
+            VALUES(43,'43','101','sample/new','Sibling','https://github.com/sample/new/issues/2',CURRENT_TIMESTAMP)`); err != nil {
+			t.Fatal(err)
+		}
+		client := discoveryClient(t,
+			discoveryReply{target: "/repos/sample/new/issues/1", body: `{"id":42,"title":"Transferred","state":"open","html_url":"https://github.com/other/destination/issues/77"}`},
+			discoveryReply{target: "/repos/other/destination", body: `{"visibility":"public","id":202,"owner":{"id":9}}`},
+		)
+		changed, err := revalidate(t.Context(), client, "", readCachedIssue(t, 42))
+		if err != nil || !changed {
+			t.Fatalf("transfer changed=%t, err %v", changed, err)
+		}
+		check("other/destination", "202", "other", "9", "77")
+		if sibling := readCachedIssue(t, 43); sibling.repo != "sample/new" || sibling.projectID != "101" {
+			t.Fatalf("transferred sibling: %+v", sibling)
+		}
+	})
+}
+
+func TestGitHubProjectScope(t *testing.T) {
+	discoveryTest(t, func(t *testing.T) {
+		_, err := database.DB.Exec(`INSERT INTO issues(github_id,repo,title,url,created_at) VALUES
+            (1,'example/demo','Reported','https://github.com/example/demo/issues/1',CURRENT_TIMESTAMP),
+            (2,'Example/Demo','Sibling','https://github.com/Example/Demo/issues/2',CURRENT_TIMESTAMP),
+            (3,'example/other','Same owner','https://github.com/example/other/issues/1',CURRENT_TIMESTAMP),
+            (4,'example/demo','Other native project','https://github.com/example/demo/issues/3',CURRENT_TIMESTAMP);
+            UPDATE issues SET project_id='99',namespace_id='19' WHERE github_id=4;
+            INSERT INTO issues(platform,host,external_id,project_id,namespace_id,namespace,repo,title,url,created_at)
+            VALUES('gitlab','gitlab.com','1','42','8','example','example/demo','Other source','https://gitlab.com/example/demo/-/issues/1',CURRENT_TIMESTAMP)`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stale := readCachedIssue(t, 1)
+		client := discoveryClient(t,
+			discoveryReply{target: "/repos/example/demo/issues/1", body: `{"id":1,"title":"Reported","state":"open","html_url":"https://github.com/example/demo/issues/1"}`},
+			discoveryReply{target: "/repos/example/demo", body: `{"visibility":"public","id":42,"owner":{"id":8}}`},
+		)
+		if changed, err := revalidate(t.Context(), client, "", stale); err != nil || !changed {
+			t.Fatalf("promotion changed=%t, err %v", changed, err)
+		}
+
+		check := func(unavailable bool) {
+			t.Helper()
+			for n, keys := range []string{"42:8", "42:8", "path:example/other:8", "99:19", "42:8"} {
+				var got, state string
+				var checked bool
+				err := database.DB.QueryRow(`SELECT project_id||':'||namespace_id,state,last_checked_at IS NOT NULL
+                    FROM issues WHERE id=?`, n+1).Scan(&got, &state, &checked)
+				wantState := "open"
+				if unavailable && n < 2 {
+					wantState = "unavailable"
+				}
+				if err != nil || got != keys || state != wantState || checked != (n == 0 || wantState == "unavailable") {
+					t.Fatalf("row %d: keys %q, state %q, checked %t, err %v", n+1, got, state, checked, err)
+				}
+			}
+		}
+		check(false)
+		// A queued check from before the promotion must not hide the
+		// newly identified project, even though its URL stayed the same.
+		for n, item := range []cachedIssue{stale, readCachedIssue(t, 1)} {
+			client := discoveryClient(t,
+				discoveryReply{target: "/repos/example/demo/issues/1", status: 404},
+				discoveryReply{target: "/repos/example/demo", status: 404},
+			)
+			if changed, err := revalidate(t.Context(), client, "", item); err != nil || !changed {
+				t.Fatalf("unavailable changed=%t, err %v", changed, err)
+			}
+			check(n == 1)
+		}
+	})
+}
+
+func TestRefreshStaleSkipsOtherSources(t *testing.T) {
+	discoveryTest(t, func(t *testing.T) {
+		// No outbound request is expected, even for a lookalike URL.
+		scriptActivity(t)
+		token, reset, used := feedChecks.token, feedChecks.reset, feedChecks.used
+		defer func() { feedChecks.token, feedChecks.reset, feedChecks.used = token, reset, used }()
+		feedChecks.token, feedChecks.reset, feedChecks.used = "offline", time.Now().Add(time.Minute), 0
+		id := int64(1)
+		const link = "https://github.com/example/demo/issues/1"
+		batch := []models.Issue{
+			{ID: 1, Platform: "gitlab", Host: "gitlab.com", Repo: "example/demo", URL: link, LookupKey: "1"},
+			{ID: 2, Platform: "github", Host: "mirror.example.org", GitHubID: &id, Repo: "example/demo", URL: link, LookupKey: "1"},
+			{ID: 3, Platform: "other", Host: "github.com", GitHubID: &id, Repo: "example/demo", URL: link, LookupKey: "1"},
+		}
+		if RefreshStale(t.Context(), batch, map[int64]bool{1: true, 2: true, 3: true}) || feedChecks.used != 0 {
+			t.Fatalf("GitHub tried to validate another source, used %d checks", feedChecks.used)
+		}
+	})
+}

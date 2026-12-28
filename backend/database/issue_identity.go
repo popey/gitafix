@@ -31,16 +31,16 @@ func migrateIssues(tx *sql.Tx) error {
             created_at TIMESTAMP NOT NULL,
             fetched_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
             repo_language TEXT,
-            comment_count INTEGER DEFAULT 0,
-            repo_stars INTEGER DEFAULT 0,
+            comment_count INTEGER,
+            repo_stars INTEGER,
             repo_description TEXT,
             state TEXT DEFAULT 'open',
             closed_at TIMESTAMP,
             last_checked_at TIMESTAMP,
             detected_language TEXT,
             language_confidence REAL DEFAULT 0,
-            repo_contributors INTEGER DEFAULT 0,
-            repo_forks INTEGER DEFAULT 0,
+            repo_contributors INTEGER,
+            repo_forks INTEGER,
             platform TEXT NOT NULL DEFAULT 'github' CHECK(platform<>'' AND platform=lower(platform)),
             host TEXT NOT NULL DEFAULT 'github.com' CHECK(host<>'' AND host=lower(host)),
             external_id TEXT NOT NULL DEFAULT '',
@@ -88,8 +88,13 @@ func migrateIssues(tx *sql.Tx) error {
         CREATE TRIGGER IF NOT EXISTS issues_github_insert
         AFTER INSERT ON issues WHEN NEW.external_id=''
         BEGIN
-            UPDATE issues SET (external_id,project_id,namespace_id,namespace,project_url,lookup_key)
-                = (` + githubIdentity + `) WHERE id=NEW.id;
+            UPDATE issues SET (external_id,project_id,namespace_id,namespace,project_url,lookup_key) = (
+                WITH legacy(issue,project,owner,name,link,number) AS (SELECT ` + githubIdentity + `)
+                SELECT issue, COALESCE(NULLIF(NEW.project_id,''),project),
+                    COALESCE(NULLIF(NEW.namespace_id,''),owner), COALESCE(NULLIF(NEW.namespace,''),name),
+                    COALESCE(NULLIF(NEW.project_url,''),link), COALESCE(NULLIF(NEW.lookup_key,''),number)
+                FROM legacy
+            ) WHERE id=NEW.id;
         END;
         CREATE TRIGGER IF NOT EXISTS issues_require_identity
         BEFORE UPDATE OF external_id,project_id ON issues WHEN NEW.external_id='' OR NEW.project_id=''

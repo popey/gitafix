@@ -1,6 +1,8 @@
 package github
 
 import (
+	"database/sql"
+	"errors"
 	"path/filepath"
 	"testing"
 	"time"
@@ -26,6 +28,9 @@ func TestQueueAndCleanup(t *testing.T) {
  (5,'disposable','test','url',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,'closed',datetime('now','-2 days')),
  (6,'swiped','test','url',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,'closed',datetime('now','-2 days')),
  (7,'flagged','test','url',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,'closed',datetime('now','-2 days'));
+ INSERT INTO issues(platform,host,external_id,project_id,repo,title,url,created_at,fetched_at,state,closed_at) VALUES
+ ('gitlab','gitlab.com','1','42','elsewhere','test','other-url',CURRENT_TIMESTAMP,datetime('now','-3 days'),'open',NULL),
+ ('gitlab','gitlab.com','2','42','elsewhere','test','old-url',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,'closed',datetime('now','-2 days'));
  INSERT INTO saved_issues(user_id,issue_id) VALUES('example',4);
  INSERT INTO swipe_history(user_id,issue_id,direction) VALUES('example',6,'left');
  INSERT INTO issue_flags(user_id,issue_id,reasons) VALUES('example',7,'[]');`)
@@ -48,8 +53,14 @@ func TestQueueAndCleanup(t *testing.T) {
 	if rows.Err() != nil || len(names) != 2 || names[0] != "recent" || names[1] != "old" {
 		t.Fatalf("bad queue %v", names)
 	}
+	if err := RecheckURL("other-url"); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("GitHub CLI selected another source: %v", err)
+	}
 	deleteOldClosedIssues()
 	var count int
+	if err := database.DB.QueryRow("SELECT COUNT(*) FROM issues WHERE platform='gitlab'").Scan(&count); err != nil || count != 2 {
+		t.Fatalf("GitHub cleanup changed another source: %d rows, err %v", count, err)
+	}
 	if err := database.DB.QueryRow("SELECT COUNT(*) FROM issues WHERE id IN (4,6,7)").Scan(&count); err != nil || count != 3 {
 		t.Fatal("lost referenced issues")
 	}

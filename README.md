@@ -94,6 +94,50 @@ unprivileged account with access to `DATA_DIR` (defaults to ./data).
   start the previous configuration, images and original database together.
   Preserve and reconcile any newer writes before switching back.
 
+### Upgrading issue storage
+
+The catalogue identifies an issue by `(platform, host, external_id)` and a
+project by `(platform, host, project_id)`. Treat these IDs as opaque strings.
+A tracker with local ticket numbers can encode its tracker ID and ticket
+number together, for example `["tracker:a",1]`. The display path (`repo`),
+namespace, web links and lookup coordinates can change independently.
+Saves, swipes and flags still reference the local integer `id`.
+
+Existing rows become GitHub.com issues. Their numeric `github_id` is also
+returned as a string in `external_id`. Other sources omit `github_id`.
+Older databases lack repository and owner IDs. Gitafix gives those rows
+provisional, case-insensitive `path:` keys and resolves matching keys
+when GitHub supplies verified repository metadata. GitHub remains the
+only active source in this release.
+
+The first startup rebuilds the issues table and indexes in a transaction.
+Rehearse on a private restore and allow space for the old and new tables,
+indexes, SQLite journal and snapshots. Check the migration time before
+scheduling downtime. The database file can retain reusable free space.
+Stop writes and take a verified snapshot before upgrading.
+
+**Rollback requires the pre-upgrade snapshot.** Older binaries assume
+every issue has a GitHub ID. If rollback is necessary, stop both services
+and preserve the entire migrated data directory for reconciling newer
+writes. Restore the final pre-upgrade snapshot into a new private directory.
+
+```sh
+set -eu
+umask 077
+rollback=$(mktemp -d /private/path/to/rollback.XXXXXX)
+sqlite3 -bail "$rollback/gitafix.db" ".restore /private/path/to/pre-upgrade.db"
+sqlite3 -readonly "$rollback/gitafix.db" 'PRAGMA integrity_check; PRAGMA foreign_key_check;
+  SELECT count(*) FROM users; SELECT count(*) FROM issues;
+  SELECT count(*) FROM saved_issues; SELECT count(*) FROM swipe_history;
+  SELECT count(*) FROM issue_flags;'
+```
+
+Expect `ok`, no foreign key errors and the same five counts as at cutover.
+Give the backend user access to the restored directory. Restore the previous
+Compose configuration and image tags, set `DATA_DIR` to this directory and
+verify the old stack privately before resuming traffic. Reconcile any writes
+since the snapshot before reopening the site.
+
 ### GitHub access
 
 A token is optional. For higher rate limits, export GITHUB_TOKEN for the

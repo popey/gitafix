@@ -139,14 +139,14 @@ func selectIssues(r *http.Request, query string, args []any) ([]models.Issue, ma
 }
 
 func SeedIssuesIfEmpty() error {
-	var count int
-	err := database.DB.QueryRow("SELECT COUNT(*) FROM issues WHERE platform='github' AND host='github.com'").Scan(&count)
+	var seeded bool
+	err := database.DB.QueryRow("SELECT EXISTS(SELECT 1 FROM issues WHERE platform='github' AND host='github.com')").Scan(&seeded)
 	if err != nil {
 		return err
 	}
 
-	if count > 0 {
-		log.Printf("Database already has %d issues, skipping seed", count)
+	if seeded {
+		log.Println("GitHub issues already present, skipping seed")
 		return nil
 	}
 
