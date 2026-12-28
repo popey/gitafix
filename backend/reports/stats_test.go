@@ -165,3 +165,26 @@ func TestReportQueryFailure(t *testing.T) {
 		t.Fatal("wrote a partial report despite a failed query")
 	}
 }
+
+func TestIndependentIssueAndProjectLinks(t *testing.T) {
+	dir := reportDB(t)
+	// A Launchpad issue can link to a different host from its source. Its
+	// free-text project name must never turn into a link of its own.
+	_, err := database.DB.Exec(`
+		INSERT INTO users(id) VALUES ('reader');
+		INSERT INTO issues(id,platform,host,external_id,project_id,repo,project_url,title,url,created_at) VALUES
+			(1,'launchpad','launchpad.net','1','p1','https://example.org/label','','Bug',
+				'https://bugs.launchpad.net/demo/+bug/1',CURRENT_TIMESTAMP),
+			(2,'launchpad','launchpad.net','2','p2','demo','https://launchpad.net/demo',
+				'WWW.example.org demo@example.org','',CURRENT_TIMESTAMP);
+		INSERT INTO swipe_history(user_id,issue_id,direction) VALUES ('reader',1,'right'), ('reader',2,'left');`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	md := reportFile(t, dir)
+	if !strings.Contains(md, "| [Bug](https://bugs.launchpad.net/demo/+bug/1) | launchpad.net | https&#58;//example.org/label |") ||
+		!strings.Contains(md, "| WWW&#46;example.org demo&#64;example.org | launchpad.net | [demo](https://launchpad.net/demo) |") ||
+		strings.Count(md, "](") != 2 {
+		t.Fatalf("unexpected issue or project links:\n%s", md)
+	}
+}

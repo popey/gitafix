@@ -9,6 +9,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -77,13 +78,17 @@ func GenerateReport() (*StatsReport, error) {
 }
 
 // Escape table separators, inline Markdown and HTML in all external text.
+// Break GFM autolinks so URL-shaped labels cannot supply their own links.
+var wwwPrefix = regexp.MustCompile(`(?i)\b(www)\.`)
 var escapeCell = strings.NewReplacer(
+	"://", "&#58;//", "@", "&#64;",
 	"&", "&amp;", "<", "&lt;", ">", "&gt;", "\\", "\\\\", "|", "\\|",
 	"[", "\\[", "]", "\\]", "*", "\\*", "_", "\\_", "`", "\\`", "~", "\\~",
 )
 
 func cell(text string) string {
-	return escapeCell.Replace(strings.Join(strings.Fields(text), " "))
+	escaped := escapeCell.Replace(strings.Join(strings.Fields(text), " "))
+	return wwwPrefix.ReplaceAllString(escaped, "$1&#46;")
 }
 
 func truncate(text string, maxLen int) string {
