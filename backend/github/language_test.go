@@ -66,17 +66,16 @@ func TestRevalidateLanguage(t *testing.T) {
 	if err := database.RunMigrations(); err != nil {
 		t.Fatal(err)
 	}
-	card := models.Issue{Title: "Update page", Description: webTask, Language: "Python"}
+	card := models.Issue{ID: 1, Platform: "github", Host: "github.com", ExternalID: "1", ProjectID: "101", NamespaceID: "8",
+		URL: "https://github.com/example/mixed/issues/1", Title: "Update page", Description: webTask, Language: "Python"}
 	_, err := database.DB.Exec(`INSERT INTO issues(github_id,external_id,project_id,namespace_id,namespace,project_url,lookup_key,repo,url,title,description,language,created_at)
         VALUES(1,'1','101','8','example','https://github.com/example/mixed','1','example/mixed','https://github.com/example/mixed/issues/1',?,?,?,CURRENT_TIMESTAMP)`, card.Title, card.Description, card.Language)
 	if err != nil {
 		t.Fatal(err)
 	}
-	item := readCachedIssue(t, 1)
-	item.Card = &card
 	body := webTask
 	client := testClient(t, "", func(r *http.Request) (*http.Response, error) {
-		reply := fmt.Sprintf(`{"id":1,"html_url":%q,"state":"open","title":"Update page","body":%q}`, item.URL, body)
+		reply := fmt.Sprintf(`{"id":1,"html_url":%q,"state":"open","title":"Update page","body":%q}`, card.URL, body)
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(reply))}, nil
 	})
 	for _, test := range []struct {
@@ -88,9 +87,7 @@ func TestRevalidateLanguage(t *testing.T) {
 		{"Please update the documentation", "Python", true},
 	} {
 		body = test.body
-		item = readCachedIssue(t, 1)
-		item.Card = &card
-		changed, err := issues.Refresh(t.Context(), provider{client: client}, item)
+		changed, err := issues.RefreshCard(t.Context(), provider{client: client}, &card)
 		if err != nil || changed != test.changed {
 			t.Fatalf("changed = %t, err = %v", changed, err)
 		}

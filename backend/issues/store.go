@@ -38,6 +38,19 @@ func find(ctx context.Context, source Source, id string) (Cached, error) {
 	return c, err
 }
 
+// RecheckURL looks up an exact cached open link only within this source.
+func RecheckURL(ctx context.Context, p Provider, url string) error {
+	source := p.Source()
+	var c Cached
+	err := database.DB.QueryRowContext(ctx, "SELECT "+CachedColumns+` FROM issues
+        WHERE platform=? AND host=? AND url=? AND state='open'`, source.Platform, source.Host, url).Scan(c.Dest()...)
+	if err != nil {
+		return err
+	}
+	_, err = Refresh(ctx, p, c)
+	return err
+}
+
 // Match the snapshot observed before the request. A stale lookup must
 // neither insert a new record nor change a different or already closed one.
 const checkedIssue = `id=? AND platform=? AND host=? AND external_id=? AND repo=? AND project_id=?

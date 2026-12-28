@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
-	"strings"
 	"time"
 
 	"gitafix/database"
@@ -335,42 +334,17 @@ func FetchIssuesFromKnownRepos(userID string) error {
 	var totalIssues int
 	var requestCount int
 	for _, repoName := range repos {
-		// Check search rate limit before each request
-		// Search API: 30 requests/minute - need ~2 seconds between requests
-		if search := lastSearchRateLimit.Load(); search != nil && search.Remaining <= 1 && search.Reset.After(time.Now()) {
-			waitTime := time.Until(search.Reset) + time.Second
-			log.Printf("Search API rate limit nearly exhausted, waiting %v", waitTime)
-			time.Sleep(waitTime)
+		if repoName == "" {
+			continue
 		}
-
 		adapter := provider{client: client, repo: repoName}
 		stored, err := issues.Import(context.Background(), adapter, 20)
-		if err != nil {
-			if err == ErrRateLimited {
-				return err
-			}
-			// If we hit 403, wait for rate limit reset
-			if search := lastSearchRateLimit.Load(); strings.Contains(err.Error(), "403") && search != nil {
-				waitTime := time.Until(search.Reset) + time.Second
-				if waitTime > 0 {
-					log.Printf("Search API rate limited, waiting %v before retry", waitTime)
-					time.Sleep(waitTime)
-					// Retry this repo
-					stored, err = issues.Import(context.Background(), adapter, 20)
-					if err != nil {
-						log.Printf("Warning: Failed to fetch issues from %s after retry: %v", repoName, err)
-						continue
-					}
-				} else {
-					log.Printf("Warning: Failed to fetch issues from %s: %v", repoName, err)
-					continue
-				}
-			} else {
-				log.Printf("Warning: Failed to fetch issues from %s: %v", repoName, err)
-				continue
-			}
+		if err == ErrRateLimited {
+			return err
 		}
-
+		if err != nil {
+			log.Printf("Warning: Failed to fetch issues from %s: %v", repoName, err)
+		}
 		totalIssues += stored
 
 		requestCount++
@@ -386,84 +360,6 @@ func FetchIssuesFromKnownRepos(userID string) error {
 	LogRateLimits("Known Repos Issue Fetch")
 
 	return nil
-}
-
-// fetchRepoGoodFirstIssues fetches beginner-friendly labeled issues from a specific repo
-// Makes two queries: one for dash-style labels (good-first-issue) and one for space-style labels (good first issue)
-// GitHub Search API doesn't support OR syntax with parentheses, so we query separately and merge
-func fetchRepoGoodFirstIssues(ctx context.Context, client *sources.Client, repoName string, limit int) ([]SearchIssue, error) {
-	if !repoNamePattern.MatchString(repoName) {
-		return nil, issues.ErrIncomplete
-	}
-	// Label styles to search for - GitHub repos use different conventions
-	// Style 1: dashes (good-first-issue, help-wanted)
-	// Style 2: spaces (good first issue, help wanted)
-	labelQueries := []string{
-		fmt.Sprintf("repo:%s is:public is:issue is:open label:good-first-issue", repoName),
-		fmt.Sprintf("repo:%s is:public is:issue is:open label:\"good first issue\"", repoName),
-	}
-
-	seenIDs := make(map[int64]bool)
-	var allIssues []SearchIssue
-
-	for i, query := range labelQueries {
-		// Respect rate limit between queries (30 req/min = 2 seconds per request)
-		if i > 0 {
-			if err := waitForDiscovery(ctx, 2*time.Second); err != nil {
-				return nil, err
-			}
-		}
-
-		// Check rate limit before request
-		if search := lastSearchRateLimit.Load(); search != nil && search.Remaining <= 1 && search.Reset.After(time.Now()) {
-			waitTime := time.Until(search.Reset) + time.Second
-			log.Printf("Search API rate limit nearly exhausted, waiting %v", waitTime)
-			if err := waitForDiscovery(ctx, waitTime); err != nil {
-				return nil, err
-			}
-		}
-
-		searchURL := fmt.Sprintf("https://api.github.com/search/issues?q=%s&per_page=%d", url.QueryEscape(query), min(10, limit-len(allIssues)))
-
-		resp, err := request(ctx, client, searchURL)
-		if err == ErrRateLimited {
-			return nil, err
-		}
-		if err != nil {
-			continue // Try next label style
-		}
-
-		updateRateLimit(resp, "search")
-
-		if resp.StatusCode == http.StatusTooManyRequests || (resp.StatusCode == http.StatusForbidden && lowBudget(lastSearchRateLimit.Load())) {
-			resp.Body.Close()
-			return nil, ErrRateLimited
-		}
-		if resp.StatusCode != http.StatusOK {
-			resp.Body.Close()
-			continue // Try next label style
-		}
-
-		var result SearchResult
-		if err := json.NewDecoder(resp.Body).Decode(&result); err != nil || result.Incomplete || result.Items == nil {
-			resp.Body.Close()
-			continue
-		}
-		resp.Body.Close()
-
-		// Dedupe by issue ID
-		for _, issue := range result.Items {
-			if !seenIDs[issue.ID] {
-				seenIDs[issue.ID] = true
-				allIssues = append(allIssues, issue)
-				if len(allIssues) >= limit {
-					return allIssues, nil
-				}
-			}
-		}
-	}
-
-	return allIssues, nil
 }
 
 // Activity refresh thresholds

@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"gitafix/config"
-	"gitafix/database"
 	"gitafix/issues"
 	"gitafix/sources"
 )
@@ -36,18 +35,6 @@ var defaultLanguages = []string{
 	"Kotlin",
 }
 
-// Beginner-friendly labels to search for (in priority order)
-var beginnerLabels = []string{
-	"good first issue",
-	"good-first-issue",
-	"first-timers-only",
-	"beginner-friendly",
-	"beginner",
-	"easy",
-	"starter",
-	"help wanted",
-}
-
 // SearchResult from GitHub search API
 type SearchResult struct {
 	Incomplete bool          `json:"incomplete_results"`
@@ -63,13 +50,24 @@ type SearchIssue struct {
 	Body          string    `json:"body"`
 	HTMLURL       string    `json:"html_url"`
 	Labels        []Label   `json:"labels"`
-	Comments      int       `json:"comments"`
+	Comments      *int      `json:"comments"`
 	CreatedAt     time.Time `json:"created_at"`
 	RepositoryURL string    `json:"repository_url"`
 }
 
 type Label struct {
 	Name string `json:"name"`
+}
+
+func tagNames(labels []Label) []string {
+	if labels == nil {
+		return nil
+	}
+	tags := make([]string, len(labels))
+	for i, label := range labels {
+		tags[i] = label.Name
+	}
+	return tags
 }
 
 type repoOwner struct {
@@ -146,9 +144,7 @@ func fetchIssuesForLanguages(ctx context.Context, client *sources.Client, langua
 		}
 	}
 
-	var count int
-	database.DB.QueryRow("SELECT COUNT(*) FROM issues WHERE " + githubSource).Scan(&count)
-	log.Printf("Stored %d new issues. Database now contains %d GitHub issues", totalStored, count)
+	log.Printf("Stored %d new GitHub issues", totalStored)
 
 	// Log rate limit status after bulk fetch
 	LogRateLimits("Issue Fetch")
@@ -176,6 +172,43 @@ func searchIssues(ctx context.Context, client *sources.Client, language, label s
 		limit,
 	)
 
+	return searchPage(ctx, client, searchURL)
+}
+
+// Known repositories use both spellings, with at most ten results per label.
+// publicHits deduplicates both pages before requesting project metadata.
+func fetchRepoGoodFirstIssues(ctx context.Context, client *sources.Client, repo string, limit int) ([]SearchIssue, error) {
+	if !repoNamePattern.MatchString(repo) {
+		return nil, issues.ErrIncomplete
+	}
+	var hits []SearchIssue
+	for n, label := range []string{"good-first-issue", `"good first issue"`} {
+		if n > 0 {
+			if err := waitForDiscovery(ctx, 2*time.Second); err != nil {
+				return nil, err
+			}
+		}
+		if search := lastSearchRateLimit.Load(); search != nil && search.Remaining <= 1 && search.Reset.After(time.Now()) {
+			if err := waitForDiscovery(ctx, time.Until(search.Reset)+time.Second); err != nil {
+				return nil, err
+			}
+		}
+		query := fmt.Sprintf("repo:%s is:public is:issue is:open label:%s", repo, label)
+		size := min(10, limit-len(hits))
+		raw := fmt.Sprintf("https://api.github.com/search/issues?q=%s&per_page=%d", url.QueryEscape(query), size)
+		page, err := searchPage(ctx, client, raw)
+		if err != nil {
+			return nil, err
+		}
+		hits = append(hits, page[:min(len(page), size)]...)
+		if len(hits) >= limit {
+			break
+		}
+	}
+	return hits, nil
+}
+
+func searchPage(ctx context.Context, client *sources.Client, searchURL string) ([]SearchIssue, error) {
 	resp, err := request(ctx, client, searchURL)
 	if err != nil {
 		return nil, err
@@ -185,7 +218,8 @@ func searchIssues(ctx context.Context, client *sources.Client, language, label s
 	// Track search API rate limit
 	updateRateLimit(resp, "search")
 
-	if resp.StatusCode == http.StatusTooManyRequests {
+	if resp.StatusCode == http.StatusTooManyRequests || (resp.StatusCode == http.StatusForbidden &&
+		(resp.Header.Get("Retry-After") != "" || resp.Header.Get("X-RateLimit-Remaining") == "0")) {
 		return nil, ErrRateLimited
 	}
 	if resp.StatusCode != 200 {
@@ -193,14 +227,13 @@ func searchIssues(ctx context.Context, client *sources.Client, language, label s
 	}
 
 	var result SearchResult
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+	if err := decodeResponse(resp.Body, &result); err != nil {
 		return nil, err
 	}
 
 	if result.Incomplete || result.Items == nil {
 		return nil, issues.ErrIncomplete
 	}
-	log.Printf("  Found %d issues for %s + '%s'", len(result.Items), language, label)
 	return result.Items, nil
 }
 
@@ -239,7 +272,7 @@ func fetchRepoInfo(ctx context.Context, client *sources.Client, repo string) Rep
 		return RepoInfo{}
 	}
 	var info RepoInfo
-	if err := json.NewDecoder(resp.Body).Decode(&info); err != nil {
+	if err := decodeResponse(resp.Body, &info); err != nil {
 		if ctx.Err() == nil {
 			log.Printf("Skipping %s: could not decode repository metadata: %v", repo, err)
 		}
@@ -332,7 +365,7 @@ func (p provider) publicHits(ctx context.Context, q issues.Discovery, hits []Sea
 		}
 		parts := parseIssueURL(hit.HTMLURL)
 		if hit.ID <= 0 || seen[hit.ID] || parts == nil || parts[1] != extractRepoName(hit.RepositoryURL) ||
-			(hit.Number != 0 && strconv.Itoa(hit.Number) != parts[2]) || (hit.State != "" && hit.State != "open") ||
+			strconv.Itoa(hit.Number) != parts[2] || hit.CreatedAt.IsZero() || (hit.State != "" && hit.State != "open") ||
 			strings.TrimSpace(hit.Title) == "" || (p.repo != "" && !strings.EqualFold(parts[1], p.repo)) {
 			continue
 		}
@@ -343,16 +376,10 @@ func (p provider) publicHits(ctx context.Context, q issues.Discovery, hits []Sea
 		if err != nil {
 			return nil, err
 		}
-		if cached.ID == "" && hit.CreatedAt.IsZero() {
-			continue
-		}
 		item := issues.Issue{
 			Reference: issues.Reference{Source: p.Source(), ExternalID: id, LookupKey: parts[2], URL: hit.HTMLURL, Project: cached},
 			State:     issues.Open, GitHubID: &hit.ID, Title: hit.Title, Body: hit.Body, CreatedAt: hit.CreatedAt,
-			Tags: make([]string, len(hit.Labels)), Comments: &hit.Comments,
-		}
-		for n, label := range hit.Labels {
-			item.Tags[n] = label.Name
+			Tags: tagNames(hit.Labels), Comments: hit.Comments,
 		}
 
 		// Anonymous hits independently confirm public access. A token may

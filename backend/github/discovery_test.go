@@ -220,6 +220,7 @@ func TestDiscoverySearchFailure(t *testing.T) {
 		body   string
 	}{
 		{"malformed", 200, `{"items":[`},
+		{"partial", 200, `{"incomplete_results":true,"items":[` + hit(99, "ignored", "Unavailable", "") + `]}`},
 		{"transient", 503, results(hit(99, "ignored", "Unavailable", ""))},
 	} {
 		t.Run(test.name, func(t *testing.T) {

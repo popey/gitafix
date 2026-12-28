@@ -5,6 +5,7 @@ package issues
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -169,7 +170,9 @@ func Refresh(ctx context.Context, p Provider, cached Cached) (bool, error) {
 		return false, err
 	}
 	card := cached.Card
-	edited := card != nil && (card.Language != language || card.Title != item.Title || card.Description != item.Body)
+	edited := card != nil && (card.Language != language || card.Title != item.Title || card.Description != item.Body ||
+		(item.Tags != nil && !slices.Equal(card.Tags, item.Tags)) ||
+		(item.Comments != nil && (card.CommentCount == nil || *card.CommentCount != *item.Comments)))
 	return !written || item.State != Open || cached.Reference != item.Reference || edited, nil
 }
 

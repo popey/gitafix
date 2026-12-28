@@ -12,7 +12,6 @@ import (
 	"sync"
 	"time"
 
-	"gitafix/database"
 	"gitafix/issues"
 	"gitafix/models"
 	"gitafix/sources"
@@ -50,6 +49,14 @@ func throttle(resp *http.Response) error {
 	}
 	validationPause.Unlock()
 	return ErrRateLimited
+}
+
+func decodeResponse(body io.Reader, result any) error {
+	d := json.NewDecoder(body)
+	if d.Decode(result) != nil || d.Decode(new(any)) != io.EOF {
+		return issues.ErrIncomplete
+	}
+	return nil
 }
 
 func fetchStatus(ctx context.Context, client *sources.Client, path string, result any) (missing bool, err error) {
@@ -92,7 +99,7 @@ func fetchStatus(ctx context.Context, client *sources.Client, path string, resul
 		// A permission error for this token cannot establish public availability.
 		return false, fmt.Errorf("GitHub denied access to this resource")
 	case 200:
-		return false, json.NewDecoder(resp.Body).Decode(result)
+		return false, decodeResponse(resp.Body, result)
 	default:
 		return false, fmt.Errorf("GitHub API status %d", resp.StatusCode)
 	}
@@ -133,7 +140,7 @@ func (p provider) Lookup(ctx context.Context, ref issues.Reference) (issues.Issu
 			unavailable.State = issues.ProjectUnavailable
 			return unavailable, nil
 		}
-		if !repo.public(ref.Project.Name) {
+		if _, ok := repo.project(ref.Project.Name); !repo.public(ref.Project.Name) || !ok {
 			return issues.Issue{}, issues.ErrIncomplete
 		}
 		return unavailable, nil
@@ -153,12 +160,7 @@ func (p provider) Lookup(ctx context.Context, ref issues.Reference) (issues.Issu
 		Reference: ref, GitHubID: &hit.ID, Title: hit.Title, Body: hit.Body, State: hit.State, ClosedAt: hit.ClosedAt, Comments: hit.Comments,
 	}
 	item.URL, item.LookupKey = hit.URL, canonical[2]
-	if hit.Labels != nil {
-		item.Tags = make([]string, len(hit.Labels))
-		for n, label := range hit.Labels {
-			item.Tags[n] = label.Name
-		}
-	}
+	item.Tags = tagNames(hit.Labels)
 	if p.client.Authenticated() || canonical[1] != ref.Project.Name || !native(ref.Project) {
 		var target RepoInfo
 		gone, err := fetchStatus(ctx, p.client, canonical[1], &target)
@@ -185,13 +187,7 @@ func RecheckURL(url string) error {
 	if githubClient == nil {
 		return sources.ErrDisabled
 	}
-	var i issues.Cached
-	err := database.DB.QueryRow("SELECT "+issues.CachedColumns+" FROM issues WHERE "+githubSource+" AND url=? AND state='open'", url).Scan(i.Dest()...)
-	if err != nil {
-		return err
-	}
-	_, err = issues.Refresh(context.Background(), provider{client: githubClient}, i)
-	return err
+	return issues.RecheckURL(context.Background(), provider{client: githubClient}, url)
 }
 
 // Only production workers enable opportunistic checks. Serialize them and

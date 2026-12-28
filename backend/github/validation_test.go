@@ -26,6 +26,7 @@ func TestRevalidate(t *testing.T) {
 		fail                 bool
 	}{
 		{"blocked repo", 403, 403, `{"message":"Repository access blocked"}`, "unavailable", "unavailable", false},
+		{"missing credentials", 401, 0, "", "open", "open", true},
 		{"permission denied", 403, 0, `{"message":"Resource not accessible by personal access token"}`, "open", "open", true},
 		{"secondary limit", 403, 0, `{"message":"You have exceeded a secondary rate limit"}`, "open", "open", true},
 		{"removed repo", 404, 404, "", "unavailable", "unavailable", false},
@@ -33,6 +34,9 @@ func TestRevalidate(t *testing.T) {
 		{"temporary failure", 502, 0, "", "open", "open", true},
 		{"quota", 429, 0, "", "open", "open", true},
 		{"repo check inconclusive", 404, 503, "", "open", "open", true},
+		{"invalid state", 200, 0, `{"id":1,"title":"test","state":"unknown","html_url":"https://github.com/example/demo/issues/12"}`, "open", "open", true},
+		{"missing close time", 200, 0, `{"id":1,"title":"test","state":"closed","html_url":"https://github.com/example/demo/issues/12"}`, "open", "open", true},
+		{"truncated", 200, 0, `{"id":1,"title":"test","state":"open","html_url":"https://github.com/example/demo/issues/12"}{`, "open", "open", true},
 		{"incomplete", 200, 0, "{}", "open", "open", true},
 		{"closed", 200, 200, `{"id":1,"title":"test","state":"closed","html_url":"https://github.com/example/demo/issues/12","closed_at":"2026-01-01T00:00:00Z"}`, "closed", "open", false},
 		{"reused path", 200, 0, `{"id":123,"state":"open","html_url":"https://github.com/example/demo/issues/12"}`, "unavailable", "open", false},

@@ -12,6 +12,7 @@ import (
 
 	"gitafix/database"
 	"gitafix/issues"
+	"gitafix/models"
 )
 
 // This adapter has only in-memory data. Its opaque upstream IDs, nested
@@ -332,5 +333,35 @@ func TestDelayedProjectLookupProtectsNewerSiblings(t *testing.T) {
 				t.Errorf("issue %d: state %s, want %s", n+1, item.State, want)
 			}
 		}
+	})
+}
+
+func TestRefreshCardMetadata(t *testing.T) {
+	discoveryTest(t, func(t *testing.T) {
+		p := &offlineProvider{item: offlineIssue(1)}
+		if _, err := issues.Import(t.Context(), p, 1); err != nil {
+			t.Fatal(err)
+		}
+		item := p.item
+		c := readSnapshot(t, p.Source(), item.ExternalID)
+		card := models.Issue{
+			ID: c.ID, Platform: c.Platform, Host: c.Host, ExternalID: c.ExternalID, URL: c.URL,
+			ProjectID: c.Project.ID, NamespaceID: c.Project.NamespaceID,
+			Language: "TypeScript", Title: item.Title, Description: item.Body, Tags: item.Tags, CommentCount: item.Comments,
+		}
+		check := func(want bool) {
+			t.Helper()
+			if changed, err := issues.RefreshCard(t.Context(), p, &card); err != nil || changed != want {
+				t.Fatalf("feed should rerun = %t, want %t, err %v", changed, want, err)
+			}
+		}
+		check(false)
+		p.item.Tags = []string{}
+		check(true)
+		card.Tags = p.item.Tags
+		p.item.Comments = new(0)
+		check(true)
+		card.CommentCount = p.item.Comments
+		check(false)
 	})
 }
