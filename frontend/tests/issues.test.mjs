@@ -217,3 +217,13 @@ test('favourites and profile removals carry identity without submitting row meta
     assert.deepEqual(get(list), []);
   }
 });
+
+test('only provisional GitHub targets follow a newly learned ID by path', () => {
+  const current = { platform: 'github', host: 'github.com', item_type: 'repo',
+    target_id: '77', item_name: 'Team/Demo' };
+  const pending = { ...current, target_id: 'path:team/demo' };
+  assert.equal(hasTarget([current], pending), true);
+  assert.equal(hasTarget([pending], current), true);
+  assert.equal(hasTarget([current], { ...current, target_id: '78' }), false);
+  assert.equal(hasTarget([{ ...current, host: 'other.test' }], { ...pending, host: 'other.test' }), false);
+});

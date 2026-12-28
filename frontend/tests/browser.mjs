@@ -38,6 +38,7 @@ async function checkSourceActions(page) {
   await page.locator('.card').filter({ hasText: 'Nested project' }).waitFor();
   await page.keyboard.press('ArrowUp');
   assert.equal(await page.locator('.modal .org-name').innerText(), 'org/sub');
+  assert.equal(await page.locator('.modal .source-host').innerText(), 'gitlab.com');
   await page.locator('.header-actions > .header-action-btn').click();
   await page.locator('.header-actions > .active').waitFor();
   await page.locator('.menu-container > button').click();

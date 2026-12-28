@@ -177,3 +177,23 @@ func TestSourceScopedPartition(t *testing.T) {
 		t.Fatalf("got %v, want all four sources first", res)
 	}
 }
+
+func TestPendingGitHubActionsSurvivePromotion(t *testing.T) {
+	h, a, _ := sharedIssues(t)
+	const project = `{"platform":"github","host":"github.com","item_type":"repo","target_id":"path:sample/one"}`
+	const owner = `{"platform":"github","host":"github.com","item_type":"org","target_id":"path:sample"}`
+	call(t, h, a.cookie, "POST", "favorites", project, 200)
+	if _, err := database.DB.Exec(`UPDATE issues SET project_id='77' WHERE id=1;
+		UPDATE issues SET namespace_id='8' WHERE namespace='sample'`); err != nil {
+		t.Fatal(err)
+	}
+	call(t, h, a.cookie, "DELETE", "favorites", project, 200)
+	if got := decodeResponse[map[string][]any](t, call(t, h, a.cookie, "GET", "favorites", "", 200)); len(got["favorites"]) != 0 {
+		t.Fatalf("favourite survived removal: %v", got)
+	}
+	call(t, h, a.cookie, "POST", "blocks", owner, 200)
+	got := decodeResponse[models.IssuesResponse](t, call(t, h, a.cookie, "GET", "issues", "", 200))
+	if len(got.Issues) != 1 || got.Issues[0].ID != 3 {
+		t.Fatalf("unexpected feed: %v", got)
+	}
+}

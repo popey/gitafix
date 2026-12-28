@@ -2,7 +2,7 @@
   import { createEventDispatcher } from 'svelte';
   import { renderMarkdown } from '../markdown.js';
   import { t } from '../i18n/index.js';
-  import { favorites, blocks, issueTarget, hasTarget } from '../stores/favorites.js';
+  import { favorites, blocks, issueTarget, hasTarget, targetLabel } from '../stores/favorites.js';
   import { flagIssue } from '../api/client.js';
 
   export let issue;
@@ -265,7 +265,10 @@
       <div class="modal-header">
         <div class="header-left">
           <div class="header-top">
-            <div class="repo-info" title={issue.repo}>
+            {#if repo && repo.host !== 'github.com'}
+              <span class="source-host">{repo.host}</span>
+            {/if}
+            <div class="repo-info" title={repo ? targetLabel(repo) : issue.repo}>
               {#if prefix}
                 <span class="org-name">{prefix}</span>
                 <span class="repo-separator">/</span>
@@ -515,8 +518,13 @@
     gap: 8px;
   }
 
-  .repo-info {
+  .source-host {
+    color: var(--text-secondary);
+    font-size: 13px;
     overflow-wrap: anywhere;
+  }
+
+  .repo-info {
     display: flex;
     align-items: baseline;
     gap: 2px;
@@ -527,6 +535,13 @@
     font-size: 14px;
     line-height: 1.4;
     margin: 0;
+  }
+
+  .org-name, .repo-name {
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
   }
 
   .org-name {

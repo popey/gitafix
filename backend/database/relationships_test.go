@@ -37,6 +37,9 @@ func TestMigrateSourceRelationships(t *testing.T) {
 				t.Fatalf("%s: got %v, want %v and sequence >= 100", table, got, want)
 			}
 		}
+		if _, err := db.Exec(`UPDATE user_blocks SET target_id='' WHERE id=61`); err == nil {
+			t.Fatal("allowed an empty target ID")
+		}
 		_, err = db.Exec(`INSERT OR IGNORE INTO user_favorites(user_id,item_type,item_name) VALUES('alice','repo','sample/DOCS');
 			INSERT OR IGNORE INTO user_blocks(user_id,item_type,item_name) VALUES('alice','org','Other');
 			INSERT OR IGNORE INTO user_known_repos(user_id,repo_full_name,relationship) VALUES('alice','Sample/docs','starred')`)

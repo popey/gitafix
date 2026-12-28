@@ -129,6 +129,11 @@ func migrateRelationshipTable(tx *sql.Tx, table string) error {
 			UPDATE ` + table + ` SET target_id=` + strings.ReplaceAll(target, ":name", "NEW."+name) + ` WHERE id=NEW.id;
 			-- An outer INSERT OR IGNORE may suppress that UPDATE on a duplicate.
 			DELETE FROM ` + table + ` WHERE id=NEW.id AND target_id='';
+		END;
+		CREATE TRIGGER ` + table + `_require_target BEFORE UPDATE OF target_id ON ` + table + `
+		WHEN NEW.target_id=''
+		BEGIN
+			SELECT RAISE(ABORT,'missing relationship target');
 		END;`)
 	if err == nil && table == "user_known_repos" {
 		_, err = tx.Exec(`CREATE INDEX idx_user_known_repos_repo ON user_known_repos(repo_full_name)`)

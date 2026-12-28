@@ -104,14 +104,23 @@ func (list relationshipList) Change(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "Incomplete target", 400)
 			return
 		}
-		args = append(args, sql.Named("platform", t.Platform), sql.Named("host", t.Host), sql.Named("target", t.TargetID))
+		args = append(args, sql.Named("platform", t.Platform), sql.Named("host", t.Host))
+		targetID := ":target"
+		// GitHub metadata may have arrived while this card was on screen.
+		// Only provisional GitHub keys can resolve by path.
+		if name, ok := strings.CutPrefix(t.TargetID, "path:"); ok && t.Platform == "github" && t.Host == "github.com" {
+			targetID = legacyKey
+			args = append(args, sql.Named("name", name))
+		} else {
+			args = append(args, sql.Named("target", t.TargetID))
+		}
 		if r.Method == http.MethodDelete {
-			query = remove + `AND platform=:platform AND host=:host AND target_id=:target`
+			query = remove + `AND platform=:platform AND host=:host AND target_id=` + targetID
 		} else {
 			// Use the catalogue's display name, including long nested paths.
 			// Do not trust a client-supplied name or manufacture an owner.
 			query = insert + `SELECT :user,:kind,platform,host,` + key + `,` + path + `
-				FROM issues WHERE platform=:platform AND host=:host AND ` + key + `=:target AND ` + path + `<>''
+				FROM issues WHERE platform=:platform AND host=:host AND ` + key + `=` + targetID + ` AND ` + path + `<>''
 				ORDER BY COALESCE(last_checked_at,fetched_at) DESC,id DESC LIMIT 1
 				ON CONFLICT DO UPDATE SET item_name=excluded.item_name`
 		}

@@ -13,9 +13,16 @@ export function issueTarget(issue, item_type) {
 }
 
 export function hasTarget(items, target) {
-  return !!target && items.some(item =>
-    item.platform === target.platform && item.host === target.host &&
-    item.item_type === target.item_type && item.target_id === target.target_id);
+  return !!target && items.some(item => {
+    if (item.platform !== target.platform || item.host !== target.host || item.item_type !== target.item_type) {
+      return false;
+    }
+    if (item.target_id === target.target_id) return true;
+    // A refresh can replace a provisional GitHub key while a card is open.
+    return target.platform === 'github' && target.host === 'github.com' &&
+      (item.target_id === `path:${target.item_name.toLowerCase()}` ||
+       target.target_id === `path:${item.item_name.toLowerCase()}`);
+  });
 }
 
 export function targetLabel(item) {
