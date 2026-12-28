@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -223,8 +224,10 @@ func fetchContributedRepos(client *sources.Client, username string) ([]string, e
 // storeKnownRepo stores a known repo relationship in the database
 func storeKnownRepo(userID string, repoFullName, relationship string) error {
 	_, err := database.DB.Exec(
-		`INSERT OR IGNORE INTO user_known_repos (user_id, repo_full_name, relationship) VALUES (?, ?, ?)`,
-		userID, repoFullName, relationship,
+		`INSERT INTO user_known_repos (user_id,repo_full_name,relationship,platform,host,target_id)
+		 VALUES (:user,:name,:relationship,'github','github.com',`+database.GitHubProjectTarget+`)
+		 ON CONFLICT DO UPDATE SET repo_full_name=excluded.repo_full_name`,
+		sql.Named("user", userID), sql.Named("name", repoFullName), sql.Named("relationship", relationship),
 	)
 	return err
 }
@@ -232,7 +235,8 @@ func storeKnownRepo(userID string, repoFullName, relationship string) error {
 // GetUserKnownRepos returns all repos a user knows about
 func GetUserKnownRepos(userID string) ([]string, error) {
 	rows, err := database.DB.Query(
-		`SELECT DISTINCT repo_full_name FROM user_known_repos WHERE user_id = ?`,
+		`SELECT DISTINCT repo_full_name COLLATE NOCASE FROM user_known_repos
+		 WHERE user_id=? AND platform='github' AND host='github.com'`,
 		userID,
 	)
 	if err != nil {
@@ -256,10 +260,11 @@ func GetUserKnownRepos(userID string) ([]string, error) {
 // We exclude "owned" repos since users don't need to "discover" their own issues
 func GetUserKnownReposForIssueFetch(userID string) ([]string, error) {
 	rows, err := database.DB.Query(
-		`SELECT repo_full_name COLLATE NOCASE FROM user_known_repos WHERE user_id = ?
-		 EXCEPT
-		 SELECT repo_full_name FROM user_known_repos WHERE user_id = ? AND relationship = ?`,
-		userID, userID, RelationshipOwned,
+		`SELECT DISTINCT k.repo_full_name COLLATE NOCASE FROM user_known_repos k
+		 WHERE k.user_id=? AND k.platform='github' AND k.host='github.com'
+		 AND NOT EXISTS (SELECT 1 FROM user_known_repos own WHERE own.user_id=k.user_id
+			AND own.platform=k.platform AND own.host=k.host AND own.target_id=k.target_id AND own.relationship=?)`,
+		userID, RelationshipOwned,
 	)
 	if err != nil {
 		return nil, err

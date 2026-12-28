@@ -711,7 +711,7 @@ func TestDiversifyIssues(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var issues []models.Issue
 			for i, repo := range tc.repos {
-				issues = append(issues, models.Issue{ID: int64(i + 1), Repo: string(repo)})
+				issues = append(issues, models.Issue{ID: int64(i + 1), ProjectID: string(repo), Repo: string(repo)})
 			}
 			var ids []int64
 			for _, issue := range diversifyIssues(issues, tc.limit) {
