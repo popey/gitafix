@@ -228,6 +228,7 @@ func TestDiscoverySearchFailure(t *testing.T) {
 		{"missing items", 200, `{"incomplete_results":true}`},
 		{"malformed items", 200, `{"items":{}}`},
 		{"missing credentials", 401, results(hit(99, "ignored", "Unavailable", ""))},
+		{"permission denied", 403, `{"message":"Resource not accessible by personal access token"}`},
 		{"transient", 503, results(hit(99, "ignored", "Unavailable", ""))},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -416,6 +417,31 @@ func TestKnownRepositorySearchFailure(t *testing.T) {
 				var title string
 				if err := database.DB.QueryRow("SELECT title FROM issues WHERE github_id=42 AND last_checked_at IS NULL").Scan(&title); err != nil || title != "Kept" {
 					t.Fatalf("remaining search result %q, err %v", title, err)
+				}
+			})
+		})
+	}
+}
+
+func TestSecondaryLimitStopsBothLabelSearches(t *testing.T) {
+	for _, message := range []string{"You have exceeded a secondary rate limit.", "Abuse detection mechanism triggered."} {
+		t.Run(message, func(t *testing.T) {
+			discoveryTest(t, func(t *testing.T) {
+				// A secondary limit can apply while the primary quota is healthy.
+				header := http.Header{}
+				header.Set("X-RateLimit-Remaining", "28")
+				requests := 0
+				client := testClient(t, "", func(*http.Request) (*http.Response, error) {
+					requests++
+					body := strings.NewReader(fmt.Sprintf(`{"message":%q}`, message))
+					return &http.Response{StatusCode: http.StatusForbidden, Header: header, Body: io.NopCloser(body)}, nil
+				})
+				if err := fetchIssuesForLanguages(t.Context(), client, []string{"Go", "Rust"}); !errors.Is(err, ErrRateLimited) || requests != 1 {
+					t.Errorf("language search: %d requests, error %v", requests, err)
+				}
+				requests = 0
+				if _, err := fetchRepoGoodFirstIssues(t.Context(), client, "example/demo", 20); !errors.Is(err, ErrRateLimited) || requests != 1 {
+					t.Errorf("known repository search: %d requests, error %v", requests, err)
 				}
 			})
 		})

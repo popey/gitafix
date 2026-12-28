@@ -255,6 +255,15 @@ func fetchRepoGoodFirstIssues(ctx context.Context, client *sources.Client, repo 
 	return hits, nil
 }
 
+// Only a confirmed limit should stop a search for the other label.
+func searchRateLimited(resp *http.Response) bool {
+	if resp.StatusCode == http.StatusForbidden {
+		_, err := forbiddenReason(resp)
+		return err == ErrRateLimited
+	}
+	return resp.StatusCode == http.StatusTooManyRequests
+}
+
 func searchPage(ctx context.Context, client *sources.Client, searchURL string) ([]SearchIssue, error) {
 	resp, err := request(ctx, client, searchURL)
 	if err != nil {
@@ -265,8 +274,7 @@ func searchPage(ctx context.Context, client *sources.Client, searchURL string) (
 	// Track search API rate limit
 	updateRateLimit(resp, "search")
 
-	if resp.StatusCode == http.StatusTooManyRequests || (resp.StatusCode == http.StatusForbidden &&
-		(resp.Header.Get("Retry-After") != "" || resp.Header.Get("X-RateLimit-Remaining") == "0")) {
+	if searchRateLimited(resp) {
 		return nil, ErrRateLimited
 	}
 	if resp.StatusCode != 200 {

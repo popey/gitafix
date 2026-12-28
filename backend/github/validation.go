@@ -59,6 +59,25 @@ func decodeResponse(body io.Reader, result any) error {
 	return nil
 }
 
+// GitHub also reports secondary limits in a 403 body while the primary
+// quota has requests left. Never log the upstream message.
+func forbiddenReason(resp *http.Response) (string, error) {
+	if resp.Header.Get("Retry-After") != "" || resp.Header.Get("X-RateLimit-Remaining") == "0" {
+		return "", ErrRateLimited
+	}
+	var response struct {
+		Message string `json:"message"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 8192)).Decode(&response); err != nil {
+		return "", err
+	}
+	msg := strings.ToLower(response.Message)
+	if strings.Contains(msg, "rate limit") || strings.Contains(msg, "abuse detection") {
+		return "", ErrRateLimited
+	}
+	return msg, nil
+}
+
 func fetchStatus(ctx context.Context, client *sources.Client, path string, result any) (missing bool, err error) {
 	validationPause.Lock()
 	paused := time.Now().Before(validationPause.until)
@@ -80,17 +99,8 @@ func fetchStatus(ctx context.Context, client *sources.Client, path string, resul
 	case 429:
 		return false, throttle(resp)
 	case 403:
-		if resp.Header.Get("Retry-After") != "" || resp.Header.Get("X-RateLimit-Remaining") == "0" {
-			return false, throttle(resp)
-		}
-		var response struct {
-			Message string `json:"message"`
-		}
-		if err := json.NewDecoder(io.LimitReader(resp.Body, 8192)).Decode(&response); err != nil {
-			return false, throttle(resp)
-		}
-		msg := strings.ToLower(response.Message)
-		if strings.Contains(msg, "rate limit") || strings.Contains(msg, "abuse detection") {
+		msg, err := forbiddenReason(resp)
+		if err != nil {
 			return false, throttle(resp)
 		}
 		if strings.Contains(msg, "repository access blocked") {

@@ -233,8 +233,7 @@ func fetchContributedRepos(client *sources.Client, username string) ([]string, e
 	if !client.Authenticated() {
 		updateRateLimit(resp, "search")
 	}
-	limited := resp.Header.Get("X-RateLimit-Remaining") == "0" || resp.Header.Get("Retry-After") != ""
-	if resp.StatusCode == http.StatusTooManyRequests || (resp.StatusCode == http.StatusForbidden && limited) {
+	if searchRateLimited(resp) {
 		return nil, pauseActivity(resp.Header)
 	}
 

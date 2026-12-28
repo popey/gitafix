@@ -209,6 +209,7 @@ func TestAnonymousPRSearchBackoff(t *testing.T) {
 		{"primary", 403, "example", "", 90 * time.Second, 90 * time.Second},
 		{"stale reset", 403, "example", "", -time.Second, time.Minute},
 		{"secondary", 403, "example", "30", 0, 30 * time.Second},
+		{"secondary without retry header", 403, "example", "", 0, time.Minute},
 		{"throttled", 429, "example", "120", 0, 2 * time.Minute},
 		{"anonymous only", 429, "", "", 0, time.Minute},
 		{"bounded", 429, "example", "9223372036854775807", 0, time.Hour},
@@ -245,6 +246,10 @@ func TestAnonymousPRSearchBackoff(t *testing.T) {
 						body = `{"items":[]}`
 						if time.Now().Before(until) {
 							status = tc.status
+							if status == http.StatusForbidden && tc.retryAfter == "" && tc.reset == 0 {
+								header.Set("X-RateLimit-Remaining", "8")
+								body = `{"message":"You have exceeded a secondary rate limit."}`
+							}
 							header.Set("X-RateLimit-Limit", "10")
 							if tc.retryAfter != "" {
 								header.Set("Retry-After", tc.retryAfter)
