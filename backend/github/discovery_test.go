@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"gitafix/database"
+	"gitafix/sources"
 )
 
 // Run the real pacing timers on a virtual clock. Each run owns its SQLite
@@ -45,16 +46,30 @@ type discoveryReply struct {
 	header http.Header
 }
 
+func testClient(t *testing.T, token string, transport transportFunc) *sources.Client {
+	t.Helper()
+	clients, err := sources.Load(func(name string) string {
+		if name == "GITHUB_TOKEN" {
+			return token
+		}
+		return ""
+	}, transport)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return clients["github"]
+}
+
 // An ordered script makes extra requests (including duplicate metadata
 // lookups) fail even when the caller treats an upstream error as recoverable.
-func discoveryClient(t *testing.T, replies ...discoveryReply) *http.Client {
+func discoveryClient(t *testing.T, replies ...discoveryReply) *sources.Client {
 	t.Helper()
 	t.Cleanup(func() {
 		if !t.Failed() && len(replies) > 0 {
 			t.Errorf("missing request for %s", replies[0].target)
 		}
 	})
-	return &http.Client{Transport: transportFunc(func(r *http.Request) (*http.Response, error) {
+	return testClient(t, "", func(r *http.Request) (*http.Response, error) {
 		if r.Method != "GET" || r.URL.Scheme != "https" || r.URL.Host != "api.github.com" || r.Header.Get("Authorization") != "" {
 			t.Fatal("expected unauthenticated HTTPS GET to api.github.com")
 		}
@@ -74,7 +89,7 @@ func discoveryClient(t *testing.T, replies ...discoveryReply) *http.Client {
 			reply.status = http.StatusOK
 		}
 		return &http.Response{StatusCode: reply.status, Header: reply.header, Body: io.NopCloser(strings.NewReader(reply.body))}, nil
-	})}
+	})
 }
 
 func searchTarget(language, label string, limit int) string {
@@ -117,7 +132,7 @@ func TestDiscoveryRefresh(t *testing.T) {
 		)
 		fetch := func() {
 			t.Helper()
-			if err := fetchIssuesForLanguages(t.Context(), client, "", []string{"C++"}); err != nil {
+			if err := fetchIssuesForLanguages(t.Context(), client, []string{"C++"}); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -188,7 +203,7 @@ func TestDiscoveryRepositoryFilters(t *testing.T) {
 		}
 		script[0].body = results(hits...)
 		script = append(script, discoveryReply{target: searchTarget("Go", "help wanted", 20), body: results()})
-		if err := fetchIssuesForLanguages(t.Context(), discoveryClient(t, script...), "", []string{"Go"}); err != nil {
+		if err := fetchIssuesForLanguages(t.Context(), discoveryClient(t, script...), []string{"Go"}); err != nil {
 			t.Fatal(err)
 		}
 		var count int
@@ -215,7 +230,7 @@ func TestDiscoverySearchFailure(t *testing.T) {
 					discoveryReply{target: searchTarget("Go", "help wanted", 20), body: results()},
 				)
 				start := time.Now()
-				if err := fetchIssuesForLanguages(t.Context(), client, "", []string{"C#", "Go"}); err != nil {
+				if err := fetchIssuesForLanguages(t.Context(), client, []string{"C#", "Go"}); err != nil {
 					t.Fatal(err)
 				}
 				// Both the failed C# search and the successful Go search incur a delay.
@@ -251,7 +266,7 @@ func TestDiscoveryQuota(t *testing.T) {
 					script = append(script, discoveryReply{target: "/repos/example/demo", body: `{"visibility":"public","id":103,"owner":{"id":8}}`})
 				}
 				script[len(script)-1].header = exhausted
-				err := fetchIssuesForLanguages(t.Context(), discoveryClient(t, script...), "", []string{"Go"})
+				err := fetchIssuesForLanguages(t.Context(), discoveryClient(t, script...), []string{"Go"})
 				if !errors.Is(err, ErrRateLimited) {
 					t.Fatalf("expected quota pause, got %v", err)
 				}
@@ -278,7 +293,7 @@ func TestDiscoveryCanceledBeforeSearch(t *testing.T) {
 	discoveryTest(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
-		if err := fetchIssuesForLanguages(ctx, discoveryClient(t), "", []string{"Go"}); !errors.Is(err, context.Canceled) {
+		if err := fetchIssuesForLanguages(ctx, discoveryClient(t), []string{"Go"}); !errors.Is(err, context.Canceled) {
 			t.Fatalf("expected cancellation before the first request, got %v", err)
 		}
 	})
@@ -293,7 +308,7 @@ func TestDiscoveryCancellation(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 		defer cancel()
 		start := time.Now()
-		err := fetchIssuesForLanguages(ctx, client, "", []string{"Go", "Rust"})
+		err := fetchIssuesForLanguages(ctx, client, []string{"Go", "Rust"})
 		if !errors.Is(err, context.DeadlineExceeded) || time.Since(start) != time.Second {
 			t.Fatalf("expected cancellation during language delay, got %v after %v", err, time.Since(start))
 		}
@@ -304,7 +319,7 @@ func TestDiscoveryCancelDuringRequest(t *testing.T) {
 	discoveryTest(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		client := &http.Client{Transport: transportFunc(func(r *http.Request) (*http.Response, error) {
+		client := testClient(t, "", func(r *http.Request) (*http.Response, error) {
 			if ctx.Err() != nil || r.URL.Path != "/search/issues" {
 				t.Fatalf("unexpected request for %s", r.URL.Path)
 			}
@@ -313,8 +328,8 @@ func TestDiscoveryCancelDuringRequest(t *testing.T) {
 				t.Fatal("cancellation did not reach the search request")
 			}
 			return nil, r.Context().Err()
-		})}
-		if err := fetchIssuesForLanguages(ctx, client, "", []string{"Go", "Rust"}); !errors.Is(err, context.Canceled) {
+		})
+		if err := fetchIssuesForLanguages(ctx, client, []string{"Go", "Rust"}); !errors.Is(err, context.Canceled) {
 			t.Fatalf("expected cancellation, got %v", err)
 		}
 	})

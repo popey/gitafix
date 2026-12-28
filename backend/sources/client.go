@@ -1,0 +1,215 @@
+package sources
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"maps"
+	"net/http"
+	"net/url"
+	"path"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+	"unicode"
+)
+
+var (
+	ErrDisabled    = errors.New("issue source disabled")
+	ErrDestination = errors.New("untrusted source destination")
+	ErrBudget      = errors.New("source request budget exhausted")
+	errRequest     = errors.New("source request failed")
+)
+
+// The transport and its credentials stay private. A missing client means a
+// disabled source, even when its token is present in the process environment.
+type Client struct {
+	settings  settings
+	http      http.Client
+	anonymous http.RoundTripper
+}
+
+func (c *Client) Authenticated() bool             { return c != nil && c.anonymous != nil }
+func (c *Client) Seeds() []Seed                   { return slices.Clone(c.settings.Seeds) }
+func (c *Client) LabelAliases() map[string]string { return maps.Clone(c.settings.LabelAliases) }
+
+func ValidAPIURL(platform, raw string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && validAPI(platform, u)
+}
+
+func validAPI(platform string, u *url.URL) bool {
+	service, ok := services[platform]
+	if !ok || !validURL(u) || u.Host != service.apiHost {
+		return false
+	}
+	if platform == "sourcehut" {
+		return u.Path == service.apiPath && u.RawQuery == ""
+	}
+	if !strings.HasPrefix(u.Path, service.apiPath) && !(platform == "launchpad" && strings.HasPrefix(u.Path, "/1.0/")) {
+		return false
+	}
+	query, err := url.ParseQuery(u.RawQuery)
+	if err != nil {
+		return false
+	}
+	for name := range query {
+		switch strings.ToLower(name) {
+		case "token", "access_token", "private_token", "oauth_token", "sudo":
+			return false
+		}
+	}
+	return true
+}
+
+func ValidWebURL(platform, raw string) bool {
+	service, ok := services[platform]
+	u, err := url.Parse(raw)
+	if !ok || err != nil || !validURL(u) || u.RawQuery != "" || u.ForceQuery {
+		return false
+	}
+	if platform == "launchpad" && u.Host == "bugs.launchpad.net" {
+		return true
+	}
+	return u.Host == service.host && (u.Host != service.apiHost || !strings.HasPrefix(u.Path, service.apiPath))
+}
+
+func validURL(u *url.URL) bool {
+	return u.Scheme == "https" && u.User == nil && u.Opaque == "" && u.Fragment == "" && u.RawPath == "" &&
+		strings.HasPrefix(u.Path, "/") && path.Clean(u.Path) == u.Path &&
+		!strings.ContainsAny(u.Path, "\\%?#") && strings.IndexFunc(u.Path, unicode.IsControl) < 0
+}
+
+// Each service has a rolling one-minute budget shared by all callers.
+// Keep exactly the last N request times, including redirects.
+type budget struct {
+	mu    sync.Mutex
+	times []time.Time
+	next  int
+}
+
+func (b *budget) take() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	now := time.Now()
+	if now.Sub(b.times[b.next]) < time.Minute {
+		return false
+	}
+	b.times[b.next] = now
+	b.next = (b.next + 1) % len(b.times)
+	return true
+}
+
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func newClient(cfg settings, token string, limit int, timeout time.Duration, transport http.RoundTripper) *Client {
+	if transport == nil {
+		transport = http.DefaultTransport
+		if standard, ok := transport.(*http.Transport); ok {
+			transport = standard.Clone()
+		}
+	}
+	b := budget{times: make([]time.Time, limit)}
+	client := &Client{settings: cfg}
+	client.http = http.Client{
+		Timeout: timeout,
+		CheckRedirect: func(r *http.Request, via []*http.Request) error {
+			if len(via) > 5 || r.Method != via[0].Method || !validAPI(cfg.Platform, r.URL) {
+				return ErrDestination
+			}
+			return nil
+		},
+	}
+	withToken := func(token string) roundTrip {
+		return func(r *http.Request) (*http.Response, error) {
+			if !validAPI(cfg.Platform, r.URL) {
+				return nil, ErrDestination
+			}
+			if err := r.Context().Err(); err != nil {
+				return nil, err
+			}
+			if !b.take() {
+				return nil, ErrBudget
+			}
+			// Inject credentials only after checking the destination on every hop.
+			// The redirect machinery never sees a request containing the token.
+			if token == "" {
+				return transport.RoundTrip(r)
+			}
+			out := r.Clone(r.Context())
+			out.Header.Set("Authorization", services[cfg.Platform].tokenPrefix+token)
+			resp, err := transport.RoundTrip(out)
+			if resp != nil {
+				resp.Request = r
+			}
+			return resp, err
+		}
+	}
+	client.http.Transport = withToken(token)
+	if token != "" {
+		client.anonymous = withToken("")
+	}
+	return client
+}
+
+// Get also accepts absolute pagination links. SourceHut only accepts a JSON
+// GraphQL query via its single fixed endpoint.
+func (c *Client) Get(ctx context.Context, raw string) (*http.Response, error) {
+	if c == nil {
+		return nil, ErrDisabled
+	}
+	if c.settings.Platform == "sourcehut" {
+		return nil, ErrDestination
+	}
+	return c.do(ctx, http.MethodGet, raw, nil)
+}
+
+// GetAnonymous is for public endpoints whose results lack visibility
+// metadata. This shares the source's request budget and redirect policy.
+func (c *Client) GetAnonymous(ctx context.Context, raw string) (*http.Response, error) {
+	if !c.Authenticated() {
+		return c.Get(ctx, raw)
+	}
+	anon := *c
+	anon.http.Transport, anon.anonymous = c.anonymous, nil
+	return anon.Get(ctx, raw)
+}
+
+func (c *Client) Query(ctx context.Context, query []byte) (*http.Response, error) {
+	if c == nil {
+		return nil, ErrDisabled
+	}
+	if c.settings.Platform != "sourcehut" {
+		return nil, ErrDestination
+	}
+	return c.do(ctx, http.MethodPost, "https://todo.sr.ht/query", bytes.NewReader(query))
+}
+
+func (c *Client) do(ctx context.Context, method, raw string, body io.Reader) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, method, raw, body)
+	if err != nil {
+		return nil, ErrDestination
+	}
+	if c.settings.Platform == "github" {
+		req.Header.Set("Accept", "application/vnd.github+json")
+	}
+	if method == http.MethodPost {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := c.http.Do(req)
+	if err == nil {
+		return resp, nil
+	}
+	// net/http includes URLs (including redirect targets) in errors. Preserve
+	// useful cancellation and budget semantics without logging unsafe values.
+	for _, known := range []error{context.Canceled, context.DeadlineExceeded, ErrBudget, ErrDestination} {
+		if errors.Is(err, known) {
+			return nil, known
+		}
+	}
+	return nil, errRequest
+}

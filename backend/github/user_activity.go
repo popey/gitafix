@@ -7,11 +7,11 @@ import (
 	"log"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
 	"time"
 
 	"gitafix/database"
+	"gitafix/sources"
 )
 
 // Relationship types for user_known_repos
@@ -21,14 +21,6 @@ const (
 	RelationshipOwned       = "owned"
 	RelationshipContributed = "contributed" // PRs merged/opened
 )
-
-// StarredRepo represents a starred repository from GitHub API
-type StarredRepo struct {
-	Private  bool   `json:"private"`
-	FullName string `json:"full_name"`
-	Fork     bool   `json:"fork"`
-	Archived bool   `json:"archived"`
-}
 
 // PRSearchResult represents search results for PRs
 type PRSearchResult struct {
@@ -42,20 +34,25 @@ type PRSearchResult struct {
 
 // FetchUserActivity fetches all GitHub activity for a user and stores known repos
 func FetchUserActivity(userID string, username string) error {
+	if githubClient == nil {
+		return sources.ErrDisabled
+	}
 	if username == "" {
 		return fmt.Errorf("username is empty")
 	}
 
-	client := &http.Client{Timeout: 30 * time.Second}
-	token := os.Getenv("GITHUB_TOKEN")
+	client := githubClient
 
 	// 1. Fetch starred repos
-	starred, err := fetchStarredRepos(client, token, username)
+	starred, err := fetchStarredRepos(client, username)
+	if err == ErrRateLimited {
+		return err
+	}
 	if err != nil {
 		log.Println("Warning: Failed to fetch starred repos")
 	} else {
 		for _, repo := range starred {
-			if !repo.Private && !repo.Archived {
+			if repo.public(client) && !repo.Archived && repoNamePattern.MatchString(repo.FullName) {
 				if err := storeKnownRepo(userID, repo.FullName, RelationshipStarred); err != nil {
 					log.Printf("Warning: Failed to store starred repo %s: %v", repo.FullName, err)
 				}
@@ -64,12 +61,15 @@ func FetchUserActivity(userID string, username string) error {
 	}
 
 	// 2. Fetch user's own repos (to find forks)
-	userRepos, err := fetchUserOwnRepos(client, token, username)
+	userRepos, err := fetchUserOwnRepos(client, username)
+	if err == ErrRateLimited {
+		return err
+	}
 	if err != nil {
 		log.Println("Warning: Failed to fetch user repos")
 	} else {
 		for _, repo := range userRepos {
-			if repo.Private || repo.Archived {
+			if !repo.public(client) || repo.Archived || !repoNamePattern.MatchString(repo.FullName) {
 				continue
 			}
 			rel := RelationshipOwned
@@ -83,7 +83,10 @@ func FetchUserActivity(userID string, username string) error {
 	}
 
 	// 3. Fetch PRs the user has authored (last 2 years, including closed)
-	contributedRepos, err := fetchContributedRepos(client, token, username)
+	contributedRepos, err := fetchContributedRepos(client, username)
+	if err == ErrRateLimited {
+		return err
+	}
 	if err != nil {
 		log.Println("Warning: Failed to fetch contributed repos")
 	} else {
@@ -109,16 +112,10 @@ func FetchUserActivity(userID string, username string) error {
 }
 
 // fetchStarredRepos fetches repos starred by the user (up to 100)
-func fetchStarredRepos(client *http.Client, token, username string) ([]StarredRepo, error) {
+func fetchStarredRepos(client *sources.Client, username string) ([]GitHubRepo, error) {
 	apiURL := fmt.Sprintf("https://api.github.com/users/%s/starred?per_page=100", username)
 
-	req, _ := http.NewRequest("GET", apiURL, nil)
-	req.Header.Set("Accept", "application/vnd.github.v3+json")
-	if token != "" {
-		req.Header.Set("Authorization", "token "+token)
-	}
-
-	resp, err := client.Do(req)
+	resp, err := request(context.Background(), client, apiURL)
 	if err != nil {
 		return nil, err
 	}
@@ -133,7 +130,7 @@ func fetchStarredRepos(client *http.Client, token, username string) ([]StarredRe
 		return nil, fmt.Errorf("GitHub API returned status %d", resp.StatusCode)
 	}
 
-	var repos []StarredRepo
+	var repos []GitHubRepo
 	if err := json.NewDecoder(resp.Body).Decode(&repos); err != nil {
 		return nil, fmt.Errorf("failed to decode response: %w", err)
 	}
@@ -142,16 +139,10 @@ func fetchStarredRepos(client *http.Client, token, username string) ([]StarredRe
 }
 
 // fetchUserOwnRepos fetches repos owned by the user (up to 100)
-func fetchUserOwnRepos(client *http.Client, token, username string) ([]GitHubRepo, error) {
+func fetchUserOwnRepos(client *sources.Client, username string) ([]GitHubRepo, error) {
 	apiURL := fmt.Sprintf("https://api.github.com/users/%s/repos?per_page=100&sort=updated", username)
 
-	req, _ := http.NewRequest("GET", apiURL, nil)
-	req.Header.Set("Accept", "application/vnd.github.v3+json")
-	if token != "" {
-		req.Header.Set("Authorization", "token "+token)
-	}
-
-	resp, err := client.Do(req)
+	resp, err := request(context.Background(), client, apiURL)
 	if err != nil {
 		return nil, err
 	}
@@ -175,7 +166,7 @@ func fetchUserOwnRepos(client *http.Client, token, username string) ([]GitHubRep
 }
 
 // fetchContributedRepos finds repos where user has opened PRs (last 2 years, including closed)
-func fetchContributedRepos(client *http.Client, token, username string) ([]string, error) {
+func fetchContributedRepos(client *sources.Client, username string) ([]string, error) {
 	// Search for PRs authored by user in the last 2 years
 	// Include both open and closed/merged PRs
 	twoYearsAgo := time.Now().AddDate(-2, 0, 0).Format("2006-01-02")
@@ -183,19 +174,21 @@ func fetchContributedRepos(client *http.Client, token, username string) ([]strin
 
 	searchURL := fmt.Sprintf("https://api.github.com/search/issues?q=%s&per_page=100", url.QueryEscape(query))
 
-	req, _ := http.NewRequest("GET", searchURL, nil)
-	req.Header.Set("Accept", "application/vnd.github.v3+json")
-	if token != "" {
-		req.Header.Set("Authorization", "token "+token)
+	// PR search returns a repository URL without visibility metadata.
+	// Anonymous search avoids one extra lookup per distinct repository.
+	resp, err := client.GetAnonymous(context.Background(), searchURL)
+	if err == sources.ErrBudget {
+		return nil, ErrRateLimited
 	}
-
-	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
 	}
 	defer resp.Body.Close()
 
-	updateRateLimit(resp, "search")
+	// Do not replace the token's quota observation with the anonymous one.
+	if !client.Authenticated() {
+		updateRateLimit(resp, "search")
+	}
 
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("GitHub search API returned status %d", resp.StatusCode)
@@ -285,6 +278,9 @@ func GetUserKnownReposForIssueFetch(userID string) ([]string, error) {
 // FetchIssuesFromKnownRepos fetches "good first issue" labeled issues from user's known repos
 // Uses GetUserKnownReposForIssueFetch to exclude user's own repos
 func FetchIssuesFromKnownRepos(userID string) error {
+	if githubClient == nil {
+		return sources.ErrDisabled
+	}
 	repos, err := GetUserKnownReposForIssueFetch(userID)
 	if err != nil {
 		return fmt.Errorf("failed to get known repos: %w", err)
@@ -294,8 +290,7 @@ func FetchIssuesFromKnownRepos(userID string) error {
 		return nil
 	}
 
-	client := &http.Client{Timeout: 30 * time.Second}
-	token := os.Getenv("GITHUB_TOKEN")
+	client := githubClient
 
 	var totalIssues int
 	var requestCount int
@@ -308,8 +303,11 @@ func FetchIssuesFromKnownRepos(userID string) error {
 			time.Sleep(waitTime)
 		}
 
-		issues, err := fetchRepoGoodFirstIssues(client, token, repoName)
+		issues, err := fetchRepoGoodFirstIssues(client, repoName)
 		if err != nil {
+			if err == ErrRateLimited {
+				return err
+			}
 			// If we hit 403, wait for rate limit reset
 			if search := lastSearchRateLimit.Load(); strings.Contains(err.Error(), "403") && search != nil {
 				waitTime := time.Until(search.Reset) + time.Second
@@ -317,7 +315,7 @@ func FetchIssuesFromKnownRepos(userID string) error {
 					log.Printf("Search API rate limited, waiting %v before retry", waitTime)
 					time.Sleep(waitTime)
 					// Retry this repo
-					issues, err = fetchRepoGoodFirstIssues(client, token, repoName)
+					issues, err = fetchRepoGoodFirstIssues(client, repoName)
 					if err != nil {
 						log.Printf("Warning: Failed to fetch issues from %s after retry: %v", repoName, err)
 						continue
@@ -333,7 +331,7 @@ func FetchIssuesFromKnownRepos(userID string) error {
 		}
 
 		// Store using existing function pattern
-		stored := storeSearchResults(context.Background(), client, token, issues, "")
+		stored := storeSearchResults(context.Background(), client, issues, "")
 		totalIssues += stored
 
 		requestCount++
@@ -354,7 +352,7 @@ func FetchIssuesFromKnownRepos(userID string) error {
 // fetchRepoGoodFirstIssues fetches beginner-friendly labeled issues from a specific repo
 // Makes two queries: one for dash-style labels (good-first-issue) and one for space-style labels (good first issue)
 // GitHub Search API doesn't support OR syntax with parentheses, so we query separately and merge
-func fetchRepoGoodFirstIssues(client *http.Client, token, repoName string) ([]SearchIssue, error) {
+func fetchRepoGoodFirstIssues(client *sources.Client, repoName string) ([]SearchIssue, error) {
 	// Label styles to search for - GitHub repos use different conventions
 	// Style 1: dashes (good-first-issue, help-wanted)
 	// Style 2: spaces (good first issue, help wanted)
@@ -381,13 +379,10 @@ func fetchRepoGoodFirstIssues(client *http.Client, token, repoName string) ([]Se
 
 		searchURL := fmt.Sprintf("https://api.github.com/search/issues?q=%s&per_page=10", url.QueryEscape(query))
 
-		req, _ := http.NewRequest("GET", searchURL, nil)
-		req.Header.Set("Accept", "application/vnd.github.v3+json")
-		if token != "" {
-			req.Header.Set("Authorization", "token "+token)
+		resp, err := request(context.Background(), client, searchURL)
+		if err == ErrRateLimited {
+			return nil, err
 		}
-
-		resp, err := client.Do(req)
 		if err != nil {
 			continue // Try next label style
 		}

@@ -1,7 +1,6 @@
 package github
 
 import (
-	"net/http"
 	"net/url"
 	"slices"
 	"testing"
@@ -49,10 +48,9 @@ func TestShouldRefreshUserActivity(t *testing.T) {
 
 func scriptActivity(t *testing.T, replies ...discoveryReply) {
 	t.Helper()
-	t.Setenv("GITHUB_TOKEN", "")
-	old := http.DefaultTransport
-	t.Cleanup(func() { http.DefaultTransport = old })
-	http.DefaultTransport = discoveryClient(t, replies...).Transport
+	old := githubClient
+	t.Cleanup(func() { SetClient(old) })
+	SetClient(discoveryClient(t, replies...))
 }
 
 func TestFetchUserActivity(t *testing.T) {

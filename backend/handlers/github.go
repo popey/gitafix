@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"log"
@@ -42,7 +43,7 @@ func GetGitHubUserProfile(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Fetch fresh profile
-	result, err := github.FetchUserProfile(username)
+	result, err := github.FetchUserProfile(r.Context(), username)
 	if err != nil {
 		handleGitHubError(w, err)
 		return
@@ -61,7 +62,7 @@ func GetGitHubUserProfile(w http.ResponseWriter, r *http.Request) {
 
 // refreshProfile fetches and caches a fresh profile in the background
 func refreshProfile(username string) {
-	result, err := github.FetchUserProfile(username)
+	result, err := github.FetchUserProfile(context.Background(), username)
 	if err != nil {
 		log.Println("Background refresh failed")
 		return

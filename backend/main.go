@@ -16,6 +16,7 @@ import (
 	"gitafix/handlers"
 	appmiddleware "gitafix/middleware"
 	"gitafix/reports"
+	"gitafix/sources"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
@@ -27,6 +28,14 @@ func main() {
 	serveOnly := flag.Bool("serve-only", false, "Disable scheduled jobs and external issue fetching")
 	recheck := flag.String("recheck", "", "Revalidate a cached GitHub issue URL and exit")
 	flag.Parse()
+	clients, err := sources.Load(os.Getenv, nil)
+	if err != nil {
+		log.Fatal(err)
+	}
+	// Rehearsals must also suppress interactive profile and activity requests.
+	if !*serveOnly {
+		github.SetClient(clients["github"])
+	}
 	// Load configuration
 	configPath := os.Getenv("CONFIG_PATH")
 	if configPath == "" {
@@ -75,7 +84,7 @@ func main() {
 		return
 	}
 
-	if !*serveOnly {
+	if !*serveOnly && clients["github"] != nil {
 		// Seed issues in background if database is empty (non-blocking so server starts immediately)
 		go func() {
 			if err := handlers.SeedIssuesIfEmpty(); err != nil {
@@ -85,7 +94,8 @@ func main() {
 
 		// Start background issue validation worker (every 10 minutes)
 		github.StartWorkers(10*time.Minute, 6*time.Hour)
-
+	}
+	if !*serveOnly {
 		// Start hourly stats report generator
 		dataDir := filepath.Dir(dbPath)
 		reports.StartReportScheduler(dataDir)

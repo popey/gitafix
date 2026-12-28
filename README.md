@@ -144,6 +144,54 @@ A token is optional. For higher rate limits, export GITHUB_TOKEN for the
 Go process or copy .env.example to .env for Compose. Use an expiring
 read-only token limited to public data. Never grant private repository access.
 
+### Private issue source settings
+
+GitHub is the only active importer. Leave `ISSUE_SOURCES` unset or empty for
+GitHub alone. An explicit JSON array replaces the default. Use `[]` to stop
+all outbound source requests, including profile lookups, without deleting
+cached issues or saves. `-serve-only` also suppresses these requests.
+
+Set this in the backend environment or a private Compose `.env`. Keep all
+operator settings out of the public `config.json` and `/api/config`.
+
+```dotenv
+ISSUE_SOURCES='[{"platform":"github","requests_per_minute":300,"timeout_seconds":20}]'
+```
+
+Each source gets a separate rolling one-minute budget, including redirects.
+The default is 600 requests for GitHub and 60 for other services. Choose
+1 to 1,200 requests per minute and a timeout of 1 to 60 seconds (default 30).
+Existing GitHub quota reserves and shorter validation deadlines still apply.
+Authenticated issue refreshes check repository visibility. PR activity searches
+use anonymous access because those results omit repository visibility.
+
+The backend validates settings for future importers at startup. Including
+one of these entries prepares a client but makes no requests until its
+adapter is available. Use one entry per platform with 1 to 100 distinct
+operator-approved seeds. GitHub retains its built-in label and language
+searches and accepts only the two budget settings.
+
+| Platform | Service | Example seed ID | Credential policy |
+| --- | --- | --- | --- |
+| `gitlab` | [GitLab.com](https://docs.gitlab.com/api/projects/) | `123` (numeric project ID as a string) | `GITLAB_TOKEN` |
+| `codeberg` | [Codeberg](https://forgejo.org/docs/latest/user/api/usage/) | `example/tools` | `CODEBERG_TOKEN` |
+| `launchpad` | [Launchpad](https://api.launchpad.net/devel/) | `example` or `ubuntu/+source/example` | Anonymous only |
+| `sourcehut` | [todo.sr.ht](https://docs.sourcehut.org/todo.sr.ht/) | Tracker resource ID | This configuration requires `SOURCEHUT_TOKEN` |
+
+For example, to validate a GitLab project, a language hint and a local
+beginner label alongside the default GitHub client, use the following value.
+
+```dotenv
+ISSUE_SOURCES='[{"platform":"github"},{"platform":"gitlab","seeds":[{"id":"123","language_hint":"Go"}],"label_aliases":{"easy":"beginner"}}]'
+```
+
+Language hints are optional per seed. Up to 50 label aliases may map to
+`good first issue`, `beginner` or `help wanted`. Service hosts are fixed.
+Clients check HTTPS destinations for API calls, pagination and redirects.
+Use anonymous access wherever possible and a distinct read-only credential
+for each service that needs one. Leave credentials out of URLs and the
+JSON settings. A credential never makes a private project eligible.
+
 ## Usage
 
 1. **Onboarding** - First launch asks about your skills and preferred languages

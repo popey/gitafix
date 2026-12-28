@@ -3,7 +3,8 @@
 set -eu
 tmp=$(mktemp -d)
 export APP_UID=$(id -u) APP_GID=$(id -g) DATA_DIR="$tmp/data"
-export GITHUB_TOKEN='' TRUSTED_PROXY_IP='' LEGACY_MIGRATION_UNTIL=''
+export ISSUE_SOURCES='' GITHUB_TOKEN='' GITLAB_TOKEN='' CODEBERG_TOKEN='' SOURCEHUT_TOKEN=''
+export TRUSTED_PROXY_IP='' LEGACY_MIGRATION_UNTIL=''
 export API_PORT=15015 WEB_PORT=18088 BIND_IP=127.0.0.1
 mkdir "$DATA_DIR"
 echo 'services: {backend: {command: ["-serve-only"]}}' > "$tmp/test.yml"

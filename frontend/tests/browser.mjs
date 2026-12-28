@@ -11,7 +11,8 @@ const dir = mkdtempSync(join(tmpdir(), 'gitafix-test-'));
 const binary = join(dir, 'gitafix');
 const db = join(dir, 'test.db');
 const env = { ...process.env, PORT: '15010', CONFIG_PATH: '../config.json',
-  GITHUB_TOKEN: '', DATABASE_PATH: db, LEGACY_MIGRATION_UNTIL: new Date(Date.now() + 600000).toISOString() };
+  ISSUE_SOURCES: '', GITHUB_TOKEN: '', GITLAB_TOKEN: '', CODEBERG_TOKEN: '', SOURCEHUT_TOKEN: '',
+  DATABASE_PATH: db, LEGACY_MIGRATION_UNTIL: new Date(Date.now() + 600000).toISOString() };
 const sql = query => execFileSync('sqlite3', [db, query], { encoding: 'utf8' }).trim();
 const legacy = '58f49bf8-ad09-4f31-a0b3-752477fedfb9';
 

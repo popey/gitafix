@@ -57,7 +57,7 @@ func TestRevalidate(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			client := &http.Client{Transport: transportFunc(func(r *http.Request) (*http.Response, error) {
+			client := testClient(t, "", func(r *http.Request) (*http.Response, error) {
 				status, body := test.status, test.body
 				header := http.Header{}
 				switch r.URL.Path {
@@ -78,8 +78,8 @@ func TestRevalidate(t *testing.T) {
 					return nil, fmt.Errorf("unexpected request")
 				}
 				return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body)), Header: header}, nil
-			})}
-			changed, err := revalidate(context.Background(), client, "", cachedIssue{
+			})
+			changed, err := revalidate(context.Background(), client, cachedIssue{
 				id: 1, githubID: 1, repo: "example/demo", url: url, projectID: "path:example/demo", lookupKey: "12",
 			})
 			if (err != nil) != test.fail || changed == test.fail {
