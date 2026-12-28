@@ -1,0 +1,81 @@
+package database_test
+
+import (
+	"path/filepath"
+	"slices"
+	"testing"
+
+	"gitafix/database"
+)
+
+func TestMigrateSourceRelationships(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "legacy.db")
+	prepareUpgrade(t, path)
+	if err := database.Initialize(path); err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	db := database.DB
+	// Old unique keys permitted case variants of the same GitHub target.
+	_, err := db.Exec(`INSERT INTO user_favorites(id,user_id,item_type,item_name) VALUES(100,'alice','repo','Sample/Docs');
+		INSERT INTO user_blocks(id,user_id,item_type,item_name) VALUES(100,'alice','org','OTHER');
+		INSERT INTO user_known_repos(id,user_id,repo_full_name,relationship) VALUES(100,'alice','SAMPLE/docs','starred')`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := database.RunMigrations(); err != nil {
+			t.Fatal(err)
+		}
+		for table, want := range map[string][]string{
+			"user_favorites":   {"51:github:github.com:path:sample/docs", "54:github:github.com:path:sample"},
+			"user_blocks":      {"61:github:github.com:path:other", "63:github:github.com:path:other/demo"},
+			"user_known_repos": {"71:github:github.com:path:sample/docs", "74:github:github.com:path:sample/docs", "79:github:github.com:path:sample/site"},
+		} {
+			got := column(t, db, `SELECT id||':'||platform||':'||host||':'||target_id FROM `+table+` ORDER BY id`)
+			if !slices.Equal(got, want) || sequence(t, db, table) < 100 {
+				t.Fatalf("%s: got %v, want %v and sequence >= 100", table, got, want)
+			}
+		}
+		_, err = db.Exec(`INSERT OR IGNORE INTO user_favorites(user_id,item_type,item_name) VALUES('alice','repo','sample/DOCS');
+			INSERT OR IGNORE INTO user_blocks(user_id,item_type,item_name) VALUES('alice','org','Other');
+			INSERT OR IGNORE INTO user_known_repos(user_id,repo_full_name,relationship) VALUES('alice','Sample/docs','starred')`)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestRelationshipPromotionMergesAnExistingTarget(t *testing.T) {
+	if err := database.Initialize(filepath.Join(t.TempDir(), "relationships.db")); err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	if err := database.RunMigrations(); err != nil {
+		t.Fatal(err)
+	}
+	db := database.DB
+	// A project that already had an ID moves to a formerly provisional path.
+	_, err := db.Exec(`INSERT INTO users(id) VALUES('reader');
+		INSERT INTO user_favorites(user_id,item_type,item_name,target_id)
+		 VALUES('reader','repo','demo/old','77'),('reader','repo','demo/moved','path:demo/moved');
+		INSERT INTO user_blocks(user_id,item_type,item_name,target_id)
+		 VALUES('reader','org','old','9'),('reader','org','demo','path:demo');
+		INSERT INTO user_known_repos(user_id,repo_full_name,relationship,target_id)
+		 VALUES('reader','demo/old','starred','77'),('reader','demo/moved','starred','path:demo/moved'),
+		       ('reader','demo/old','contributed','77');
+		INSERT OR IGNORE INTO issues(github_id,external_id,project_id,namespace_id,namespace,repo,title,url,created_at)
+		 VALUES(99,'99','77','9','demo','demo/moved','Example','url',CURRENT_TIMESTAMP)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for query, want := range map[string][]string{
+		`SELECT target_id||':'||item_name FROM user_favorites`:                                                 {"77:demo/moved"},
+		`SELECT target_id||':'||item_name FROM user_blocks`:                                                    {"9:demo"},
+		`SELECT target_id||':'||repo_full_name||':'||relationship FROM user_known_repos ORDER BY relationship`: {"77:demo/moved:contributed", "77:demo/moved:starred"},
+	} {
+		if got := column(t, db, query); !slices.Equal(got, want) {
+			t.Errorf("got %v, want %v", got, want)
+		}
+	}
+}

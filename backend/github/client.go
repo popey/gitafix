@@ -559,6 +559,7 @@ type GitHubUser struct {
 
 // GitHubRepo represents a user's repository
 type GitHubRepo struct {
+	ID         int64  `json:"id"`
 	Visibility string `json:"visibility"`
 	Private    bool   `json:"private"`
 	Name       string `json:"name"`

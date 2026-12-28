@@ -758,3 +758,18 @@ func TestDominantRepoDoesNotCrowdOutAlternatives(t *testing.T) {
 		t.Error("all matches blocked, feed must be empty")
 	}
 }
+
+func TestDiversifySourceIdentities(t *testing.T) {
+	issues := []models.Issue{
+		{ID: 1, Platform: "gitlab", Host: "gitlab.com", ProjectID: "7", Repo: "org/api"},
+		{ID: 2, Platform: "gitlab", Host: "gitlab.com", ProjectID: "7", Repo: "org/old"},
+		{ID: 3, Platform: "gitlab", Host: "other.test", ProjectID: "7", Repo: "org/api"},
+	}
+	var got []int64
+	for _, issue := range diversifyIssues(issues, 3) {
+		got = append(got, issue.ID)
+	}
+	if !slices.Equal(got, []int64{1, 3, 2}) {
+		t.Fatalf("expected the second host between two paths for one project, got %v", got)
+	}
+}

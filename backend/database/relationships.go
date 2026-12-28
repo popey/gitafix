@@ -20,7 +20,6 @@ const GitHubNamespaceTarget = `COALESCE((
 
 func migrateRelationships(tx *sql.Tx) error {
 	if _, err := tx.Exec(`
-		CREATE INDEX IF NOT EXISTS idx_issue_namespace ON issues(platform,host,namespace_id);
 		CREATE INDEX IF NOT EXISTS idx_github_repo_path ON issues(repo COLLATE NOCASE)
 			WHERE platform='github' AND host='github.com' AND project_id NOT GLOB 'path:*';
 		CREATE INDEX IF NOT EXISTS idx_github_namespace_path ON issues(namespace COLLATE NOCASE)
@@ -40,8 +39,8 @@ func migrateRelationships(tx *sql.Tx) error {
 	// affected relationships across all readers.
 	var sync strings.Builder
 	for _, table := range []string{"user_favorites", "user_blocks"} {
-		sync.WriteString(syncTarget(table, "item_name", "project_id", "repo", " AND item_type='repo'"))
-		sync.WriteString(syncTarget(table, "item_name", "namespace_id", "namespace", " AND item_type='org'"))
+		sync.WriteString(syncTarget(table, "item_name", "project_id", "repo", "repo"))
+		sync.WriteString(syncTarget(table, "item_name", "namespace_id", "namespace", "org"))
 	}
 	sync.WriteString(syncTarget("user_known_repos", "repo_full_name", "project_id", "repo", ""))
 	_, err := tx.Exec(`
@@ -58,13 +57,29 @@ func migrateRelationships(tx *sql.Tx) error {
 }
 
 func syncTarget(table, name, key, path, kind string) string {
+	scope := "platform=NEW.platform AND host=NEW.host"
+	qualifier := "relationship"
+	if kind != "" {
+		scope += " AND item_type='" + kind + "'"
+		qualifier = "item_type"
+	}
+	native := "NEW." + key
+	display := "NEW." + path
+	provisional := `CASE WHEN NEW.platform='github' AND NEW.host='github.com'
+		AND ` + native + `<>'' AND ` + native + ` NOT GLOB 'path:*' THEN 'path:' || lower(` + display + `) END`
+	// Preserve the existing native row on collision. An outer INSERT OR
+	// IGNORE also applies to trigger statements, so UPDATE OR REPLACE alone
+	// could leave duplicate provisional relationships behind.
 	return `
-		UPDATE OR REPLACE ` + table + ` SET target_id=NEW.` + key + `, ` + name + `=NEW.` + path + `
-		WHERE platform=NEW.platform AND host=NEW.host` + kind + `
-		  AND NEW.` + key + `<>'' AND NEW.` + path + `<>''
-		  AND target_id IN (NEW.` + key + `, CASE WHEN NEW.platform='github' AND NEW.host='github.com'
-		        THEN 'path:' || lower(NEW.` + path + `) END)
-		  AND (target_id<>NEW.` + key + ` OR ` + name + `<>NEW.` + path + `); `
+		DELETE FROM ` + table + ` WHERE ` + scope + ` AND target_id=(` + provisional + `)
+		AND EXISTS (SELECT 1 FROM ` + table + ` saved
+			WHERE saved.platform=NEW.platform AND saved.host=NEW.host AND saved.target_id=` + native + `
+			  AND saved.user_id=` + table + `.user_id AND saved.` + qualifier + `=` + table + `.` + qualifier + `);
+		UPDATE ` + table + ` SET target_id=` + native + `, ` + name + `=` + display + `
+		WHERE ` + scope + ` AND ` + native + `<>'' AND ` + display + `<>''
+		  AND NOT (NEW.platform='github' AND NEW.host='github.com' AND ` + native + ` GLOB 'path:*')
+		  AND target_id IN (` + native + `, ` + provisional + `)
+		  AND (target_id<>` + native + ` OR ` + name + `<>` + display + `); `
 }
 
 func migrateRelationshipTable(tx *sql.Tx, table string) error {
