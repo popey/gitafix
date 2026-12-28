@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"gitafix/database"
+	"gitafix/issues"
 )
 
 type transportFunc func(*http.Request) (*http.Response, error)
@@ -79,9 +80,7 @@ func TestRevalidate(t *testing.T) {
 				}
 				return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body)), Header: header}, nil
 			})
-			changed, err := revalidate(context.Background(), client, cachedIssue{
-				id: 1, githubID: 1, repo: "example/demo", url: url, projectID: "path:example/demo", namespaceID: "path:example", lookupKey: "12",
-			})
+			changed, err := issues.Refresh(context.Background(), provider{client: client}, readCachedIssue(t, 1))
 			if (err != nil) != test.fail || changed == test.fail {
 				t.Fatalf("changed %t, err %v", changed, err)
 			}

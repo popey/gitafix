@@ -2,7 +2,6 @@ package github
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -14,6 +13,7 @@ import (
 	"time"
 
 	"gitafix/database"
+	"gitafix/issues"
 	"gitafix/models"
 	"gitafix/sources"
 )
@@ -25,41 +25,6 @@ func parseIssueURL(raw string) []string {
 		return nil
 	}
 	return issuePath.FindStringSubmatch(raw)
-}
-
-const cachedColumns = `id,github_id,repo,url,project_id,namespace_id,lookup_key`
-
-type cachedIssue struct {
-	id, githubID                                 int64
-	repo, url, projectID, namespaceID, lookupKey string
-	card                                         *models.Issue // Only set when checking a card about to be shown.
-}
-
-func (i *cachedIssue) dest() []any {
-	return []any{&i.id, &i.githubID, &i.repo, &i.url, &i.projectID, &i.namespaceID, &i.lookupKey}
-}
-
-// Match the snapshot that was checked before going out to the network.
-// A search or another validation may have moved this row in the meantime.
-const checkedIssue = githubSource + ` AND id=? AND external_id=? AND project_id=? AND namespace_id=?
-    AND repo=? AND lookup_key=? AND url=? AND state='open'`
-
-func (i cachedIssue) args(values ...any) []any {
-	return append(values, i.id, strconv.FormatInt(i.githubID, 10), i.projectID, i.namespaceID, i.repo, i.lookupKey, i.url)
-}
-
-func (i cachedIssue) unavailable(ctx context.Context, wholeProject bool) (bool, error) {
-	const update = `UPDATE issues SET state='unavailable',last_checked_at=CURRENT_TIMESTAMP WHERE `
-	if wholeProject {
-		// Limit this to the verified project at the checked path. Another
-		// row might already point to the project's new location.
-		_, err := database.DB.ExecContext(ctx, update+githubSource+`
-            AND state='open' AND repo=? COLLATE NOCASE
-            AND project_id=(SELECT project_id FROM issues WHERE `+checkedIssue+`)`, i.args(i.repo)...)
-		return true, err
-	}
-	_, err := database.DB.ExecContext(ctx, update+checkedIssue, i.args()...)
-	return true, err
 }
 
 // A 403 can describe a single blocked repository even with ample quota.
@@ -133,106 +98,86 @@ func fetchStatus(ctx context.Context, client *sources.Client, path string, resul
 	}
 }
 
-// Return true when the feed should be selected again. A repository can be
-// renamed, or a single issue transferred. Only trust the original GitHub ID.
-func revalidate(ctx context.Context, client *sources.Client, item cachedIssue) (bool, error) {
-	parts := parseIssueURL(item.url)
-	if parts == nil || parts[1] != item.repo || parts[2] != item.lookupKey {
-		return false, fmt.Errorf("invalid cached issue location")
+// Lookup uses the saved lookup key for the request, and the upstream ID
+// for identity. A repository can be renamed, or a single issue transferred.
+func (p provider) Lookup(ctx context.Context, ref issues.Reference) (issues.Issue, error) {
+	parts := parseIssueURL(ref.URL)
+	id, err := strconv.ParseInt(ref.ExternalID, 10, 64)
+	if ref.Source != p.Source() || parts == nil || parts[1] != ref.Project.Name || parts[2] != ref.LookupKey ||
+		err != nil || id <= 0 || strconv.FormatInt(id, 10) != ref.ExternalID {
+		return issues.Issue{}, fmt.Errorf("invalid cached issue location")
 	}
-	var issue struct {
-		ID       int64      `json:"id"`
-		URL      string     `json:"html_url"`
-		State    string     `json:"state"`
-		Title    string     `json:"title"`
-		Body     string     `json:"body"`
-		ClosedAt *time.Time `json:"closed_at"`
+	var hit struct {
+		ID       int64        `json:"id"`
+		URL      string       `json:"html_url"`
+		State    issues.State `json:"state"`
+		Title    string       `json:"title"`
+		Body     string       `json:"body"`
+		ClosedAt *time.Time   `json:"closed_at"`
+		Comments *int         `json:"comments"`
+		Labels   []Label      `json:"labels"`
 	}
-	missing, err := fetchStatus(ctx, client, item.repo+"/issues/"+item.lookupKey, &issue)
+	missing, err := fetchStatus(ctx, p.client, ref.Project.Name+"/issues/"+ref.LookupKey, &hit)
 	if err != nil {
-		return false, err
+		return issues.Issue{}, err
 	}
+	unavailable := issues.Issue{Reference: ref, State: issues.Unavailable}
 	if missing {
 		// An inaccessible issue alone says nothing about the other issues.
 		var repo RepoInfo
-		gone, err := fetchStatus(ctx, client, item.repo, &repo)
+		gone, err := fetchStatus(ctx, p.client, ref.Project.Name, &repo)
 		if err != nil {
-			return false, err
+			return issues.Issue{}, err
 		}
 		if gone || repo.Private || repo.Visibility == "private" || repo.Visibility == "internal" {
-			return item.unavailable(ctx, true)
+			unavailable.State = issues.ProjectUnavailable
+			return unavailable, nil
 		}
-		if !repo.public(item.repo) {
-			return false, fmt.Errorf("incomplete GitHub repository response")
+		if !repo.public(ref.Project.Name) {
+			return issues.Issue{}, issues.ErrIncomplete
 		}
+		return unavailable, nil
+	}
+	canonical := parseIssueURL(hit.URL)
+	if canonical == nil || hit.ID <= 0 || (hit.State != issues.Open && hit.State != issues.Closed) {
+		return issues.Issue{}, issues.ErrIncomplete
 	}
 	// A reused owner/repo and issue number may identify an unrelated issue.
-	if missing || (issue.ID != 0 && issue.ID != item.githubID) {
-		return item.unavailable(ctx, false)
+	if hit.ID != id {
+		return unavailable, nil
 	}
-	canonical := parseIssueURL(issue.URL)
-	if canonical == nil || issue.ID == 0 || issue.Title == "" || (issue.State != "open" && issue.State != "closed") {
-		return false, fmt.Errorf("incomplete GitHub issue response")
+	if strings.TrimSpace(hit.Title) == "" || (hit.State == issues.Closed) != (hit.ClosedAt != nil) {
+		return issues.Issue{}, issues.ErrIncomplete
 	}
-	var p project
-	var target RepoInfo
-	if client.Authenticated() || canonical[1] != item.repo || strings.HasPrefix(item.projectID, "path:") ||
-		item.namespaceID == "" || strings.HasPrefix(item.namespaceID, "path:") {
-		gone, err := fetchStatus(ctx, client, canonical[1], &target)
+	item := issues.Issue{
+		Reference: ref, GitHubID: &hit.ID, Title: hit.Title, Body: hit.Body, State: hit.State, ClosedAt: hit.ClosedAt, Comments: hit.Comments,
+	}
+	item.URL, item.LookupKey = hit.URL, canonical[2]
+	if hit.Labels != nil {
+		item.Tags = make([]string, len(hit.Labels))
+		for n, label := range hit.Labels {
+			item.Tags[n] = label.Name
+		}
+	}
+	if p.client.Authenticated() || canonical[1] != ref.Project.Name || !native(ref.Project) {
+		var target RepoInfo
+		gone, err := fetchStatus(ctx, p.client, canonical[1], &target)
 		if err != nil {
-			return false, err
+			return issues.Issue{}, err
 		}
 		if gone || target.Private || target.Visibility == "private" || target.Visibility == "internal" {
-			return item.unavailable(ctx, false)
+			return unavailable, nil
 		}
-		var ok bool
-		p, ok = target.project(canonical[1])
-		if target.Visibility != "public" || !ok {
-			return false, fmt.Errorf("incomplete GitHub repository response")
+		project, ok := target.project(canonical[1])
+		if !target.public(canonical[1]) || !ok {
+			return issues.Issue{}, issues.ErrIncomplete
 		}
-	}
-	human, confidence := detectHumanLanguage(issue.Title, issue.Body)
-	tx, err := database.DB.BeginTx(ctx, nil)
-	if err != nil {
-		return false, err
-	}
-	defer tx.Rollback()
-	// A transfer keeps the issue ID but changes the repository that
-	// supplies language and ranking metadata. Set the new fallback before
-	// inferring the task language. No contributor count was fetched.
-	if p.id != "" && p.id != item.projectID && (canonical[1] != item.repo || !strings.HasPrefix(item.projectID, "path:")) {
-		_, err := tx.ExecContext(ctx, `UPDATE issues SET repo_language=?, repo_stars=?, repo_forks=?,
-            repo_description=?, repo_contributors=NULL WHERE `+checkedIssue,
-			item.args(target.Language, target.StargazersCount, target.ForksCount, target.Description)...)
-		if err != nil {
-			return false, err
+		item.Project = project
+		if project.ID != ref.Project.ID {
+			target.details(&item)
 		}
 	}
-	var language string
-	err = tx.QueryRowContext(ctx, `UPDATE issues SET state=?,closed_at=?,repo=?,url=?,lookup_key=?,
-        project_id=COALESCE(NULLIF(?,''),project_id),namespace_id=COALESCE(NULLIF(?,''),namespace_id),
-        namespace=COALESCE(NULLIF(?,''),namespace),project_url=COALESCE(NULLIF(?,''),project_url),
-        last_checked_at=CURRENT_TIMESTAMP,`+refreshContent+` WHERE `+checkedIssue+` RETURNING language`,
-		item.args(issue.State, issue.ClosedAt, canonical[1], issue.URL, canonical[2],
-			p.id, p.namespaceID, p.namespace, p.url, issue.Title, issue.Body, human, confidence, issueLanguage(issue.Body))...).Scan(&language)
-	if err == sql.ErrNoRows {
-		// A concurrent refresh moved or closed this card.
-		return true, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	if p.id != "" {
-		if err := promoteProject(ctx, tx, canonical[1], p.id, p.namespaceID); err != nil {
-			return false, err
-		}
-	}
-	if err := tx.Commit(); err != nil {
-		return false, err
-	}
-	card := item.card
-	edited := card != nil && (card.Language != language || card.Title != issue.Title || card.Description != issue.Body)
-	return issue.State != "open" || issue.URL != item.url || (p.id != "" && (p.id != item.projectID || p.namespaceID != item.namespaceID)) || edited, nil
+	return item, nil
 }
 
 // RecheckURL allows operators to investigate an exact cached link immediately.
@@ -240,12 +185,12 @@ func RecheckURL(url string) error {
 	if githubClient == nil {
 		return sources.ErrDisabled
 	}
-	var i cachedIssue
-	err := database.DB.QueryRow("SELECT "+cachedColumns+" FROM issues WHERE "+githubSource+" AND url=? AND state='open'", url).Scan(i.dest()...)
+	var i issues.Cached
+	err := database.DB.QueryRow("SELECT "+issues.CachedColumns+" FROM issues WHERE "+githubSource+" AND url=? AND state='open'", url).Scan(i.Dest()...)
 	if err != nil {
 		return err
 	}
-	_, err = revalidate(context.Background(), githubClient, i)
+	_, err = issues.Refresh(context.Background(), provider{client: githubClient}, i)
 	return err
 }
 
@@ -281,8 +226,12 @@ func RefreshStale(ctx context.Context, batch []models.Issue, stale map[int64]boo
 			break
 		}
 		feedChecks.used++
-		refresh, err := revalidate(ctx, githubClient, cachedIssue{
-			id: i.ID, githubID: *i.GitHubID, repo: i.Repo, url: i.URL, projectID: i.ProjectID, namespaceID: i.NamespaceID, lookupKey: i.LookupKey, card: &i,
+		refresh, err := issues.Refresh(ctx, provider{client: githubClient}, issues.Cached{
+			ID: i.ID, State: issues.Open, Card: &i,
+			Reference: issues.Reference{
+				Source: issues.Source{Platform: i.Platform, Host: i.Host}, ExternalID: i.ExternalID, LookupKey: i.LookupKey, URL: i.URL,
+				Project: issues.Project{ID: i.ProjectID, Name: i.Repo, URL: i.ProjectURL, Namespace: i.Namespace, NamespaceID: i.NamespaceID},
+			},
 		})
 		if err != nil {
 			if err == ErrRateLimited {

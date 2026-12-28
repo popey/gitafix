@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"gitafix/database"
+	"gitafix/issues"
 )
 
 func TestQueueAndCleanup(t *testing.T) {
@@ -44,11 +45,11 @@ func TestQueueAndCleanup(t *testing.T) {
 	defer rows.Close()
 	var names []string
 	for rows.Next() {
-		var i cachedIssue
-		if err := rows.Scan(i.dest()...); err != nil {
+		var i issues.Cached
+		if err := rows.Scan(i.Dest()...); err != nil {
 			t.Fatal(err)
 		}
-		names = append(names, i.repo)
+		names = append(names, i.Project.Name)
 	}
 	if rows.Err() != nil || len(names) != 2 || names[0] != "recent" || names[1] != "old" {
 		t.Fatalf("bad queue %v", names)

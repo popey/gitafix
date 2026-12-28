@@ -1,0 +1,392 @@
+package github
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"gitafix/config"
+	"gitafix/database"
+	"gitafix/issues"
+	"gitafix/sources"
+)
+
+// Languages to search for when seeding
+// These match the onboarding options in the frontend
+var defaultLanguages = []string{
+	"Python",
+	"JavaScript",
+	"TypeScript",
+	"Rust",
+	"Go",
+	"Java",
+	"Ruby",
+	"C",   // "C / C++" in onboarding
+	"C++", // "C / C++" in onboarding
+	"C#",
+	"PHP",
+	"Swift",
+	"Kotlin",
+}
+
+// Beginner-friendly labels to search for (in priority order)
+var beginnerLabels = []string{
+	"good first issue",
+	"good-first-issue",
+	"first-timers-only",
+	"beginner-friendly",
+	"beginner",
+	"easy",
+	"starter",
+	"help wanted",
+}
+
+// SearchResult from GitHub search API
+type SearchResult struct {
+	Incomplete bool          `json:"incomplete_results"`
+	Items      []SearchIssue `json:"items"`
+}
+
+// SearchIssue represents an issue from search results
+type SearchIssue struct {
+	ID            int64     `json:"id"`
+	Number        int       `json:"number"`
+	State         string    `json:"state"`
+	Title         string    `json:"title"`
+	Body          string    `json:"body"`
+	HTMLURL       string    `json:"html_url"`
+	Labels        []Label   `json:"labels"`
+	Comments      int       `json:"comments"`
+	CreatedAt     time.Time `json:"created_at"`
+	RepositoryURL string    `json:"repository_url"`
+}
+
+type Label struct {
+	Name string `json:"name"`
+}
+
+type repoOwner struct {
+	ID int64 `json:"id"`
+}
+
+type RepoInfo struct {
+	ID              int64     `json:"id"`
+	Owner           repoOwner `json:"owner"`
+	Private         bool      `json:"private"`
+	Visibility      string    `json:"visibility"`
+	FullName        string    `json:"full_name"`
+	Language        string    `json:"language"`
+	StargazersCount *int      `json:"stargazers_count"`
+	ForksCount      *int      `json:"forks_count"`
+	Description     *string   `json:"description"`
+	Fork            bool      `json:"fork"`
+	Archived        bool      `json:"archived"`
+}
+
+// FetchAndStoreIssues searches GitHub for beginner-friendly issues across all languages
+func FetchAndStoreIssues() error {
+	// Use config if available, fall back to hardcoded defaults
+	languages := config.GetGitHubLanguages()
+	if len(languages) == 0 {
+		languages = defaultLanguages
+	}
+	return FetchIssuesForLanguages(languages)
+}
+
+// FetchIssuesForLanguages searches GitHub for beginner-friendly issues in specific languages
+func FetchIssuesForLanguages(languages []string) error {
+	return fetchIssuesForLanguages(context.Background(), githubClient, languages)
+}
+
+func fetchIssuesForLanguages(ctx context.Context, client *sources.Client, languages []string) error {
+	if client == nil {
+		return sources.ErrDisabled
+	}
+	totalStored := 0
+	for _, lang := range languages {
+		log.Printf("Searching for %s issues with beginner-friendly labels...", lang)
+		for _, query := range []struct {
+			label string
+			limit int
+		}{{"good first issue", 30}, {"help wanted", 20}} {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if lowBudget(lastSearchRateLimit.Load()) || lowBudget(lastCoreRateLimit.Load()) {
+				return fmt.Errorf("pausing issue fetch to preserve GitHub API quota: %w", ErrRateLimited)
+			}
+			added, err := issues.Import(ctx, provider{client: client, language: lang, label: query.label}, query.limit)
+			totalStored += added
+			if err != nil {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				if err == ErrRateLimited || lowBudget(lastSearchRateLimit.Load()) {
+					return ErrRateLimited
+				}
+				log.Printf("Error searching %s issues with label %q: %v", lang, query.label, err)
+				break
+			}
+		}
+
+		if search := lastSearchRateLimit.Load(); search != nil {
+			log.Printf("  Search API: %d/%d remaining", search.Remaining, search.Limit)
+		}
+
+		// Rate limit protection (search API: 30 req/min authenticated, 10 unauthenticated)
+		if err := waitForDiscovery(ctx, 2*time.Second); err != nil {
+			return err
+		}
+	}
+
+	var count int
+	database.DB.QueryRow("SELECT COUNT(*) FROM issues WHERE " + githubSource).Scan(&count)
+	log.Printf("Stored %d new issues. Database now contains %d GitHub issues", totalStored, count)
+
+	// Log rate limit status after bulk fetch
+	LogRateLimits("Issue Fetch")
+
+	return nil
+}
+
+func waitForDiscovery(ctx context.Context, delay time.Duration) error {
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(delay):
+		return nil
+	}
+}
+
+// searchIssues queries GitHub search API for issues
+func searchIssues(ctx context.Context, client *sources.Client, language, label string, limit int) ([]SearchIssue, error) {
+	// Build search query: language + label + open issues only
+	query := fmt.Sprintf("language:%s label:\"%s\" state:open is:public is:issue", language, label)
+
+	searchURL := fmt.Sprintf(
+		"https://api.github.com/search/issues?q=%s&sort=created&order=desc&per_page=%d",
+		url.QueryEscape(query),
+		limit,
+	)
+
+	resp, err := request(ctx, client, searchURL)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	// Track search API rate limit
+	updateRateLimit(resp, "search")
+
+	if resp.StatusCode == http.StatusTooManyRequests {
+		return nil, ErrRateLimited
+	}
+	if resp.StatusCode != 200 {
+		return nil, fmt.Errorf("search API returned status %d", resp.StatusCode)
+	}
+
+	var result SearchResult
+	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+		return nil, err
+	}
+
+	if result.Incomplete || result.Items == nil {
+		return nil, issues.ErrIncomplete
+	}
+	log.Printf("  Found %d issues for %s + '%s'", len(result.Items), language, label)
+	return result.Items, nil
+}
+
+func (repo RepoInfo) public(expected string) bool {
+	return repo.Visibility == "public" && !repo.Private &&
+		(repo.FullName == "" || strings.EqualFold(repo.FullName, expected))
+}
+
+var repoNamePattern = regexp.MustCompile(`^[A-Za-z0-9-]+/[A-Za-z0-9_.-]+$`)
+
+// extractRepoName gets "owner/repo" from repository_url
+func extractRepoName(repoURL string) string {
+	// Format: https://api.github.com/repos/owner/repo
+	repo, ok := strings.CutPrefix(repoURL, "https://api.github.com/repos/")
+	if ok && repoNamePattern.MatchString(repo) && sources.ValidAPIURL("github", repoURL) {
+		return repo
+	}
+	return ""
+}
+
+// fetchRepoInfo gets repository metadata
+func fetchRepoInfo(ctx context.Context, client *sources.Client, repo string) RepoInfo {
+	repoURL := fmt.Sprintf("https://api.github.com/repos/%s", repo)
+
+	resp, err := request(ctx, client, repoURL)
+	if err != nil {
+		return RepoInfo{}
+	}
+	defer resp.Body.Close()
+
+	// Track core API rate limit
+	updateRateLimit(resp, "core")
+
+	if resp.StatusCode != http.StatusOK {
+		log.Printf("Skipping %s: repository metadata returned HTTP %d", repo, resp.StatusCode)
+		return RepoInfo{}
+	}
+	var info RepoInfo
+	if err := json.NewDecoder(resp.Body).Decode(&info); err != nil {
+		if ctx.Err() == nil {
+			log.Printf("Skipping %s: could not decode repository metadata: %v", repo, err)
+		}
+		return RepoInfo{}
+	}
+
+	return info
+}
+
+// fetchContributorCount gets the number of contributors using pagination headers
+func fetchContributorCount(ctx context.Context, client *sources.Client, repo string) int {
+	// Use per_page=1 and parse Link header to get total count
+	contributorsURL := fmt.Sprintf("https://api.github.com/repos/%s/contributors?per_page=1&anon=true", repo)
+
+	resp, err := request(ctx, client, contributorsURL)
+	if err != nil {
+		return 0
+	}
+	defer resp.Body.Close()
+
+	// Track core API rate limit
+	updateRateLimit(resp, "core")
+
+	if resp.StatusCode != 200 {
+		return 0
+	}
+
+	// Parse Link header for last page number
+	// Format: <url>; rel="next", <url?page=N>; rel="last"
+	linkHeader := resp.Header.Get("Link")
+	if linkHeader == "" {
+		// No pagination = 1 or 0 contributors
+		// Check if response body has content
+		var contributors []struct{}
+		if err := json.NewDecoder(resp.Body).Decode(&contributors); err == nil {
+			return len(contributors)
+		}
+		return 1
+	}
+
+	// Extract last page number from Link header
+	for _, link := range strings.Split(linkHeader, ",") {
+		if strings.Contains(link, `rel="last"`) {
+			raw, _, _ := strings.Cut(link, ";")
+			raw = strings.Trim(strings.TrimSpace(raw), "<>")
+			if sources.ValidAPIURL("github", raw) {
+				last, _ := url.Parse(raw)
+				if count, err := strconv.Atoi(last.Query().Get("page")); err == nil && count > 0 {
+					return count
+				}
+			}
+		}
+	}
+
+	return 1
+}
+
+// A provider is configured for a single bounded search. Both the ordinary
+// language/label searches and the known-repository searches use this adapter.
+type provider struct {
+	client                *sources.Client
+	language, label, repo string
+}
+
+func (provider) Source() issues.Source {
+	return issues.Source{Platform: "github", Host: "github.com"}
+}
+
+func (p provider) Discover(ctx context.Context, q issues.Discovery) ([]issues.Issue, error) {
+	var hits []SearchIssue
+	var err error
+	if p.repo != "" {
+		hits, err = fetchRepoGoodFirstIssues(ctx, p.client, p.repo, q.Limit)
+	} else {
+		hits, err = searchIssues(ctx, p.client, p.language, p.label, q.Limit)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return p.publicHits(ctx, q, hits)
+}
+
+func (p provider) publicHits(ctx context.Context, q issues.Discovery, hits []SearchIssue) ([]issues.Issue, error) {
+	var batch []issues.Issue
+	metadata := make(map[string]RepoInfo)
+	seen := make(map[int64]bool)
+	for _, hit := range hits[:min(len(hits), q.Limit)] {
+		if ctx.Err() != nil || lowBudget(lastCoreRateLimit.Load()) {
+			break
+		}
+		parts := parseIssueURL(hit.HTMLURL)
+		if hit.ID <= 0 || seen[hit.ID] || parts == nil || parts[1] != extractRepoName(hit.RepositoryURL) ||
+			(hit.Number != 0 && strconv.Itoa(hit.Number) != parts[2]) || (hit.State != "" && hit.State != "open") ||
+			strings.TrimSpace(hit.Title) == "" || (p.repo != "" && !strings.EqualFold(parts[1], p.repo)) {
+			continue
+		}
+		seen[hit.ID] = true
+		repo := parts[1]
+		id := strconv.FormatInt(hit.ID, 10)
+		cached, err := q.CachedProject(id)
+		if err != nil {
+			return nil, err
+		}
+		if cached.ID == "" && hit.CreatedAt.IsZero() {
+			continue
+		}
+		item := issues.Issue{
+			Reference: issues.Reference{Source: p.Source(), ExternalID: id, LookupKey: parts[2], URL: hit.HTMLURL, Project: cached},
+			State:     issues.Open, GitHubID: &hit.ID, Title: hit.Title, Body: hit.Body, CreatedAt: hit.CreatedAt,
+			Tags: make([]string, len(hit.Labels)), Comments: &hit.Comments,
+		}
+		for n, label := range hit.Labels {
+			item.Tags[n] = label.Name
+		}
+
+		// Anonymous hits independently confirm public access. A token may
+		// see private data, so check visibility even on known projects.
+		known := cached.Name == repo && native(cached)
+		if !known || p.client.Authenticated() {
+			info, ok := metadata[repo]
+			if !ok {
+				info = fetchRepoInfo(ctx, p.client, repo)
+				metadata[repo] = info
+			}
+			project, ok := info.project(repo)
+			if !ok || !info.public(repo) || info.Fork || info.Archived {
+				continue
+			}
+			item.Project = project
+			known = known && cached == project
+			if !known {
+				if info.Language == "" {
+					info.Language = p.language
+				}
+				info.details(&item)
+				// Only spend a second core request on an eligible repository.
+				contributors := 0
+				if ctx.Err() == nil && !lowBudget(lastCoreRateLimit.Load()) {
+					contributors = fetchContributorCount(ctx, p.client, repo)
+				}
+				item.Contributors = &contributors
+				if err := waitForDiscovery(ctx, 100*time.Millisecond); err != nil {
+					return nil, err
+				}
+			}
+		}
+		batch = append(batch, item)
+	}
+	return batch, ctx.Err()
+}

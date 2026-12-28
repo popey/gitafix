@@ -1,17 +1,19 @@
 package github
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 
 	"gitafix/database"
+	"gitafix/issues"
 	"gitafix/models"
 )
 
-func readCachedIssue(t *testing.T, githubID int64) cachedIssue {
+func readCachedIssue(t *testing.T, githubID int64) issues.Cached {
 	t.Helper()
-	var item cachedIssue
-	err := database.DB.QueryRow("SELECT "+cachedColumns+" FROM issues WHERE github_id=?", githubID).Scan(item.dest()...)
+	var item issues.Cached
+	err := database.DB.QueryRow("SELECT "+issues.CachedColumns+" FROM issues WHERE github_id=?", githubID).Scan(item.Dest()...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -31,19 +33,24 @@ func TestGitHubRenameAndTransfer(t *testing.T) {
 			t.Helper()
 			issue.RepositoryURL = "https://api.github.com/repos/" + path
 			issue.HTMLURL = "https://github.com/" + path + "/issues/1"
-			var replies []discoveryReply
+			body, err := json.Marshal(SearchResult{Items: []SearchIssue{issue}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			replies := []discoveryReply{{target: searchTarget("Go", "good first issue", 1), body: string(body)}}
 			if metadata != "" {
 				replies = append(replies, discoveryReply{target: "/repos/" + path, body: metadata})
 				if metadata == repo {
 					replies = append(replies, discoveryReply{target: "/repos/" + path + "/contributors?anon=true&per_page=1", body: "[]"})
 				}
 			}
-			if got := storeSearchResults(t.Context(), discoveryClient(t, replies...), []SearchIssue{issue}, "Go"); got != added {
-				t.Fatalf("%s: added %d, want %d", path, got, added)
+			adapter := provider{client: discoveryClient(t, replies...), language: "Go", label: "good first issue"}
+			if got, err := issues.Import(t.Context(), adapter, 1); err != nil || got != added {
+				t.Fatalf("%s: added %d, want %d, err %v", path, got, added, err)
 			}
 		}
 		search("sample/old", repo, 1)
-		id := readCachedIssue(t, 42).id
+		id := readCachedIssue(t, 42).ID
 		search("sample/old", "", 0)
 		_, err := database.DB.Exec(`INSERT INTO users(id) VALUES('reader');
             INSERT INTO saved_issues(user_id,issue_id) VALUES('reader',?);
@@ -92,7 +99,7 @@ func TestGitHubRenameAndTransfer(t *testing.T) {
 			discoveryReply{target: "/repos/sample/new/issues/1", body: `{"id":42,"title":"Transferred","state":"open","html_url":"https://github.com/other/destination/issues/77"}`},
 			discoveryReply{target: "/repos/other/destination", body: `{"visibility":"public","id":202,"owner":{"id":9},"language":"Python","stargazers_count":0,"forks_count":2,"description":"new project"}`},
 		)
-		changed, err := revalidate(t.Context(), client, readCachedIssue(t, 42))
+		changed, err := issues.Refresh(t.Context(), provider{client: client}, readCachedIssue(t, 42))
 		if err != nil || !changed {
 			t.Fatalf("transfer changed=%t, err %v", changed, err)
 		}
@@ -104,7 +111,7 @@ func TestGitHubRenameAndTransfer(t *testing.T) {
 		if err != nil || moved != 1 {
 			t.Fatalf("transfer did not replace project metadata: count %d, err %v", moved, err)
 		}
-		if sibling := readCachedIssue(t, 43); sibling.repo != "sample/new" || sibling.projectID != "101" {
+		if sibling := readCachedIssue(t, 43); sibling.Project.Name != "sample/new" || sibling.Project.ID != "101" {
 			t.Fatalf("transferred sibling: %+v", sibling)
 		}
 	})
@@ -128,7 +135,7 @@ func TestGitHubProjectScope(t *testing.T) {
 			discoveryReply{target: "/repos/example/demo/issues/1", body: `{"id":1,"title":"Reported","state":"open","html_url":"https://github.com/example/demo/issues/1"}`},
 			discoveryReply{target: "/repos/example/demo", body: `{"visibility":"public","id":42,"owner":{"id":8}}`},
 		)
-		if changed, err := revalidate(t.Context(), client, stale); err != nil || !changed {
+		if changed, err := issues.Refresh(t.Context(), provider{client: client}, stale); err != nil || !changed {
 			t.Fatalf("promotion changed=%t, err %v", changed, err)
 		}
 
@@ -151,12 +158,12 @@ func TestGitHubProjectScope(t *testing.T) {
 		check(false)
 		// A queued check from before the promotion must not hide the
 		// newly identified project, even though its URL stayed the same.
-		for n, item := range []cachedIssue{stale, readCachedIssue(t, 1)} {
+		for n, item := range []issues.Cached{stale, readCachedIssue(t, 1)} {
 			client := discoveryClient(t,
 				discoveryReply{target: "/repos/example/demo/issues/1", status: 404},
 				discoveryReply{target: "/repos/example/demo", status: 404},
 			)
-			if changed, err := revalidate(t.Context(), client, item); err != nil || !changed {
+			if changed, err := issues.Refresh(t.Context(), provider{client: client}, item); err != nil || !changed {
 				t.Fatalf("unavailable changed=%t, err %v", changed, err)
 			}
 			check(n == 1)
@@ -202,16 +209,18 @@ func TestActivityBeforeNamespaceLookup(t *testing.T) {
 					t.Fatal(err)
 				}
 				item := readCachedIssue(t, 42)
-				if item.projectID != "101" || item.namespaceID != "path:example" {
-					t.Fatalf("unexpected activity keys %s, %s", item.projectID, item.namespaceID)
+				if item.Project.ID != "101" || item.Project.NamespaceID != "path:example" {
+					t.Fatalf("unexpected activity keys %s, %s", item.Project.ID, item.Project.NamespaceID)
 				}
 				metadata := discoveryReply{target: "/repos/" + repo, body: `{"id":101,"owner":{"id":8},"visibility":"public","full_name":"example/project"}`}
 				if via == "search" {
-					client := discoveryClient(t, metadata, discoveryReply{target: "/repos/" + repo + "/contributors?anon=true&per_page=1", body: "[]"})
-					storeSearchResults(t.Context(), client, []SearchIssue{{ID: 42, Title: "New", Number: 7, HTMLURL: link, RepositoryURL: "https://api.github.com/repos/" + repo, CreatedAt: time.Now()}}, "Go")
+					client := discoveryClient(t, discoveryReply{target: searchTarget("Go", "good first issue", 1), body: results(hit(42, "project", "New", ""))}, metadata, discoveryReply{target: "/repos/" + repo + "/contributors?anon=true&per_page=1", body: "[]"})
+					if _, err := issues.Import(t.Context(), provider{client: client, language: "Go", label: "good first issue"}, 1); err != nil {
+						t.Fatal(err)
+					}
 				} else {
 					client := discoveryClient(t, discoveryReply{target: "/repos/" + repo + "/issues/7", body: `{"id":42,"title":"New","state":"open","html_url":"https://github.com/example/project/issues/7"}`}, metadata)
-					if changed, err := revalidate(t.Context(), client, item); err != nil || !changed {
+					if changed, err := issues.Refresh(t.Context(), provider{client: client}, item); err != nil || !changed {
 						t.Fatalf("namespace update: changed %t, err %v", changed, err)
 					}
 				}

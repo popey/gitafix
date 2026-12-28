@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"gitafix/database"
+	"gitafix/issues"
 )
 
 // StartWorkers starts background goroutines for issue validation and fetching
@@ -78,9 +79,9 @@ const validationQueue = `
     AND id NOT IN (SELECT id FROM recent)
    ORDER BY COALESCE(last_checked_at,fetched_at) LIMIT 100
  )
- SELECT ` + cachedColumns + ` FROM issues WHERE id IN (SELECT id FROM recent)
+ SELECT ` + issues.CachedColumns + ` FROM issues WHERE id IN (SELECT id FROM recent)
  UNION ALL
- SELECT ` + cachedColumns + ` FROM issues WHERE id IN (SELECT id FROM oldest)
+ SELECT ` + issues.CachedColumns + ` FROM issues WHERE id IN (SELECT id FROM oldest)
  LIMIT 100`
 
 // validateIssues checks a batch of issues and updates their state
@@ -99,21 +100,21 @@ func validateIssues() {
 	}
 	defer rows.Close()
 
-	var issues []cachedIssue
+	var queue []issues.Cached
 	for rows.Next() {
-		var i cachedIssue
-		if err := rows.Scan(i.dest()...); err != nil {
+		var i issues.Cached
+		if err := rows.Scan(i.Dest()...); err != nil {
 			continue
 		}
-		issues = append(issues, i)
+		queue = append(queue, i)
 	}
 
-	if len(issues) == 0 {
+	if len(queue) == 0 {
 		log.Println("No issues to validate")
 		return
 	}
 
-	log.Printf("Validating %d issues...", len(issues))
+	log.Printf("Validating %d issues...", len(queue))
 
 	client := githubClient
 
@@ -121,19 +122,19 @@ func validateIssues() {
 	checkedCount := 0
 	rateLimitHits := 0
 
-	for _, issue := range issues {
+	for _, issue := range queue {
 		if lowBudget(lastCoreRateLimit.Load()) {
 			log.Println("Pausing validation to preserve GitHub quota")
 			break
 		}
-		changed, err := revalidate(context.Background(), client, issue)
+		changed, err := issues.Refresh(context.Background(), provider{client: client}, issue)
 		if err != nil {
 			if err == ErrRateLimited {
 				rateLimitHits++
 				log.Println("GitHub rate limited validation, ending this batch")
 				break
 			}
-			log.Printf("Error checking issue %d: %v", issue.id, err)
+			log.Printf("Error checking issue %d: %v", issue.ID, err)
 			// Avoid marking errors as fresh or spinning on a failed upstream.
 			time.Sleep(time.Second)
 			continue

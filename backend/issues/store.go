@@ -1,0 +1,144 @@
+package issues
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+
+	"gitafix/database"
+	"gitafix/models"
+)
+
+const CachedColumns = `id,platform,host,external_id,repo,project_id,project_url,namespace,namespace_id,lookup_key,url,state`
+
+type Cached struct {
+	ID int64
+	Reference
+	State State
+	Card  *models.Issue // Only set for a card about to be shown.
+}
+
+func (c *Cached) Dest() []any {
+	return []any{&c.ID, &c.Platform, &c.Host, &c.ExternalID, &c.Project.Name, &c.Project.ID, &c.Project.URL,
+		&c.Project.Namespace, &c.Project.NamespaceID, &c.LookupKey, &c.URL, &c.State}
+}
+
+func find(ctx context.Context, source Source, id string) (Cached, error) {
+	var c Cached
+	err := database.DB.QueryRowContext(ctx, "SELECT "+CachedColumns+` FROM issues
+        WHERE platform=? AND host=? AND external_id=?`, source.Platform, source.Host, id).Scan(c.Dest()...)
+	if err == sql.ErrNoRows {
+		return Cached{}, nil
+	}
+	return c, err
+}
+
+// Match the snapshot observed before the request. A stale lookup must
+// neither insert a new record nor change a different or already closed one.
+const checkedIssue = `id=? AND platform=? AND host=? AND external_id=? AND repo=? AND project_id=?
+    AND project_url=? AND namespace=? AND namespace_id=? AND lookup_key=? AND url=? AND state=?`
+
+func (c Cached) args(values ...any) []any {
+	return append(values, c.ID, c.Platform, c.Host, c.ExternalID, c.Project.Name, c.Project.ID, c.Project.URL,
+		c.Project.Namespace, c.Project.NamespaceID, c.LookupKey, c.URL, c.State)
+}
+
+func (c Cached) unavailable(ctx context.Context, wholeProject bool) (bool, error) {
+	const update = `UPDATE issues SET state='unavailable',last_checked_at=CURRENT_TIMESTAMP WHERE `
+	if wholeProject {
+		// Only GitHub paths are case insensitive. Limit the change to the
+		// checked project at this path, never siblings already moved elsewhere.
+		path := "repo=?"
+		if c.Platform == "github" && c.Host == "github.com" {
+			path += " COLLATE NOCASE"
+		}
+		_, err := database.DB.ExecContext(ctx, update+`platform=? AND host=? AND state='open' AND `+path+`
+            AND project_id=(SELECT project_id FROM issues WHERE `+checkedIssue+`)`,
+			c.args(c.Platform, c.Host, c.Project.Name)...)
+		return err == nil, err
+	}
+	_, err := database.DB.ExecContext(ctx, update+checkedIssue, c.args()...)
+	return err == nil, err
+}
+
+// Both discovery and single-item lookups refresh rows in place. REPLACE
+// would break saves, swipes and flags. Only new issues start unchecked.
+func save(ctx context.Context, cached Cached, item Issue) (written bool, language string, err error) {
+	task := issueLanguage(item.Body)
+	human, confidence := detectHumanLanguage(item.Title, item.Body)
+	var tags *string
+	if item.Tags != nil {
+		encoded, err := json.Marshal(item.Tags)
+		if err != nil {
+			return false, "", err
+		}
+		tags = new(string(encoded))
+	}
+	tx, err := database.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return false, "", err
+	}
+	defer tx.Rollback()
+	p := item.Project
+	if cached.ID == 0 {
+		err = tx.QueryRowContext(ctx, `
+            INSERT INTO issues (platform,host,external_id,github_id,project_id,namespace_id,namespace,project_url,
+                repo,lookup_key,url,title,description,repo_language,language,tags,created_at,comment_count,repo_stars,
+                repo_description,detected_language,language_confidence,repo_contributors,repo_forks)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,COALESCE(?,''),COALESCE(NULLIF(?,''),?,''),COALESCE(?,'[]'),?,?,?,?,?,?,?,?)
+            ON CONFLICT(platform,host,external_id) DO NOTHING RETURNING language`,
+			item.Platform, item.Host, item.ExternalID, item.GitHubID, p.ID, p.NamespaceID, p.Namespace, p.URL,
+			p.Name, item.LookupKey, item.URL, item.Title, item.Body, item.ProjectLanguage, task, item.ProjectLanguage, tags,
+			item.CreatedAt, item.Comments, item.Stars, item.ProjectDescription, human, confidence, item.Contributors, item.Forks).Scan(&language)
+	} else {
+		// Legacy rows kept their repository language in language. On a
+		// transfer, clear project metadata that belonged to the old project.
+		err = tx.QueryRowContext(ctx, `UPDATE issues SET
+            state=?,closed_at=?,last_checked_at=CURRENT_TIMESTAMP,
+            repo=?,project_id=:project,namespace_id=?,namespace=?,project_url=?,lookup_key=?,url=?,
+            title=?,description=?,detected_language=?,language_confidence=?,
+            repo_language=COALESCE(:lang,CASE WHEN project_id=:project THEN COALESCE(repo_language,language) END,''),
+            language=COALESCE(NULLIF(?,''),:lang,CASE WHEN project_id=:project THEN COALESCE(repo_language,language) END,''),
+            tags=COALESCE(?,tags),comment_count=COALESCE(?,comment_count),
+            repo_stars=COALESCE(?,CASE WHEN project_id=:project THEN repo_stars END),
+            repo_description=COALESCE(?,CASE WHEN project_id=:project THEN repo_description END),
+            repo_contributors=COALESCE(?,CASE WHEN project_id=:project THEN repo_contributors END),
+            repo_forks=COALESCE(?,CASE WHEN project_id=:project THEN repo_forks END)
+            WHERE `+checkedIssue+` RETURNING language`,
+			cached.args(item.State, item.ClosedAt, p.Name, sql.Named("project", p.ID), p.NamespaceID, p.Namespace, p.URL, item.LookupKey, item.URL,
+				item.Title, item.Body, human, confidence, sql.Named("lang", item.ProjectLanguage), task, tags, item.Comments,
+				item.Stars, item.ProjectDescription, item.Contributors, item.Forks)...).Scan(&language)
+	}
+	if err == sql.ErrNoRows {
+		return false, "", nil
+	}
+	if err != nil {
+		return false, "", err
+	}
+	if err := PromoteProject(ctx, tx, item.Source, p); err != nil {
+		return false, "", err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, "", err
+	}
+	return true, language, nil
+}
+
+// PromoteProject resolves provisional GitHub IDs with the issue update or
+// activity import. Never move rows at the old path of a transferred issue
+// or overwrite a native ID, even when names are reused.
+func PromoteProject(ctx context.Context, tx *sql.Tx, source Source, p Project) error {
+	if source.Platform != "github" || source.Host != "github.com" {
+		return nil
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE issues SET project_id=? WHERE platform=? AND host=?
+        AND project_id='path:'||lower(?) AND repo=? COLLATE NOCASE`, p.ID, source.Platform, source.Host, p.Name, p.Name); err != nil {
+		return err
+	}
+	if p.NamespaceID == "" {
+		return nil
+	}
+	_, err := tx.ExecContext(ctx, `UPDATE issues SET namespace_id=? WHERE platform=? AND host=?
+        AND namespace_id='path:'||lower(?) AND namespace=? COLLATE NOCASE`, p.NamespaceID, source.Platform, source.Host, p.Namespace, p.Namespace)
+	return err
+}

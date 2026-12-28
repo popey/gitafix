@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"gitafix/database"
+	"gitafix/issues"
 	"gitafix/sources"
 )
 
@@ -53,6 +54,8 @@ func TestAuthenticatedIssueVisibility(t *testing.T) {
 				}
 				useAuthenticatedGitHub(t, func(r *http.Request) string {
 					switch r.URL.Path {
+					case "/search/issues":
+						return results(hit(1, "demo", "updated", ""))
 					case "/repos/example/demo/issues/7":
 						return `{"id":1,"title":"updated","state":"open","html_url":"https://github.com/example/demo/issues/7"}`
 					case "/repos/example/demo":
@@ -74,9 +77,9 @@ func TestAuthenticatedIssueVisibility(t *testing.T) {
 					}
 				}
 				// A search hit must not bypass the visibility check on an existing row.
-				storeSearchResults(t.Context(), githubClient, []SearchIssue{
-					{ID: 1, Number: 7, Title: "updated", HTMLURL: link, RepositoryURL: "https://api.github.com/repos/example/demo"},
-				}, "Go")
+				if _, err := issues.Import(t.Context(), provider{client: githubClient, language: "Go", label: "good first issue"}, 1); err != nil {
+					t.Fatal(err)
+				}
 				check("search", tc.title, "open", tc.title == "updated")
 				if _, err := database.DB.Exec(`UPDATE issues SET title='original',last_checked_at=NULL`); err != nil {
 					t.Fatal(err)

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"gitafix/database"
+	"gitafix/issues"
 	"gitafix/sources"
 )
 
@@ -342,7 +343,8 @@ func FetchIssuesFromKnownRepos(userID string) error {
 			time.Sleep(waitTime)
 		}
 
-		issues, err := fetchRepoGoodFirstIssues(client, repoName)
+		adapter := provider{client: client, repo: repoName}
+		stored, err := issues.Import(context.Background(), adapter, 20)
 		if err != nil {
 			if err == ErrRateLimited {
 				return err
@@ -354,7 +356,7 @@ func FetchIssuesFromKnownRepos(userID string) error {
 					log.Printf("Search API rate limited, waiting %v before retry", waitTime)
 					time.Sleep(waitTime)
 					// Retry this repo
-					issues, err = fetchRepoGoodFirstIssues(client, repoName)
+					stored, err = issues.Import(context.Background(), adapter, 20)
 					if err != nil {
 						log.Printf("Warning: Failed to fetch issues from %s after retry: %v", repoName, err)
 						continue
@@ -369,8 +371,6 @@ func FetchIssuesFromKnownRepos(userID string) error {
 			}
 		}
 
-		// Store using existing function pattern
-		stored := storeSearchResults(context.Background(), client, issues, "")
 		totalIssues += stored
 
 		requestCount++
@@ -391,7 +391,10 @@ func FetchIssuesFromKnownRepos(userID string) error {
 // fetchRepoGoodFirstIssues fetches beginner-friendly labeled issues from a specific repo
 // Makes two queries: one for dash-style labels (good-first-issue) and one for space-style labels (good first issue)
 // GitHub Search API doesn't support OR syntax with parentheses, so we query separately and merge
-func fetchRepoGoodFirstIssues(client *sources.Client, repoName string) ([]SearchIssue, error) {
+func fetchRepoGoodFirstIssues(ctx context.Context, client *sources.Client, repoName string, limit int) ([]SearchIssue, error) {
+	if !repoNamePattern.MatchString(repoName) {
+		return nil, issues.ErrIncomplete
+	}
 	// Label styles to search for - GitHub repos use different conventions
 	// Style 1: dashes (good-first-issue, help-wanted)
 	// Style 2: spaces (good first issue, help wanted)
@@ -406,19 +409,23 @@ func fetchRepoGoodFirstIssues(client *sources.Client, repoName string) ([]Search
 	for i, query := range labelQueries {
 		// Respect rate limit between queries (30 req/min = 2 seconds per request)
 		if i > 0 {
-			time.Sleep(2 * time.Second)
+			if err := waitForDiscovery(ctx, 2*time.Second); err != nil {
+				return nil, err
+			}
 		}
 
 		// Check rate limit before request
 		if search := lastSearchRateLimit.Load(); search != nil && search.Remaining <= 1 && search.Reset.After(time.Now()) {
 			waitTime := time.Until(search.Reset) + time.Second
 			log.Printf("Search API rate limit nearly exhausted, waiting %v", waitTime)
-			time.Sleep(waitTime)
+			if err := waitForDiscovery(ctx, waitTime); err != nil {
+				return nil, err
+			}
 		}
 
-		searchURL := fmt.Sprintf("https://api.github.com/search/issues?q=%s&per_page=10", url.QueryEscape(query))
+		searchURL := fmt.Sprintf("https://api.github.com/search/issues?q=%s&per_page=%d", url.QueryEscape(query), min(10, limit-len(allIssues)))
 
-		resp, err := request(context.Background(), client, searchURL)
+		resp, err := request(ctx, client, searchURL)
 		if err == ErrRateLimited {
 			return nil, err
 		}
@@ -428,13 +435,17 @@ func fetchRepoGoodFirstIssues(client *sources.Client, repoName string) ([]Search
 
 		updateRateLimit(resp, "search")
 
+		if resp.StatusCode == http.StatusTooManyRequests || (resp.StatusCode == http.StatusForbidden && lowBudget(lastSearchRateLimit.Load())) {
+			resp.Body.Close()
+			return nil, ErrRateLimited
+		}
 		if resp.StatusCode != http.StatusOK {
 			resp.Body.Close()
 			continue // Try next label style
 		}
 
 		var result SearchResult
-		if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+		if err := json.NewDecoder(resp.Body).Decode(&result); err != nil || result.Incomplete || result.Items == nil {
 			resp.Body.Close()
 			continue
 		}
@@ -445,6 +456,9 @@ func fetchRepoGoodFirstIssues(client *sources.Client, repoName string) ([]Search
 			if !seenIDs[issue.ID] {
 				seenIDs[issue.ID] = true
 				allIssues = append(allIssues, issue)
+				if len(allIssues) >= limit {
+					return allIssues, nil
+				}
 			}
 		}
 	}
