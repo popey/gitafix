@@ -168,7 +168,13 @@ func TestAnonymousPRSearchBackoff(t *testing.T) {
 		{"secondary", 403, "example", "30", 0, 30 * time.Second},
 		{"throttled", 429, "example", "120", 0, 2 * time.Minute},
 		{"anonymous only", 429, "", "", 0, time.Minute},
+		{"just below cap", 429, "example", "3599", 0, time.Hour - time.Second},
+		{"at cap", 429, "example", "3600", 0, time.Hour},
+		{"just above cap", 429, "example", "3601", 0, time.Hour},
 		{"bounded", 429, "example", "9223372036854775807", 0, time.Hour},
+		{"max uint64", 429, "example", "18446744073709551615", 0, time.Hour},
+		{"uint64 overflow", 429, "example", "18446744073709551616", 0, time.Minute},
+		{"invalid", 429, "example", "invalid", 0, time.Minute},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			discoveryTest(t, func(t *testing.T) {
