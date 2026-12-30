@@ -23,7 +23,7 @@ type Cached struct {
 	Card      *models.Issue // Only set for a card about to be shown.
 	checkedAt sql.NullString
 	lastID    int64
-	score     *int
+	score     sql.Null[int]
 }
 
 func (c *Cached) Dest() []any {

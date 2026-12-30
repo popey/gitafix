@@ -181,7 +181,7 @@ func Refresh(ctx context.Context, p Provider, cached Cached) (bool, error) {
 	card := cached.Card
 	edited := card != nil && (card.Language != result.language || card.Title != item.Title || card.Description != item.Body ||
 		(item.Tags != nil && !slices.Equal(card.Tags, item.Tags)) ||
-		metricChanged(cached.score, result.score) ||
+		(result.score != nil && (!cached.score.Valid || cached.score.V != *result.score)) ||
 		metricChanged(card.CommentCount, item.Comments) || metricChanged(card.RepoStars, item.Stars) ||
 		metricChanged(card.RepoContributors, item.Contributors) || metricChanged(card.RepoForks, item.Forks))
 	return !result.written || item.State != Open || cached.Reference != item.Reference || edited, nil
