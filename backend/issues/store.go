@@ -96,13 +96,15 @@ func discoveryStart(ctx context.Context) (int64, string, error) {
 func (c Cached) unavailable(ctx context.Context, wholeProject bool, started time.Time) (bool, error) {
 	const update = `UPDATE issues SET state='unavailable',last_checked_at=? WHERE `
 	if wholeProject {
-		// Only GitHub paths are case insensitive. Limit the change to the
-		// checked project at this path, never siblings already moved elsewhere.
+		// GitLab verifies a numeric ID, so this includes siblings that
+		// still have the old path after a rename. Path-based checks must
+		// remain scoped to the exact project and path that were checked.
 		path := "repo=?"
 		if c.Platform == "github" && c.Host == "github.com" {
 			path += " COLLATE NOCASE"
 		}
-		_, err := database.DB.ExecContext(ctx, update+`platform=? AND host=? AND state='open' AND `+path+`
+		_, err := database.DB.ExecContext(ctx, update+`platform=? AND host=? AND state='open'
+            AND ((platform='gitlab' AND host='gitlab.com') OR `+path+`)
             AND id<=? AND (id=? OR last_checked_at IS NULL OR last_checked_at<?)
             AND project_id=(SELECT project_id FROM issues WHERE `+checkedIssue+`)`,
 			c.args(checkTime().Format(checkLayout), c.Platform, c.Host, c.Project.Name, c.lastID, c.ID, started.Format(checkLayout))...)

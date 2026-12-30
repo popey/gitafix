@@ -45,3 +45,18 @@ func beginnerScore(tags []string, aliases map[string]string) int {
 	}
 	return score
 }
+
+// BeginnerLabels keeps the first spelling of each label for display. Use
+// the same normalized keys and aliases for discovery and stored ranking.
+func BeginnerLabels(tags []string, aliases map[string]string) ([]string, bool) {
+	unique := make([]string, 0, len(tags))
+	seen := make(map[string]bool)
+	for _, tag := range tags {
+		key := labelKey(tag)
+		if !seen[key] {
+			seen[key] = true
+			unique = append(unique, tag)
+		}
+	}
+	return unique, beginnerScore(unique, aliases) > 0
+}

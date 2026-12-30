@@ -34,6 +34,7 @@ type Client struct {
 	budget    *budget
 }
 
+func (c *Client) RequestsPerMinute() int          { return len(c.budget.times) }
 func (c *Client) Authenticated() bool             { return c != nil && c.anonymous != nil }
 func (c *Client) Seeds() []Seed                   { return slices.Clone(c.settings.Seeds) }
 func (c *Client) LabelAliases() map[string]string { return maps.Clone(c.settings.LabelAliases) }
@@ -190,7 +191,7 @@ func (c *Client) Get(ctx context.Context, raw string) (*http.Response, error) {
 }
 
 // GetAnonymous is for public endpoints whose results lack visibility
-// metadata. This shares the source's request budget and redirect policy.
+// metadata. All requests count against the same local budget.
 func (c *Client) GetAnonymous(ctx context.Context, raw string) (*http.Response, error) {
 	if c == nil {
 		return nil, ErrDisabled
@@ -198,7 +199,14 @@ func (c *Client) GetAnonymous(ctx context.Context, raw string) (*http.Response, 
 	// Anonymous PR searches manage their own retry delay while sharing
 	// the configured request budget with issue checks.
 	anon := *c
-	anon.pause = nil
+	if c.settings.Platform == "github" {
+		anon.pause = nil
+	}
+	// Numeric project and issue reads must stay within the configured
+	// project and keep the archive and visibility filters intact.
+	if c.settings.Platform == "gitlab" {
+		anon.http.CheckRedirect = func(*http.Request, []*http.Request) error { return ErrDestination }
+	}
 	if c.Authenticated() {
 		anon.http.Transport, anon.anonymous = c.anonymous, nil
 	}
