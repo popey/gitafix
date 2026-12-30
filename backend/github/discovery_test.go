@@ -305,6 +305,49 @@ func TestDiscoveryQuota(t *testing.T) {
 	}
 }
 
+func TestLegacyContributorRefresh(t *testing.T) {
+	for _, tc := range []struct {
+		name, body   string
+		status, want int
+	}{
+		{"quota exhausted", "", 0, 250},
+		{"failed", "", 502, 250},
+		{"malformed", "null", 200, 250},
+		{"confirmed zero", "[]", 200, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			discoveryTest(t, func(t *testing.T) {
+				if _, err := database.DB.Exec(`INSERT INTO issues(github_id,repo,title,url,repo_contributors,created_at)
+                    VALUES(42,'example/demo','Original','https://github.com/example/demo/issues/7',250,CURRENT_TIMESTAMP)`); err != nil {
+					t.Fatal(err)
+				}
+				replies := []discoveryReply{
+					{target: knownSearchTarget("good-first-issue", 1), body: results(hit(42, "demo", "Updated", ""))},
+					{target: "/repos/example/demo", body: `{"visibility":"public","id":23,"owner":{"id":8}}`},
+				}
+				if tc.status == 0 {
+					h := http.Header{}
+					h.Set("X-RateLimit-Limit", "60")
+					h.Set("X-RateLimit-Remaining", "0")
+					h.Set("X-RateLimit-Reset", strconv.FormatInt(time.Now().Add(time.Hour).Unix(), 10))
+					replies[1].header = h
+				} else {
+					replies = append(replies, discoveryReply{target: "/repos/example/demo/contributors?anon=true&per_page=1", status: tc.status, body: tc.body})
+				}
+				p := provider{client: discoveryClient(t, replies...), repo: "example/demo"}
+				if n, err := issues.Import(t.Context(), p, 1); err != nil || n != 0 {
+					t.Fatalf("inserted %d, err %v", n, err)
+				}
+				var count int
+				err := database.DB.QueryRow("SELECT repo_contributors FROM issues WHERE github_id=42 AND project_id='23' AND title='Updated'").Scan(&count)
+				if err != nil || count != tc.want {
+					t.Fatalf("got %d contributors, want %d, err %v", count, tc.want, err)
+				}
+			})
+		})
+	}
+}
+
 func TestDiscoveryCanceledBeforeSearch(t *testing.T) {
 	discoveryTest(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())

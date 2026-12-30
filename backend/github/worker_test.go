@@ -98,6 +98,12 @@ func TestValidationUsesCurrentIssueInQueue(t *testing.T) {
 			{target: project, body: `{"visibility":"public","id":23,"owner":{"id":8}}`},
 			{target: second, body: `{"id":2,"title":"Closed","body":null,"state":"closed","closed_at":"2026-01-01T00:00:00Z","html_url":"https://github.com/example/demo/issues/2"}`},
 		}, "open", "closed", 2, 1},
+		{"missing sibling after promotion", []discoveryReply{
+			{target: first, body: `{"id":1,"title":"Open","body":null,"state":"open","html_url":"https://github.com/example/demo/issues/1"}`},
+			{target: project, body: `{"visibility":"public","id":23,"owner":{"id":8}}`},
+			{target: second, status: 410},
+			{target: project, body: `{"visibility":"public","id":23,"owner":{"id":8}}`},
+		}, "open", "unavailable", 2, 1},
 		{"project unavailable", []discoveryReply{
 			{target: first, status: 404}, {target: project, status: 404},
 		}, "unavailable", "unavailable", 2, 1},
