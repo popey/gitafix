@@ -1,12 +1,14 @@
 <script>
+  import { projectInfo } from '../project.js';
+  import ProjectName from './ProjectName.svelte';
   import ProjectMetrics from './ProjectMetrics.svelte';
   import { createEventDispatcher, onMount } from 'svelte';
-  import { renderMarkdown } from '../markdown.js';
+  import IssueDescription from './IssueDescription.svelte';
   import { t } from '../i18n/index.js';
 
   export let issue;
 
-  $: descriptionHtml = renderMarkdown(issue.description, $t('detail.noDescription'));
+  $: project = issue && projectInfo(issue);
   export let isTop = false;
 
   const dispatch = createEventDispatcher();
@@ -261,17 +263,14 @@
     return translate('time.yearsAgo', { n: Math.floor(diffDays / 365) });
   }
 
-  // Extract org and repo from "org/repo" format
-  function parseRepo(repoName) {
-    const parts = (repoName || '').split('/');
-    return {
-      org: parts[0] || '',
-      repo: parts[1] || repoName
-    };
+  function openDetails(event) {
+    if (event.target === card && (event.key === 'Enter' || event.key === ' ')) {
+      event.preventDefault();
+      dispatch('swipe', { direction: 'up' });
+    }
   }
 
   $: issueAge = formatAge(issue.created_at, $t);
-  $: repoParts = parseRepo(issue.repo);
   $: languageIcon = getDeviconClass(issue.language);
 </script>
 
@@ -291,6 +290,8 @@
   on:touchmove|preventDefault={handleMove}
   on:touchend|preventDefault={handleEnd}
   role="button"
+  aria-label="{project.label} · {issue.title} · {$t('cardStack.tapToReadMore')}"
+  on:keydown={openDetails}
   tabindex="0"
 >
   <!-- Swipe indicators (ghost labels) -->
@@ -308,11 +309,7 @@
   <div class="card-content">
     <!-- Header: Repo + Stats -->
     <div class="header-row">
-      <div class="repo-info">
-        <span class="org-name">{repoParts.org}</span>
-        <span class="repo-separator">/</span>
-        <span class="repo-name">{repoParts.repo}</span>
-      </div>
+      <ProjectName {project} />
       <ProjectMetrics {issue} />
     </div>
 
@@ -337,7 +334,7 @@
     <!-- Description: markdown with fade -->
     <div class="description-container">
       <div class="description">
-        {@html descriptionHtml}
+        <IssueDescription text={issue.description} markdown={project.markdown} />
       </div>
     </div>
 
@@ -468,6 +465,7 @@
 
   /* Header row */
   .header-row {
+    font-size: 15px;
     display: flex;
     justify-content: space-between;
     align-items: center;
@@ -476,30 +474,8 @@
     gap: 8px;
   }
 
-  .repo-info {
-    display: flex;
-    align-items: baseline;
-    gap: 2px;
-  }
-
-  .org-name {
-    color: var(--text-secondary);
-    font-size: 15px;
-    font-weight: 500;
-  }
-
-  .repo-separator {
-    color: var(--text-muted);
-    font-size: 15px;
-  }
-
-  .repo-name {
-    color: var(--text-primary);
-    font-size: 15px;
-    font-weight: 600;
-  }
-
   .repo-description {
+    overflow-wrap: anywhere;
     color: var(--text-tertiary);
     font-size: 13px;
     line-height: 1.4;
@@ -512,6 +488,7 @@
 
   /* Title: large and prominent */
   .title {
+    overflow-wrap: anywhere;
     font-size: 30px;
     font-weight: 600;
     line-height: 1.3;
@@ -550,6 +527,7 @@
   }
 
   .description {
+    overflow-wrap: anywhere;
     font-family: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace;
     font-size: 14px;
     line-height: 1.5;
@@ -634,6 +612,7 @@
   }
 
   .footer-left {
+    min-width: 0;
     display: flex;
     align-items: center;
     gap: 6px;
@@ -674,6 +653,8 @@
     font-size: 12px;
     font-weight: 500;
     white-space: nowrap;
+    text-overflow: ellipsis;
+    overflow: hidden;
   }
 
   .card-hint {

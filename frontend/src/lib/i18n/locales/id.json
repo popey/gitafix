@@ -42,7 +42,7 @@
   "onboarding": {
     "aboutYou": "Tentang kamu",
     "selectLanguages": "Pilih bahasa yang kamu kuasai untuk menyaring issue",
-    "connectAccounts": "Hubungkan akun (opsional)",
+    "connectAccounts": "Profil GitHub (opsional)",
     "whatEnjoy": "Apa yang kamu sukai?",
     "selectContributions": "Pilih jenis kontribusi yang ingin kamu lakukan",
     "languagesKnow": "Bahasa pemrograman kamu?",
@@ -53,9 +53,8 @@
     "otherLanguage": "Bahasa lain...",
     "saveFailed": "Preferensi Anda gagal disimpan. Silakan coba lagi.",
     "letsGo": "Ayo mulai!",
-    "comingSoon": "Segera hadir:",
-    "comingSoonPlatforms": "GitLab, Forgejo, Sourcehut",
     "github": {
+      "optional": "Anda dapat melewati pencarian profil GitHub dan tetap menjelajahi isu dari semua sumber yang diaktifkan.",
       "placeholder": "Username GitHub",
       "lookUp": "Cari",
       "foundLanguages": "Ada {count} bahasa di repo kamu",
@@ -101,7 +100,7 @@
     "headers": {
       "id": "ID",
       "language": "Bahasa",
-      "repo": "Repo",
+      "repo": "Proyek",
       "title": "Judul",
       "created": "Dibuat",
       "link": "Tautan"
@@ -111,23 +110,25 @@
     "title": "Issue Tersimpan",
     "empty": "Belum ada issue tersimpan",
     "emptyHint": "Geser kanan pada issue yang ingin kamu kerjakan",
-    "viewOnGitHub": "Lihat di GitHub",
     "loading": "Memuat issue tersimpan...",
     "failedToLoad": "Gagal memuat",
     "groupBy": "Kelompokkan:",
     "groupDate": "Tanggal",
     "groupLanguage": "Bahasa",
     "groupStatus": "Status",
-    "groupRepo": "Repositori",
+    "groupRepo": "Proyek",
     "openIssues": "Issue Terbuka",
     "closedIssues": "Issue Tertutup",
+    "unavailableIssues": "Issue Tidak Tersedia",
+    "open": "Terbuka",
     "closed": "Tertutup",
+    "unavailable": "Tidak tersedia",
     "savedOn": "Disimpan {date}",
     "unknown": "Tidak diketahui"
   },
   "detail": {
     "noDescription": "Tidak ada deskripsi",
-    "viewOnGitHub": "GitHub"
+    "viewOnSource": "Lihat di {source}"
   },
   "profile": {
     "title": "Profil",
@@ -243,7 +244,7 @@
     "dataGithub": "Hanya jika ditambahkan",
     "dataNote": "Mengatur ulang akun akan menghapus data akun dari server. Data mungkin tersisa di cadangan dan log.",
     "credits": "Svelte + Go.",
-    "creditsSource": "Data dari API publik GitHub."
+    "creditsSource": "Setiap kartu menunjukkan pelacak isu publik asalnya."
   },
   "time": {
     "today": "hari ini",

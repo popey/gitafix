@@ -42,7 +42,7 @@
   "onboarding": {
     "aboutYou": "Sobre ti",
     "selectLanguages": "Escolhe os idiomas que lês para filtrarmos o teu feed",
-    "connectAccounts": "Contas (opcional)",
+    "connectAccounts": "Perfil do GitHub (opcional)",
     "whatEnjoy": "Do que gostas?",
     "selectContributions": "Quais tipos de contribuição queres fazer?",
     "languagesKnow": "Linguagens?",
@@ -53,9 +53,8 @@
     "otherLanguage": "Outro idioma...",
     "saveFailed": "Não foi possível guardar as suas preferências. Tente novamente.",
     "letsGo": "Vamos a isso!",
-    "comingSoon": "Brevemente:",
-    "comingSoonPlatforms": "GitLab, Forgejo, Sourcehut",
     "github": {
+      "optional": "Pode ignorar a pesquisa do perfil do GitHub e explorar as issues de todas as fontes ativas.",
       "placeholder": "Utilizador GitHub",
       "lookUp": "Procurar",
       "foundLanguages": "Achámos {count} linguagens nos teus repos",
@@ -101,7 +100,7 @@
     "headers": {
       "id": "ID",
       "language": "Linguagem",
-      "repo": "Repo",
+      "repo": "Projeto",
       "title": "Título",
       "created": "Criado",
       "link": "Ligação"
@@ -111,23 +110,25 @@
     "title": "Guardados",
     "empty": "Nenhum issue guardado",
     "emptyHint": "Desliza para a direita o que te interessar",
-    "viewOnGitHub": "GitHub",
     "loading": "A carregar...",
     "failedToLoad": "Erro ao carregar",
     "groupBy": "Agrupar:",
     "groupDate": "Data",
     "groupLanguage": "Linguagem",
     "groupStatus": "Estado",
-    "groupRepo": "Repositório",
+    "groupRepo": "Projeto",
     "openIssues": "Abertos",
     "closedIssues": "Fechados",
+    "unavailableIssues": "Indisponíveis",
+    "open": "Aberto",
     "closed": "Fechado",
+    "unavailable": "Indisponível",
     "savedOn": "Guardado em {date}",
     "unknown": "Ignorado"
   },
   "detail": {
     "noDescription": "Sem descrição",
-    "viewOnGitHub": "GitHub"
+    "viewOnSource": "Ver em {source}"
   },
   "profile": {
     "title": "Perfil",
@@ -243,7 +244,7 @@
     "dataGithub": "Só se ligares a conta",
     "dataNote": "A reposição elimina os dados da conta do servidor. Podem ficar dados em cópias de segurança e registos.",
     "credits": "Svelte + Go.",
-    "creditsSource": "API do GitHub."
+    "creditsSource": "Cada cartão indica a plataforma pública de registo de issues de onde provém."
   },
   "time": {
     "today": "hoje",

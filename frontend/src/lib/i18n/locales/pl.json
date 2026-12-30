@@ -42,7 +42,7 @@
   "onboarding": {
     "aboutYou": "O Tobie",
     "selectLanguages": "Wybierz języki, które znasz, by filtrować issue",
-    "connectAccounts": "Połącz konta (opcjonalnie)",
+    "connectAccounts": "Profil GitHub (opcjonalnie)",
     "whatEnjoy": "Co lubisz robić?",
     "selectContributions": "Wybierz rodzaje wkładu, które Cię interesują",
     "languagesKnow": "Języki programowania?",
@@ -53,9 +53,8 @@
     "otherLanguage": "Inny język...",
     "saveFailed": "Nie udało się zapisać preferencji. Spróbuj ponownie.",
     "letsGo": "Zaczynamy!",
-    "comingSoon": "Wkrótce:",
-    "comingSoonPlatforms": "GitLab, Forgejo, Sourcehut",
     "github": {
+      "optional": "Możesz pominąć wyszukiwanie profilu GitHub i nadal przeglądać zgłoszenia ze wszystkich włączonych źródeł.",
       "placeholder": "Użytkownik GitHub",
       "lookUp": "Szukaj",
       "foundLanguages": "Znaleźliśmy {count} języków w Twoich repo",
@@ -101,7 +100,7 @@
     "headers": {
       "id": "ID",
       "language": "Język",
-      "repo": "Repo",
+      "repo": "Projekt",
       "title": "Tytuł",
       "created": "Data",
       "link": "Link"
@@ -111,23 +110,25 @@
     "title": "Zapisane",
     "empty": "Brak zapisanych issue",
     "emptyHint": "Przesuń w prawo te, nad którymi chcesz pracować",
-    "viewOnGitHub": "GitHub",
     "loading": "Ładowanie...",
     "failedToLoad": "Błąd ładowania",
     "groupBy": "Grupuj:",
     "groupDate": "Data",
     "groupLanguage": "Język",
     "groupStatus": "Status",
-    "groupRepo": "Repozytorium",
+    "groupRepo": "Projekt",
     "openIssues": "Otwarte",
     "closedIssues": "Zamknięte",
+    "unavailableIssues": "Niedostępne",
+    "open": "Otwarte",
     "closed": "Zamknięte",
+    "unavailable": "Niedostępne",
     "savedOn": "Zapisano {date}",
     "unknown": "Nieznane"
   },
   "detail": {
     "noDescription": "Brak opisu",
-    "viewOnGitHub": "GitHub"
+    "viewOnSource": "Zobacz na {source}"
   },
   "profile": {
     "title": "Profil",
@@ -243,7 +244,7 @@
     "dataGithub": "Tylko po połączeniu konta",
     "dataNote": "Reset usuwa dane konta z serwera. Dane mogą pozostać w kopiach zapasowych i dziennikach.",
     "credits": "Svelte + Go.",
-    "creditsSource": "API GitHub."
+    "creditsSource": "Każda karta wskazuje publiczny system zgłoszeń, z którego pochodzi."
   },
   "time": {
     "today": "dzisiaj",

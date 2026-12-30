@@ -42,7 +42,7 @@
   "onboarding": {
     "aboutYou": "Về bạn",
     "selectLanguages": "Chọn ngôn ngữ bạn có thể đọc, để chúng tôi lọc bỏ những ngôn ngữ bạn không đọc được",
-    "connectAccounts": "Kết nối tài khoản (tùy chọn)",
+    "connectAccounts": "Hồ sơ GitHub (không bắt buộc)",
     "whatEnjoy": "Bạn thích làm gì?",
     "selectContributions": "Chọn tất cả loại đóng góp bạn muốn thực hiện, để giúp chúng tôi tìm issue phù hợp",
     "languagesKnow": "Bạn biết ngôn ngữ lập trình nào?",
@@ -53,9 +53,8 @@
     "otherLanguage": "Ngôn ngữ khác...",
     "saveFailed": "Không thể lưu tùy chọn của bạn. Vui lòng thử lại.",
     "letsGo": "Bắt đầu thôi!",
-    "comingSoon": "Sắp có:",
-    "comingSoonPlatforms": "GitLab, Forgejo, Sourcehut",
     "github": {
+      "optional": "Bạn có thể bỏ qua bước tra cứu hồ sơ GitHub mà vẫn xem được các vấn đề từ mọi nguồn đã bật.",
       "placeholder": "Tên người dùng GitHub",
       "lookUp": "Tìm kiếm",
       "foundLanguages": "Chúng tôi tìm thấy {count} ngôn ngữ trong repo của bạn",
@@ -101,7 +100,7 @@
     "headers": {
       "id": "ID",
       "language": "Ngôn ngữ",
-      "repo": "Repo",
+      "repo": "Dự án",
       "title": "Tiêu đề",
       "created": "Ngày tạo",
       "link": "Liên kết"
@@ -111,23 +110,25 @@
     "title": "Issue Đã Lưu",
     "empty": "Chưa có issue nào được lưu",
     "emptyHint": "Vuốt phải trên issue bạn muốn làm việc",
-    "viewOnGitHub": "Xem trên GitHub",
     "loading": "Đang tải issue đã lưu...",
     "failedToLoad": "Không thể tải issue đã lưu",
     "groupBy": "Nhóm theo:",
     "groupDate": "Ngày lưu",
     "groupLanguage": "Ngôn ngữ",
     "groupStatus": "Trạng thái",
-    "groupRepo": "Repository",
+    "groupRepo": "Dự án",
     "openIssues": "Issue Đang Mở",
     "closedIssues": "Issue Đã Đóng",
+    "unavailableIssues": "Issue không khả dụng",
+    "open": "Đang mở",
     "closed": "Đã đóng",
+    "unavailable": "Không khả dụng",
     "savedOn": "Lưu vào {date}",
     "unknown": "Không rõ"
   },
   "detail": {
     "noDescription": "Không có mô tả",
-    "viewOnGitHub": "GitHub"
+    "viewOnSource": "Xem trên {source}"
   },
   "profile": {
     "title": "Hồ sơ",
@@ -243,7 +244,7 @@
     "dataGithub": "Chỉ khi bạn chọn thêm",
     "dataNote": "Đặt lại sẽ xóa dữ liệu tài khoản trên máy chủ. Dữ liệu có thể vẫn còn trong bản sao lưu và nhật ký.",
     "credits": "Xây dựng với Svelte + Go.",
-    "creditsSource": "Issue lấy từ API công khai của GitHub."
+    "creditsSource": "Mỗi thẻ cho biết vấn đề đến từ hệ thống theo dõi công khai nào."
   },
   "time": {
     "today": "hôm nay",

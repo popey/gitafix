@@ -42,7 +42,7 @@
   "onboarding": {
     "aboutYou": "Про вас",
     "selectLanguages": "Оберіть мови, які ви можете читати, щоб ми відфільтрували інші",
-    "connectAccounts": "Підключити акаунти (необов'язково)",
+    "connectAccounts": "Профіль GitHub (необов’язково)",
     "whatEnjoy": "Що вам подобається робити?",
     "selectContributions": "Оберіть усі типи внесків, які хочете робити, щоб ми знайшли відповідні issue",
     "languagesKnow": "Які мови програмування ви знаєте?",
@@ -53,9 +53,8 @@
     "otherLanguage": "Інша мова...",
     "saveFailed": "Не вдалося зберегти налаштування. Спробуйте ще раз.",
     "letsGo": "Почнімо!",
-    "comingSoon": "Незабаром:",
-    "comingSoonPlatforms": "GitLab, Forgejo, Sourcehut",
     "github": {
+      "optional": "Можна пропустити пошук профілю GitHub і переглядати завдання з усіх увімкнених джерел.",
       "placeholder": "Ім'я користувача GitHub",
       "lookUp": "Знайти",
       "foundLanguages": "Ми знайшли {count} мов у ваших репозиторіях",
@@ -101,7 +100,7 @@
     "headers": {
       "id": "ID",
       "language": "Мова",
-      "repo": "Репозиторій",
+      "repo": "Проєкт",
       "title": "Назва",
       "created": "Створено",
       "link": "Посилання"
@@ -111,23 +110,25 @@
     "title": "Збережені Issue",
     "empty": "Ще немає збережених issue",
     "emptyHint": "Свайпніть вправо на issue, над якими хочете працювати",
-    "viewOnGitHub": "Переглянути на GitHub",
     "loading": "Завантаження збережених issue...",
     "failedToLoad": "Не вдалося завантажити збережені issue",
     "groupBy": "Групувати за:",
     "groupDate": "Датою збереження",
     "groupLanguage": "Мовою",
     "groupStatus": "Статусом",
-    "groupRepo": "Репозиторієм",
+    "groupRepo": "Проєкт",
     "openIssues": "Відкриті Issue",
     "closedIssues": "Закриті Issue",
+    "unavailableIssues": "Недоступні Issue",
+    "open": "Відкрито",
     "closed": "Закрито",
+    "unavailable": "Недоступно",
     "savedOn": "Збережено {date}",
     "unknown": "Невідомо"
   },
   "detail": {
     "noDescription": "Опис відсутній",
-    "viewOnGitHub": "GitHub"
+    "viewOnSource": "Переглянути на {source}"
   },
   "profile": {
     "title": "Профіль",
@@ -243,7 +244,7 @@
     "dataGithub": "Лише якщо ви вирішите додати",
     "dataNote": "Скидання видаляє дані облікового запису з сервера. Дані можуть залишитися в резервних копіях і журналах.",
     "credits": "Створено на Svelte + Go.",
-    "creditsSource": "Issue отримані з публічного API GitHub."
+    "creditsSource": "На кожній картці вказано, з якого публічного трекера взято завдання."
   },
   "time": {
     "today": "сьогодні",

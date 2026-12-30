@@ -42,7 +42,7 @@
   "onboarding": {
     "aboutYou": "Amdanoch chi",
     "selectLanguages": "Dewiswch yr ieithoedd y gallwch eu darllen i hidlo'r gweddill",
-    "connectAccounts": "Cysylltu cyfrifon (dewisol)",
+    "connectAccounts": "Proffil GitHub (dewisol)",
     "whatEnjoy": "Beth ydych chi'n mwynhau ei wneud?",
     "selectContributions": "Dewiswch fathau o gyfraniadau i'n helpu i ddod o hyd i issues addas",
     "languagesKnow": "Ieithoedd rhaglennu?",
@@ -53,9 +53,8 @@
     "otherLanguage": "Iaith arall...",
     "saveFailed": "Methu cadw eich dewisiadau. Rhowch gynnig arall arni.",
     "letsGo": "I ffwrdd â ni!",
-    "comingSoon": "Yn dod yn fuan:",
-    "comingSoonPlatforms": "GitLab, Forgejo, Sourcehut",
     "github": {
+      "optional": "Gallwch hepgor chwilio am eich proffil GitHub a dal i bori drwy faterion o bob ffynhonnell sydd wedi’i galluogi.",
       "placeholder": "Enw defnyddiwr GitHub",
       "lookUp": "Chwilio",
       "foundLanguages": "Daethom o hyd i {count} iaith yn eich storfeydd",
@@ -101,7 +100,7 @@
     "headers": {
       "id": "ID",
       "language": "Iaith",
-      "repo": "Storfa",
+      "repo": "Prosiect",
       "title": "Teitl",
       "created": "Crëwyd",
       "link": "Dolen"
@@ -111,23 +110,25 @@
     "title": "Issues wedi'u Cadw",
     "empty": "Dim issues wedi'u cadw eto",
     "emptyHint": "Swipiwch i'r dde ar issues yr hoffech weithio arnynt",
-    "viewOnGitHub": "Gweld ar GitHub",
     "loading": "Llwytho issues wedi'u cadw...",
     "failedToLoad": "Methu llwytho issues wedi'u cadw",
     "groupBy": "Grwpio yn ôl:",
     "groupDate": "Dyddiad cadw",
     "groupLanguage": "Iaith",
     "groupStatus": "Statws",
-    "groupRepo": "Storfa",
+    "groupRepo": "Prosiect",
     "openIssues": "Issues Agored",
     "closedIssues": "Issues wedi'u Cau",
+    "unavailableIssues": "Issues nad ydynt ar gael",
+    "open": "Ar agor",
     "closed": "Wedi cau",
+    "unavailable": "Ddim ar gael",
     "savedOn": "Cadwyd ar {date}",
     "unknown": "Anhysbys"
   },
   "detail": {
     "noDescription": "Dim disgrifiad ar gael",
-    "viewOnGitHub": "GitHub"
+    "viewOnSource": "Gweld ar {source}"
   },
   "profile": {
     "title": "Proffil",
@@ -243,7 +244,7 @@
     "dataGithub": "Dim ond os dewiswch ei ychwanegu",
     "dataNote": "Mae ailosod yn dileu data’r cyfrif o’r gweinydd. Gall copïau wrth gefn a logiau gynnwys data o hyd.",
     "credits": "Adeiladwyd gyda Svelte + Go.",
-    "creditsSource": "Issues o API cyhoeddus GitHub."
+    "creditsSource": "Mae pob cerdyn yn dangos y traciwr materion cyhoeddus y daw ohono."
   },
   "time": {
     "today": "heddiw",

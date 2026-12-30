@@ -1,9 +1,13 @@
 <script>
+  import { openDialog } from '../dialog.js';
+  import { projectInfo } from '../project.js';
+  import ProjectName from './ProjectName.svelte';
+  import IssueLink from './IssueLink.svelte';
   import ProjectMetrics from './ProjectMetrics.svelte';
-  import { createEventDispatcher } from 'svelte';
-  import { renderMarkdown } from '../markdown.js';
+  import { createEventDispatcher, tick } from 'svelte';
+  import IssueDescription from './IssueDescription.svelte';
   import { t } from '../i18n/index.js';
-  import { favorites, blocks, issueTarget, hasTarget, targetLabel } from '../stores/favorites.js';
+  import { favorites, blocks, issueTarget, hasTarget } from '../stores/favorites.js';
   import { flagIssue } from '../api/client.js';
 
   export let issue;
@@ -28,10 +32,20 @@
   let flagSuccess = false;
   let flagError = false;
 
-  $: descriptionHtml = issue ? renderMarkdown(issue.description, $t('detail.noDescription')) : '';
+  $: project = issue && projectInfo(issue);
 
   function close() {
     dispatch('close');
+  }
+
+  function openDetails(node) {
+    return openDialog(node, close, async () => {
+      // Advancing in the dialog replaces the card that opened it.
+      await tick();
+      if (mode === 'swipe' && document.activeElement === document.body) {
+        document.querySelector('.card-stack .card.is-top')?.focus();
+      }
+    });
   }
 
   function handleKeydown(event) {
@@ -156,7 +170,6 @@
 
   $: repo = issueTarget(issue, 'repo');
   $: org = issueTarget(issue, 'org');
-  $: prefix = org && issue.repo.startsWith(`${org.item_name}/`) ? org.item_name : '';
   $: issueAge = issue ? formatAge(issue.created_at, $t) : '';
   $: languageIcon = issue ? getDeviconClass(issue.language) : null;
   $: isRepoFavorited = hasTarget($favorites, repo);
@@ -246,7 +259,7 @@
 
 {#if isOpen && issue}
   <!-- svelte-ignore a11y_click_events_have_key_events a11y_interactive_supports_focus -->
-  <div class="modal-backdrop" on:click={handleBackdropClick} role="dialog" aria-modal="true">
+  <dialog use:openDetails class="modal-backdrop" aria-label="{project.label} · {issue.title}" on:click={handleBackdropClick}>
     <div class="modal">
       <!-- Language watermark -->
       {#if languageIcon}
@@ -259,16 +272,7 @@
       <div class="modal-header">
         <div class="header-left">
           <div class="header-top">
-            {#if repo && repo.host !== 'github.com'}
-              <span class="source-host">{repo.host}</span>
-            {/if}
-            <div class="repo-info" title={repo ? targetLabel(repo) : issue.repo}>
-              {#if prefix}
-                <span class="org-name">{prefix}</span>
-                <span class="repo-separator">/</span>
-              {/if}
-              <span class="repo-name">{prefix ? issue.repo.slice(prefix.length + 1) : issue.repo}</span>
-            </div>
+            <ProjectName {project} />
             <ProjectMetrics {issue} size="detail" />
           </div>
           {#if issue.repo_description}
@@ -324,7 +328,7 @@
               </div>
             {/if}
           </div>
-          <button class="close-btn" on:click={close} aria-label="Close">✕</button>
+          <button class="close-btn" on:click={close} aria-label={$t('common.close')}>✕</button>
         </div>
       </div>
 
@@ -343,7 +347,7 @@
         </div>
 
         <div class="description">
-          {@html descriptionHtml}
+          <IssueDescription text={issue.description} markdown={project.markdown} />
         </div>
       </div>
 
@@ -373,9 +377,7 @@
         <button class="action-btn skip" on:click={() => handleSwipe('left')}>
           {mode === 'saved' ? $t('common.close') : $t('common.skip')}
         </button>
-        <a href={issue.url} target="_blank" rel="noopener noreferrer" class="action-btn github">
-          <i class="fa-brands fa-github"></i> {$t('detail.viewOnGitHub')}
-        </a>
+        <IssueLink {project} title={issue.title} />
         {#if mode === 'saved'}
           <button class="action-btn remove" on:click={handleRemove}>
             {$t('common.remove')}
@@ -446,11 +448,19 @@
         </div>
       {/if}
     </div>
-  </div>
+  </dialog>
 {/if}
 
 <style>
-  .modal-backdrop {
+  .modal-backdrop:global([open]) {
+    width: 100%;
+    height: 100%;
+    max-width: none;
+    max-height: none;
+    margin: 0;
+    padding: 0;
+    color: inherit;
+    border: 0;
     position: fixed;
     inset: 0;
     background: var(--bg-primary);
@@ -508,50 +518,20 @@
     gap: 8px;
   }
 
-  .source-host {
-    color: var(--text-secondary);
-    font-size: 13px;
-    overflow-wrap: anywhere;
-  }
-
-  .repo-info {
-    display: flex;
-    align-items: baseline;
-    gap: 2px;
-  }
-
   .repo-description {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    overflow-wrap: anywhere;
     color: var(--text-tertiary);
     font-size: 14px;
     line-height: 1.4;
     margin: 0;
   }
 
-  .org-name, .repo-name {
-    min-width: 0;
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
-  }
-
-  .org-name {
-    color: var(--text-secondary);
-    font-size: 16px;
-    font-weight: 500;
-  }
-
-  .repo-separator {
-    color: var(--text-muted);
-    font-size: 16px;
-  }
-
-  .repo-name {
-    color: var(--text-primary);
-    font-size: 16px;
-    font-weight: 600;
-  }
-
   .header-actions {
+    margin-left: 8px;
     display: flex;
     align-items: center;
     gap: 8px;
@@ -684,6 +664,7 @@
   }
 
   .title {
+    overflow-wrap: anywhere;
     font-size: 24px;
     font-weight: 600;
     color: var(--text-primary);
@@ -711,6 +692,7 @@
   }
 
   .description {
+    overflow-wrap: anywhere;
     font-family: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace;
     font-size: 15px;
     line-height: 1.6;
@@ -864,9 +846,12 @@
     z-index: 1;
   }
 
-  .action-btn {
+  .action-btn,
+  .modal-actions :global(.issue-link) {
     flex: 1;
-    padding: 14px 16px;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    padding: 14px 6px;
     border: none;
     border-radius: 10px;
     font-size: 16px;
@@ -881,11 +866,13 @@
     gap: 8px;
   }
 
-  .action-btn:hover {
+  .action-btn:hover,
+  .modal-actions :global(.issue-link):hover {
     transform: translateY(-1px);
   }
 
-  .action-btn:active {
+  .action-btn:active,
+  .modal-actions :global(.issue-link):active {
     transform: translateY(0);
   }
 
@@ -894,7 +881,8 @@
     color: var(--color-skip-light);
   }
 
-  .action-btn.github {
+  .modal-actions :global(.issue-link) {
+    flex-grow: 2;
     background: var(--bg-elevated);
     color: var(--text-primary);
   }
@@ -1053,7 +1041,7 @@
   }
 
   @media (min-width: 640px) {
-    .modal-backdrop {
+    .modal-backdrop:global([open]) {
       background: rgba(0, 0, 0, 0.85);
       padding: 20px;
       align-items: center;
@@ -1080,7 +1068,8 @@
     .header-top {
       flex-direction: row;
       align-items: center;
-      gap: 20px;
+      flex-wrap: wrap;
+      gap: 8px 20px;
     }
 
     .modal-scroll {
@@ -1099,7 +1088,8 @@
       padding: 16px 20px;
     }
 
-    .action-btn {
+    .action-btn,
+    .modal-actions :global(.issue-link) {
       padding: 12px 20px;
     }
   }

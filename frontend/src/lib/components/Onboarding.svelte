@@ -220,11 +220,11 @@
     } catch (err) {
       githubLookupState = 'error';
       if (err.code === 'user_not_found') {
-        githubError = "Couldn't find that username";
+        githubError = $t('onboarding.github.errorNotFound');
       } else if (err.code === 'rate_limited') {
-        githubError = "GitHub is busy, try again in a minute";
+        githubError = $t('onboarding.github.errorRateLimited');
       } else {
-        githubError = "Unable to connect to GitHub";
+        githubError = $t('onboarding.github.errorGeneric');
       }
     }
   }
@@ -373,10 +373,10 @@
         <span>{$t('onboarding.connectAccounts')}</span>
       </div>
 
+      <p class="profile-hint">{$t('onboarding.github.optional')}</p>
       {#if githubLookupState === 'success' && githubProfile}
         <!-- Connected state -->
         <div class="connected-account">
-          <img src={githubProfile.avatar_url} alt="" class="avatar" />
           <div class="account-info">
             <span class="account-name">{githubProfile.username}</span>
             <span class="account-detected">
@@ -392,7 +392,7 @@
               {/if}
             </span>
           </div>
-          <button class="btn-remove" on:click={clearGitHub} title="Remove">
+          <button class="btn-remove" on:click={clearGitHub} title={$t('common.remove')}>
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <line x1="18" y1="6" x2="6" y2="18"></line>
               <line x1="6" y1="6" x2="18" y2="18"></line>
@@ -447,10 +447,6 @@
             <li>{$t('onboarding.github.notUsed2')}</li>
             <li>{$t('onboarding.github.notUsed3')}</li>
           </ul>
-        </div>
-
-        <div class="platform-hint">
-          <span class="hint-label">{$t('onboarding.comingSoon')}</span> {$t('onboarding.comingSoonPlatforms')}
         </div>
       {/if}
     </div>
@@ -980,13 +976,6 @@
     width: 100%;
   }
 
-  .avatar {
-    width: 48px;
-    height: 48px;
-    border-radius: 50%;
-    background: var(--bg-secondary);
-  }
-
   .account-info {
     flex: 1;
     display: flex;
@@ -1111,16 +1100,10 @@
     padding-left: 4px;
   }
 
-  .platform-hint {
-    margin-top: 24px;
-    padding: 12px 16px;
-    background: var(--bg-secondary);
-    border-radius: 8px;
+  .profile-hint {
+    max-width: 400px;
+    margin-bottom: 12px;
     font-size: 14px;
-    color: var(--text-tertiary);
-  }
-
-  .hint-label {
     color: var(--text-secondary);
   }
 

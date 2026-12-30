@@ -42,7 +42,7 @@
   "onboarding": {
     "aboutYou": "About you",
     "selectLanguages": "Select the languages you can read, so we can filter out those you cannot",
-    "connectAccounts": "Connect accounts (optional)",
+    "connectAccounts": "GitHub profile (optional)",
     "whatEnjoy": "What do you enjoy?",
     "selectContributions": "Select all the types of contributions you'd like to make, to help us find appropriate issues",
     "languagesKnow": "Languages you know?",
@@ -53,9 +53,8 @@
     "otherLanguage": "Other language...",
     "saveFailed": "Could not save your preferences. Please try again.",
     "letsGo": "Let's go!",
-    "comingSoon": "Coming soon:",
-    "comingSoonPlatforms": "GitLab, Forgejo, Sourcehut",
     "github": {
+      "optional": "You can skip the GitHub profile lookup and still browse issues from every enabled source.",
       "placeholder": "GitHub username",
       "lookUp": "Look up",
       "foundLanguages": "We found {count} languages in your repos",
@@ -101,7 +100,7 @@
     "headers": {
       "id": "ID",
       "language": "Language",
-      "repo": "Repo",
+      "repo": "Project",
       "title": "Title",
       "created": "Created",
       "link": "Link"
@@ -111,23 +110,25 @@
     "title": "Saved Issues",
     "empty": "No saved issues yet",
     "emptyHint": "Swipe right on issues you want to work on",
-    "viewOnGitHub": "View on GitHub",
     "loading": "Loading saved issues...",
     "failedToLoad": "Failed to load saved issues",
     "groupBy": "Group by:",
     "groupDate": "Date saved",
     "groupLanguage": "Language",
     "groupStatus": "Status",
-    "groupRepo": "Repository",
+    "groupRepo": "Project",
     "openIssues": "Open Issues",
     "closedIssues": "Closed Issues",
+    "unavailableIssues": "Unavailable Issues",
+    "open": "Open",
     "closed": "Closed",
+    "unavailable": "Unavailable",
     "savedOn": "Saved {date}",
     "unknown": "Unknown"
   },
   "detail": {
     "noDescription": "No description available",
-    "viewOnGitHub": "GitHub"
+    "viewOnSource": "View on {source}"
   },
   "profile": {
     "title": "Profile",
@@ -247,7 +248,7 @@
     "dataGithub": "Only if you choose to add it",
     "dataNote": "Reset deletes your account data from the live database. Backups and infrastructure logs may persist. Logs may include your IP address.",
     "credits": "Built with Svelte + Go.",
-    "creditsSource": "Issues sourced from GitHub's public API."
+    "creditsSource": "Each card shows the public issue tracker it comes from."
   },
   "time": {
     "today": "today",

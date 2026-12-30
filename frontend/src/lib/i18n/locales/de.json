@@ -42,7 +42,7 @@
   "onboarding": {
     "aboutYou": "Über dich",
     "selectLanguages": "Wähle die Sprachen, die du lesen kannst, damit wir die anderen herausfiltern können",
-    "connectAccounts": "Konten verbinden (optional)",
+    "connectAccounts": "GitHub-Profil (optional)",
     "whatEnjoy": "Was machst du gerne?",
     "selectContributions": "Wähle alle Arten von Beiträgen, die du leisten möchtest, um passende Issues zu finden",
     "languagesKnow": "Programmiersprachen?",
@@ -53,9 +53,8 @@
     "otherLanguage": "Andere Sprache...",
     "saveFailed": "Deine Einstellungen konnten nicht gespeichert werden. Bitte versuche es erneut.",
     "letsGo": "Los geht's!",
-    "comingSoon": "Demnächst:",
-    "comingSoonPlatforms": "GitLab, Forgejo, Sourcehut",
     "github": {
+      "optional": "Du kannst die GitHub-Profilsuche überspringen und trotzdem Issues aus allen aktivierten Quellen durchsuchen.",
       "placeholder": "GitHub-Benutzername",
       "lookUp": "Nachschlagen",
       "foundLanguages": "Wir haben {count} Sprachen in deinen Repos gefunden",
@@ -101,7 +100,7 @@
     "headers": {
       "id": "ID",
       "language": "Sprache",
-      "repo": "Repo",
+      "repo": "Projekt",
       "title": "Titel",
       "created": "Erstellt",
       "link": "Link"
@@ -111,23 +110,25 @@
     "title": "Gespeicherte Issues",
     "empty": "Noch keine gespeicherten Issues",
     "emptyHint": "Wische nach rechts bei Issues, an denen du arbeiten möchtest",
-    "viewOnGitHub": "Auf GitHub ansehen",
     "loading": "Gespeicherte Issues werden geladen...",
     "failedToLoad": "Gespeicherte Issues konnten nicht geladen werden",
     "groupBy": "Gruppieren nach:",
     "groupDate": "Speicherdatum",
     "groupLanguage": "Sprache",
     "groupStatus": "Status",
-    "groupRepo": "Repository",
+    "groupRepo": "Projekt",
     "openIssues": "Offene Issues",
     "closedIssues": "Geschlossene Issues",
+    "unavailableIssues": "Nicht verfügbare Issues",
+    "open": "Offen",
     "closed": "Geschlossen",
+    "unavailable": "Nicht verfügbar",
     "savedOn": "Gespeichert am {date}",
     "unknown": "Unbekannt"
   },
   "detail": {
     "noDescription": "Keine Beschreibung verfügbar",
-    "viewOnGitHub": "GitHub"
+    "viewOnSource": "Auf {source} ansehen"
   },
   "profile": {
     "title": "Profil",
@@ -243,7 +244,7 @@
     "dataGithub": "Nur wenn du es hinzufügst",
     "dataNote": "Beim Zurücksetzen werden deine Kontodaten auf dem Server gelöscht. Daten können in Sicherungen und Protokollen verbleiben.",
     "credits": "Gebaut mit Svelte + Go.",
-    "creditsSource": "Issues von GitHubs öffentlicher API."
+    "creditsSource": "Jede Karte zeigt, aus welchem öffentlichen Issue-Tracker das Issue stammt."
   },
   "time": {
     "today": "heute",

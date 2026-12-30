@@ -42,7 +42,7 @@
   "onboarding": {
     "aboutYou": "關於你",
     "selectLanguages": "選擇你能閱讀的語言，以便我們過濾掉你看不懂的內容",
-    "connectAccounts": "連結帳戶（選用）",
+    "connectAccounts": "GitHub 個人資料（選填）",
     "whatEnjoy": "你喜歡做什麼？",
     "selectContributions": "選擇你想要做的貢獻類型，幫助我們找到合適的 Issue",
     "languagesKnow": "你會哪些程式語言？",
@@ -53,9 +53,8 @@
     "otherLanguage": "其他語言...",
     "saveFailed": "無法儲存你的偏好設定。請再試一次。",
     "letsGo": "開始吧！",
-    "comingSoon": "即將支援：",
-    "comingSoonPlatforms": "GitLab、Forgejo、Sourcehut",
     "github": {
+      "optional": "即使略過 GitHub 個人資料查詢，你仍可瀏覽所有已啟用來源的議題。",
       "placeholder": "GitHub 使用者名稱",
       "lookUp": "查詢",
       "foundLanguages": "我們在你的儲存庫中發現了 {count} 種語言",
@@ -101,7 +100,7 @@
     "headers": {
       "id": "ID",
       "language": "語言",
-      "repo": "儲存庫",
+      "repo": "專案",
       "title": "標題",
       "created": "建立時間",
       "link": "連結"
@@ -111,23 +110,25 @@
     "title": "已儲存的 Issue",
     "empty": "尚無儲存的 Issue",
     "emptyHint": "向右滑動儲存你想解決的 Issue",
-    "viewOnGitHub": "在 GitHub 上檢視",
     "loading": "正在載入已儲存的 Issue...",
     "failedToLoad": "載入已儲存的 Issue 失敗",
     "groupBy": "分組方式：",
     "groupDate": "儲存日期",
     "groupLanguage": "語言",
     "groupStatus": "狀態",
-    "groupRepo": "儲存庫",
+    "groupRepo": "專案",
     "openIssues": "開放的 Issue",
     "closedIssues": "已關閉的 Issue",
+    "unavailableIssues": "無法存取的 Issue",
+    "open": "開放中",
     "closed": "已關閉",
+    "unavailable": "無法存取",
     "savedOn": "儲存於 {date}",
     "unknown": "未知"
   },
   "detail": {
     "noDescription": "暫無描述",
-    "viewOnGitHub": "GitHub"
+    "viewOnSource": "在 {source} 上檢視"
   },
   "profile": {
     "title": "個人資料",
@@ -243,7 +244,7 @@
     "dataGithub": "僅在你選擇新增時",
     "dataNote": "重設將刪除伺服器上的帳戶資料。備份和日誌中可能仍保留部分資料。",
     "credits": "使用 Svelte + Go 建構。",
-    "creditsSource": "Issue 來源於 GitHub 公開 API。"
+    "creditsSource": "每張卡片都會顯示議題來自哪個公開的追蹤平台。"
   },
   "time": {
     "today": "今天",

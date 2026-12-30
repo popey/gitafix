@@ -27,32 +27,104 @@ async function selectLanguage(page, language) {
   await next.click();
 }
 
+async function checkProjectLink(page, source, url) {
+  const link = page.locator('.modal .issue-link');
+  assert.equal(await link.innerText(), `View on ${source}`);
+  assert.equal(await link.getAttribute('href'), url);
+  assert.equal(await link.getAttribute('rel'), 'noopener noreferrer');
+  assert.ok(await page.locator('.modal').evaluate(el => el.scrollWidth <= el.clientWidth));
+  await page.locator('.modal .skip').press('Tab');
+  assert.ok(await link.evaluate(el => el === document.activeElement));
+}
+
+async function checkNativeDismissal(page, opener) {
+  const dialog = page.locator('dialog');
+  await dialog.evaluate(el => el.requestClose());
+  await dialog.waitFor({ state: 'detached' });
+  assert.ok(await opener.evaluate(el => el === document.activeElement));
+  await page.keyboard.press('Enter');
+  await page.locator('dialog:modal').waitFor();
+}
+
 async function checkSourceActions(page) {
+  const path = 'ubuntu/+source/' + 'long-package-name-'.repeat(6) + 'demo';
+  const url = `https://bugs.launchpad.net/${path}/+bug/1`;
+  const description = '**Plain** <img src="https://example.org/unsafe">';
   await page.locator('.card-stack .empty').waitFor();
   sql(`INSERT INTO issues (platform,host,external_id,project_id,namespace_id,namespace,repo,
         title,language,description,repo_stars,tags,url,created_at) VALUES
+    ('gitlab','gitlab.com','2','48','7','sample','sample/docs','First card','Go',
+     'Skip this issue in detail view',20,'["good first issue"]','https://gitlab.com/sample/docs/-/issues/2',CURRENT_TIMESTAMP),
     ('gitlab','gitlab.com','1','47','6','org/sub','org/sub/api','Nested project','Go',
      'This issue can be blocked by namespace',20,'["beginner"]','https://gitlab.com/org/sub/api/-/issues/1',CURRENT_TIMESTAMP),
-    ('tracker','tracker.test','1','47','','','org/sub/api','Independent tracker','Go',
-     'A tracker without an owner',20,'[]','https://tracker.test/1',CURRENT_TIMESTAMP);`);
-  sql("UPDATE issues SET project_url='https://gitlab.com/org/sub/api' WHERE platform='gitlab'");
+    ('launchpad','launchpad.net','1','47','','','${path}','Independent tracker','Go',
+     '${description}',NULL,'[]','${url}',CURRENT_TIMESTAMP);`);
+  sql("UPDATE issues SET project_url='https://gitlab.com/org/sub/api' WHERE platform='gitlab' AND project_id='47'");
   await page.locator('.card-stack .empty button').click();
-  await page.locator('.card').filter({ hasText: 'Nested project' }).waitFor();
-  await page.keyboard.press('ArrowUp');
+
+  // The labels rank First card ahead of Nested project. Skipping in detail
+  // view replaces the original opener while the dialog stays open.
+  await page.locator('.card').filter({ hasText: 'First card' }).press('Enter');
+  await page.locator('.modal .skip').press('Enter');
+  const nextTitle = page.locator('.modal .title').filter({ hasText: 'Nested project' });
+  await nextTitle.waitFor();
+  await page.keyboard.press('Escape');
+  await page.locator('.card:focus').filter({ hasText: 'Nested project' }).waitFor();
+  await page.keyboard.press('Enter');
+  await nextTitle.waitFor();
   assert.equal(await page.locator('.modal .org-name').innerText(), 'org/sub');
   assert.equal(await page.locator('.modal .source-host').innerText(), 'gitlab.com');
+  await checkProjectLink(page, 'GitLab', 'https://gitlab.com/org/sub/api/-/issues/1');
   await page.locator('.header-actions > .header-action-btn').click();
   await page.locator('.header-actions > .active').waitFor();
   await page.locator('.menu-container > button').click();
   await page.locator('.menu-dropdown .danger').nth(1).click();
-  await page.locator('.card').filter({ hasText: 'Independent tracker' }).waitFor();
-  await page.keyboard.press('ArrowUp');
+  const card = page.locator('.card').filter({ hasText: 'Independent tracker' });
+  await card.waitFor();
+  assert.ok((await card.getAttribute('aria-label')).includes(path));
+  assert.equal(await card.locator('.description').innerText(), description);
+  assert.equal(await card.locator('.stats-inline, .org-name, img, strong').count(), 0);
+  assert.ok(await card.evaluate(el => el.scrollWidth <= el.clientWidth));
+  await card.press('Enter');
+  await checkProjectLink(page, 'Launchpad', url);
+  assert.ok((await page.locator('.modal .issue-link').getAttribute('aria-label')).includes(path));
+  assert.equal(await page.locator('.modal .description').innerText(), description);
+  assert.equal(await page.locator('.modal .stats-inline, .modal img, .modal strong').count(), 0);
   await page.locator('.menu-container > button').click();
   await page.locator('.menu-dropdown').waitFor();
   assert.equal(await page.locator('.header-actions > .active').count(), 0);
   assert.equal(await page.locator('.menu-dropdown .danger').count(), 1);
   assert.equal(await page.locator('.menu-dropdown .fa-heart').count(), 0);
   await page.keyboard.press('Escape');
+}
+
+async function checkSavedStatuses(page) {
+  // Add two inactive saves to the same account as the real swipe.
+  sql(`INSERT INTO saved_issues (user_id,issue_id)
+       SELECT s.user_id,i.id FROM saved_issues s CROSS JOIN issues i
+       WHERE s.issue_id=(SELECT id FROM issues WHERE github_id=1) AND i.github_id IN (6,7)`);
+  await page.locator('nav [aria-label="Saved issues"]').click();
+  await page.getByText('A friendly issue').first().waitFor();
+  const list = page.locator('.saved-list');
+  const select = list.locator('#sort-select');
+  assert.equal(await select.inputValue(), 'date');
+  for (const [repo, title, status] of [
+    ['example/demo', 'A friendly issue', 'Open'],
+    ['example/archive', 'Completed task', 'Closed'],
+    ['example/removed', 'Missing project', 'Unavailable']
+  ]) {
+    const name = `github.com · ${repo} · ${title} · ${status}`;
+    const button = list.getByRole('button', { name, exact: true });
+    assert.equal(await button.locator('.status-badge').innerText(), status);
+  }
+
+  await select.selectOption('status');
+  assert.deepEqual(await list.locator('.group-label, .item-title').allTextContents(), [
+    'Open Issues', 'A friendly issue',
+    'Closed Issues', 'Completed task',
+    'Unavailable Issues', 'Missing project'
+  ]);
+  assert.deepEqual(await list.locator('.group-count').allTextContents(), ['1', '1', '1']);
 }
 
 async function checkSiteStats(page) {
@@ -88,6 +160,9 @@ try {
   execFileSync(binary, ['-report'], { env });
   sql(`INSERT INTO users (id) VALUES ('${legacy}');
        INSERT INTO user_preferences (user_id,languages) VALUES ('${legacy}','["Go"]');
+       INSERT INTO issues (github_id,title,repo,url,state,created_at) VALUES
+       (6,'Completed task','example/archive','https://github.com/example/archive/issues/1','closed',CURRENT_TIMESTAMP),
+       (7,'Missing project','example/removed','https://github.com/example/removed/issues/1','unavailable',CURRENT_TIMESTAMP);
        INSERT INTO issues (github_id,title,repo,language,description,repo_stars,tags,url,created_at)
        VALUES (1,'A friendly issue','example/demo','Go','Helpful **formatting** and ![image](https://example.org/image.png) [ok](https://example.org/docs) [no](http://example.org/)',20,'[]','https://github.com/example/demo/issues/1',CURRENT_TIMESTAMP);`);
   await startApi();
@@ -122,7 +197,18 @@ try {
         await page.locator('.btn-next').click();
       }
       await page.locator('.card strong').filter({ hasText: 'formatting' }).first().waitFor();
-      assert.equal(await page.locator('.card img[src*="example.org"]').count(), 0);
+      await page.locator('.card').press('Space');
+      await checkProjectLink(page, 'GitHub', 'https://github.com/example/demo/issues/1');
+      for (const view of ['.card', '.modal']) {
+        const body = page.locator(view + ' .description');
+        assert.equal(await body.locator('strong').innerText(), 'formatting');
+        assert.equal(await body.locator('img, iframe').count(), 0);
+        assert.equal(await body.locator('a[href]').getAttribute('href'), 'https://example.org/docs');
+      }
+      await checkNativeDismissal(page, page.locator('.card'));
+      await checkProjectLink(page, 'GitHub', 'https://github.com/example/demo/issues/1');
+      await page.keyboard.press('Escape');
+      await page.locator('.card:focus').waitFor();
       assert.equal(await page.evaluate(() => localStorage.getItem('gitafix_device_id')), null);
       const links = page.locator('.card .description a[href]');
       assert.deepEqual(await links.evaluateAll(anchors => anchors.map(a => a.getAttribute('href'))),
@@ -164,9 +250,17 @@ try {
         console.log('Block, refill and genuine exhaustion passed');
       }
       await checkSourceActions(page);
-      await page.locator('nav [aria-label="Saved issues"]').click();
-      await page.getByText('A friendly issue').first().waitFor();
+      await checkSavedStatuses(page);
       await page.locator('nav [aria-label="Profile"]').click();
+      const allIssues = page.locator('.stat-clickable').filter({ hasText: 'Total in backend database' });
+      await allIssues.press('Enter');
+      const row = page.locator('.issues-table tr').filter({ hasText: 'Independent tracker' });
+      assert.equal(await row.locator('.source-host').innerText(), 'launchpad.net');
+      assert.equal(await row.locator('.issue-link').innerText(), 'View on Launchpad');
+      assert.ok(await page.locator('.modal-container .modal-scroll').evaluate(el => el.scrollWidth <= el.clientWidth));
+      await checkNativeDismissal(page, allIssues);
+      await row.waitFor();
+      await page.keyboard.press('Escape');
       await checkSiteStats(page);
       await page.locator('.tabs .tab').last().click();
       for (const name of ['org/sub/api', 'org/sub']) {
@@ -174,7 +268,7 @@ try {
         await item.locator('button').click();
         await item.waitFor({ state: 'detached' });
       }
-      sql("DELETE FROM issues WHERE platform IN ('gitlab','tracker')");
+      sql("DELETE FROM issues WHERE platform IN ('gitlab','launchpad')");
       await page.locator('.delete-btn').click();
       await page.locator('.confirm-delete-btn').click();
       await page.locator('.btn-next').waitFor();

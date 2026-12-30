@@ -42,7 +42,7 @@
   "onboarding": {
     "aboutYou": "Sobre você",
     "selectLanguages": "Escolha os idiomas que você lê para filtrarmos o feed",
-    "connectAccounts": "Contas (opcional)",
+    "connectAccounts": "Perfil do GitHub (opcional)",
     "whatEnjoy": "Do que você gosta?",
     "selectContributions": "Quais tipos de contribuição você quer fazer?",
     "languagesKnow": "Linguagens?",
@@ -53,9 +53,8 @@
     "otherLanguage": "Outro idioma...",
     "saveFailed": "Não foi possível salvar suas preferências. Tente novamente.",
     "letsGo": "Vamos lá!",
-    "comingSoon": "Em breve:",
-    "comingSoonPlatforms": "GitLab, Forgejo, Sourcehut",
     "github": {
+      "optional": "Você pode pular a busca pelo perfil do GitHub e explorar as issues de todas as fontes ativadas.",
       "placeholder": "Usuário GitHub",
       "lookUp": "Buscar",
       "foundLanguages": "Achamos {count} linguagens nos seus repos",
@@ -101,7 +100,7 @@
     "headers": {
       "id": "ID",
       "language": "Linguagem",
-      "repo": "Repo",
+      "repo": "Projeto",
       "title": "Título",
       "created": "Criado",
       "link": "Link"
@@ -111,23 +110,25 @@
     "title": "Salvos",
     "empty": "Nenhum issue salvo",
     "emptyHint": "Deslize para a direita o que te interessar",
-    "viewOnGitHub": "Ver no GitHub",
     "loading": "Carregando...",
     "failedToLoad": "Erro ao carregar",
     "groupBy": "Agrupar:",
     "groupDate": "Data",
     "groupLanguage": "Linguagem",
     "groupStatus": "Status",
-    "groupRepo": "Repositório",
+    "groupRepo": "Projeto",
     "openIssues": "Abertos",
     "closedIssues": "Fechados",
+    "unavailableIssues": "Indisponíveis",
+    "open": "Aberto",
     "closed": "Fechado",
+    "unavailable": "Indisponível",
     "savedOn": "Salvo em {date}",
     "unknown": "Ignorado"
   },
   "detail": {
     "noDescription": "Sem descrição",
-    "viewOnGitHub": "GitHub"
+    "viewOnSource": "Ver no {source}"
   },
   "profile": {
     "title": "Perfil",
@@ -243,7 +244,7 @@
     "dataGithub": "Só se você conectar",
     "dataNote": "A redefinição exclui os dados da conta do servidor. Os dados podem permanecer em backups e registros.",
     "credits": "Svelte + Go.",
-    "creditsSource": "API do GitHub."
+    "creditsSource": "Cada cartão mostra o rastreador público de issues de origem."
   },
   "time": {
     "today": "hoje",
