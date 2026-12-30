@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { getConfig, lookupGitHubProfile } from '../api/client.js';
   import { t, locale, locales, setLocale } from '../i18n/index.js';
+  import { languageOptions } from '../languages.js';
   import { completeOnboarding } from '../stores/user.js';
 
   let saving = false;
@@ -157,10 +158,7 @@
     if (!trimmed || !canAddMoreLanguages) return;
 
     // Check if it matches an existing language (case-insensitive)
-    const matchingLang = languages.find(l =>
-      [l.label, l.id, ...(l.aliases || []), l.github_name, ...(l.github_names || [])]
-        .some(name => name?.toLowerCase() === trimmed.toLowerCase())
-    );
+    const matchingLang = languageOptions(languages).get(trimmed.toLowerCase());
 
     if (matchingLang) {
       // Select the existing language instead of adding a custom one
