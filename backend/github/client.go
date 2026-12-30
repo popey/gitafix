@@ -1,9 +1,11 @@
 package github
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"net/url"
@@ -157,7 +159,7 @@ type RepoInfo struct {
 	Description     string `json:"description"`
 	Fork            bool   `json:"fork"`
 	Archived        bool   `json:"archived"`
-	Contributors    int    // Fetched separately
+	Contributors    *int   `json:"-"` // Fetched separately
 }
 
 // FetchAndStoreIssues searches GitHub for beginner-friendly issues across all languages
@@ -334,13 +336,7 @@ func storeSearchResults(ctx context.Context, client *http.Client, token string, 
 			repoInfo.Contributors = fetchContributorCount(ctx, client, token, repo)
 		}
 
-		if repoInfo.Language == "" {
-			repoInfo.Language = fallbackLang
-		}
-		if taskLanguage == "" {
-			taskLanguage = repoInfo.Language
-		}
-		added, err := storeIssue(ctx, issue, repoInfo, project, repo, number, taskLanguage, detectedLang, langConfidence)
+		added, err := storeIssue(ctx, issue, repoInfo, project, repo, number, taskLanguage, fallbackLang, detectedLang, langConfidence)
 		if err != nil {
 			log.Printf("Error storing issue %d: %v", issue.ID, err)
 			continue
@@ -364,7 +360,7 @@ func storeSearchResults(ctx context.Context, client *http.Client, token string, 
 
 // Refresh the local row in place. REPLACE would break references from
 // saves, swipes and flags. Only a new row starts with no last_checked_at.
-func storeIssue(ctx context.Context, issue SearchIssue, info RepoInfo, p project, repo, number, language, human string, confidence float64) (bool, error) {
+func storeIssue(ctx context.Context, issue SearchIssue, info RepoInfo, p project, repo, number, taskLanguage, fallbackLang, human string, confidence float64) (bool, error) {
 	tags := make([]string, len(issue.Labels))
 	for i, label := range issue.Labels {
 		tags[i] = label.Name
@@ -375,6 +371,13 @@ func storeIssue(ctx context.Context, issue SearchIssue, info RepoInfo, p project
 		return false, err
 	}
 	defer tx.Rollback()
+	// A path alone cannot distinguish a rename from a transfer. Only
+	// discard a known project metric when the native IDs disagree.
+	const sameProject = "(project_id=excluded.project_id OR project_id='path:'||lower(repo))"
+	// The search language is a hint for new issues. Never let it
+	// overwrite a known language if the repository lookup omits one.
+	info.Language = strings.TrimSpace(info.Language)
+	language := cmp.Or(taskLanguage, info.Language)
 	var inserted bool
 	err = tx.QueryRowContext(ctx, `
         INSERT INTO issues (platform,host,external_id,github_id,project_id,namespace_id,namespace,project_url,
@@ -384,17 +387,21 @@ func storeIssue(ctx context.Context, issue SearchIssue, info RepoInfo, p project
         ON CONFLICT(platform,host,external_id) DO UPDATE SET
             project_id=excluded.project_id,namespace_id=excluded.namespace_id,namespace=excluded.namespace,
             project_url=excluded.project_url,repo=excluded.repo,lookup_key=excluded.lookup_key,url=excluded.url,
-            title=excluded.title,description=excluded.description,repo_language=excluded.repo_language,
-            language=excluded.language,tags=excluded.tags,comment_count=excluded.comment_count,
+            title=excluded.title,description=excluded.description,
+            repo_language=COALESCE(NULLIF(?,''),CASE WHEN `+sameProject+` THEN COALESCE(repo_language,language) END,''),
+            language=COALESCE(NULLIF(?,''),CASE WHEN `+sameProject+` THEN NULLIF(repo_language,'') END,language,''),
+            tags=excluded.tags,comment_count=excluded.comment_count,
             repo_stars=excluded.repo_stars,repo_description=excluded.repo_description,
             detected_language=excluded.detected_language,language_confidence=excluded.language_confidence,
-            repo_contributors=excluded.repo_contributors,repo_forks=excluded.repo_forks,
+            repo_contributors=COALESCE(excluded.repo_contributors,CASE WHEN `+sameProject+` THEN repo_contributors END),
+            repo_forks=excluded.repo_forks,
             last_checked_at=CURRENT_TIMESTAMP,state='open',closed_at=NULL
         RETURNING last_checked_at IS NULL`,
 		strconv.FormatInt(issue.ID, 10), issue.ID, p.id, p.namespaceID, p.namespace, p.url,
-		repo, number, issue.HTMLURL, issue.Title, issue.Body, info.Language, language, string(tagsJSON),
+		repo, number, issue.HTMLURL, issue.Title, issue.Body,
+		cmp.Or(info.Language, fallbackLang), cmp.Or(language, fallbackLang), string(tagsJSON),
 		issue.CreatedAt, issue.Comments, info.StargazersCount, info.Description, human, confidence,
-		info.Contributors, info.ForksCount).Scan(&inserted)
+		info.Contributors, info.ForksCount, info.Language, language).Scan(&inserted)
 	if err != nil {
 		return false, err
 	}
@@ -473,14 +480,16 @@ func fetchRepoInfo(ctx context.Context, client *http.Client, token, repo string)
 	return info
 }
 
-// fetchContributorCount gets the number of contributors using pagination headers
-func fetchContributorCount(ctx context.Context, client *http.Client, token, repo string) int {
+// A failed or skipped lookup must not overwrite a known count. The
+// contributors endpoint uses one item per page, so the last page is the
+// count. Without pagination only an actual empty list confirms zero.
+func fetchContributorCount(ctx context.Context, client *http.Client, token, repo string) *int {
 	// Use per_page=1 and parse Link header to get total count
 	contributorsURL := fmt.Sprintf("https://api.github.com/repos/%s/contributors?per_page=1&anon=true", repo)
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, contributorsURL, nil)
 	if err != nil {
-		return 0
+		return nil
 	}
 	req.Header.Set("Accept", "application/vnd.github.v3+json")
 	if token != "" {
@@ -489,51 +498,50 @@ func fetchContributorCount(ctx context.Context, client *http.Client, token, repo
 
 	resp, err := client.Do(req)
 	if err != nil {
-		return 0
+		return nil
 	}
 	defer resp.Body.Close()
 
-	// Track core API rate limit
 	updateRateLimit(resp, "core")
-
-	if resp.StatusCode != 200 {
-		return 0
+	if resp.StatusCode != http.StatusOK {
+		return nil
 	}
-
-	// Parse Link header for last page number
-	// Format: <url>; rel="next", <url?page=N>; rel="last"
-	linkHeader := resp.Header.Get("Link")
-	if linkHeader == "" {
-		// No pagination = 1 or 0 contributors
-		// Check if response body has content
-		var contributors []struct{}
-		if err := json.NewDecoder(resp.Body).Decode(&contributors); err == nil {
-			return len(contributors)
+	var contributors []*struct{}
+	d := json.NewDecoder(resp.Body)
+	if d.Decode(&contributors) != nil || d.Decode(new(any)) != io.EOF ||
+		contributors == nil || len(contributors) > 1 ||
+		(len(contributors) == 1 && contributors[0] == nil) {
+		return nil
+	}
+	links := resp.Header.Get("Link")
+	if links == "" {
+		return new(len(contributors))
+	}
+	if len(contributors) == 0 {
+		return nil
+	}
+	for _, link := range strings.Split(links, ",") {
+		raw, relation, ok := strings.Cut(link, ";")
+		if !ok || strings.TrimSpace(relation) != `rel="last"` {
+			continue
 		}
-		return 1
-	}
-
-	// Extract last page number from Link header
-	for _, link := range strings.Split(linkHeader, ",") {
-		if strings.Contains(link, `rel="last"`) {
-			// Find page=N in the URL
-			start := strings.Index(link, "page=")
-			if start != -1 {
-				start += 5
-				end := start
-				for end < len(link) && link[end] >= '0' && link[end] <= '9' {
-					end++
-				}
-				if end > start {
-					var count int
-					fmt.Sscanf(link[start:end], "%d", &count)
-					return count
-				}
-			}
+		raw = strings.TrimSpace(raw)
+		if !strings.HasPrefix(raw, "<") || !strings.HasSuffix(raw, ">") {
+			return nil
 		}
+		raw = raw[1 : len(raw)-1]
+		last, err := url.Parse(raw)
+		if err != nil || last.Scheme != "https" || last.Host != "api.github.com" || last.User != nil {
+			return nil
+		}
+		q := last.Query()
+		count, err := strconv.Atoi(q.Get("page"))
+		if err != nil || count < 1 || q.Get("per_page") != "1" || !strings.HasSuffix(last.Path, "/contributors") {
+			return nil
+		}
+		return &count
 	}
-
-	return 1
+	return nil
 }
 
 // --- GitHub User Profile API ---

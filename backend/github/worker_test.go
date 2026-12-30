@@ -42,16 +42,16 @@ func TestQueueAndCleanup(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer rows.Close()
-	var names []string
+	var ids []int64
 	for rows.Next() {
-		var i cachedIssue
-		if err := rows.Scan(i.dest()...); err != nil {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
 			t.Fatal(err)
 		}
-		names = append(names, i.repo)
+		ids = append(ids, id)
 	}
-	if rows.Err() != nil || len(names) != 2 || names[0] != "recent" || names[1] != "old" {
-		t.Fatalf("bad queue %v", names)
+	if rows.Err() != nil || len(ids) != 2 || ids[0] != 1 || ids[1] != 2 {
+		t.Fatalf("bad queue %v", ids)
 	}
 	if err := RecheckURL("other-url"); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("GitHub CLI selected another source: %v", err)
