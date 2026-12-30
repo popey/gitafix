@@ -700,3 +700,27 @@ func TestDiscoveryRequiresPublicProjectMetadata(t *testing.T) {
 		})
 	}
 }
+
+func TestDiscoveryResumesUntouchedLabelAfterSearchReset(t *testing.T) {
+	discoveryTest(t, func(t *testing.T) {
+		start := time.Now()
+		var queries []string
+		var sent []time.Duration
+		client := testClient(t, "", func(r *http.Request) (*http.Response, error) {
+			queries = append(queries, r.URL.Query().Get("q"))
+			sent = append(sent, time.Since(start))
+			header := http.Header{}
+			header.Set("X-RateLimit-Limit", "30")
+			header.Set("X-RateLimit-Remaining", "3")
+			header.Set("X-RateLimit-Reset", strconv.FormatInt(time.Now().Add(time.Minute).Unix(), 10))
+			return &http.Response{StatusCode: 200, Header: header, Body: io.NopCloser(strings.NewReader(results()))}, nil
+		})
+		job := languageJob(client, []string{"Go"})
+		ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
+		defer cancel()
+		workers.New(job).Run(ctx, time.Hour, 6*time.Hour)
+		if len(queries) != 2 || !strings.Contains(queries[0], "good first issue") || !strings.Contains(queries[1], "help wanted") || sent[1]-sent[0] < time.Minute {
+			t.Fatalf("searches %v at %v, want both labels separated by a quota reset", queries, sent)
+		}
+	})
+}
