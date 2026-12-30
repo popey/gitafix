@@ -220,7 +220,7 @@ In detail view, Skip/Save advances to the next issue instead of closing, so you 
 
 ### Profile Features
 
-- **Issue Filters** - Adjust GitHub stars and issue freshness (age) to narrow your matches
+- **Issue Filters** - Adjust minimum stars and issue freshness (age) to narrow your matches
 - **Favorites** - View and manage repos/orgs you've favorited (get priority boost)
 - **Blocks** - View and unblock repos/orgs you've hidden
 - **Swipe Stats** - See how many issues you've skipped, saved, and viewed total
@@ -291,6 +291,10 @@ Issues are scored based on label quality:
 - `beginner`, `easy`, `starter` → **2 points**
 - `help wanted` → **1 point**
 
+The highest matching score wins. Imports ignore case and treat spaces,
+hyphens and underscores alike. A source can map its own label to one of
+these categories through `label_aliases`. Cards retain the original labels.
+
 ### Known Repos Boost
 
 When you add your GitHub username, gitafix fetches your activity:
@@ -304,16 +308,23 @@ Issues from these repos get a **+1 priority boost**. This provides a slight pref
 
 - **Repo diversity** - Each batch takes one issue per eligible repository before offering repeats. Blocking a repository or organisation refreshes the feed immediately.
 - **Programming language** - Matches your selected languages regardless of case.
-  Gitafix defaults to the repository’s primary language. In mixed projects,
+  Names, IDs and aliases such as `Go` and `golang` match the same filter.
+  Without a selection, tasks with unknown languages are included. Selecting
+  any programming language excludes unclassified tasks. In mixed projects,
   a source path such as `frontend/src/page.tsx` and a matching TSX code block
   can identify a TypeScript task in a Python repository. Test files, build
-  output and reproduction steps alone are weak evidence, so Gitafix keeps
-  the default in those cases. Existing cards update during routine checks.
+  output and reproduction steps alone are weak evidence. Without a clear
+  task language, Gitafix uses project metadata, then a configured seed
+  language hint matching a language in `config.json`. Otherwise the language
+  stays unknown. Written-language
+  detection runs independently.
 - **Human language** - Filters by detected language (English, Spanish, etc.) with confidence threshold
-- **GitHub stars** - Filter by minimum star count (1+, 10+, 100+, 1k+, 10k+)
+- **Minimum stars** - A positive minimum requires a known count at or above
+  that value. With no minimum, trackers may have zero stars or no count.
+  GitHub repositories always need at least one confirmed star. Missing
+  counts appear as `null` in the API and are hidden on cards.
 - **Issue freshness** - Filter by issue age (this week, month, quarter, year)
 - **Quality filters**:
-  - Minimum 1 star by default (excludes personal learning projects)
   - Description must be >20 characters
   - Issue must be open
 - **Swipe history** - Never shows issues you've already swiped

@@ -49,12 +49,12 @@ func GetIssues(w http.ResponseWriter, r *http.Request) {
         WITH matches AS MATERIALIZED (
             SELECT i.id, i.platform, i.host, i.project_id, RANDOM() AS shuffle,
                 COALESCE(i.last_checked_at,i.fetched_at,'') >= datetime('now','-24 hours') AS fresh,
-                (CASE
+                (COALESCE(i.beginner_score, CASE
                     WHEN i.tags LIKE '%good first issue%' OR i.tags LIKE '%first-timers-only%' OR i.tags LIKE '%good-first-issue%' THEN 3
                     WHEN i.tags LIKE '%beginner%' OR i.tags LIKE '%easy%' OR i.tags LIKE '%starter%' THEN 2
                     WHEN i.tags LIKE '%help wanted%' THEN 1
                     ELSE 0
-                END +
+                END) +
                 CASE
                     -- Boost known repos by +1
                     WHEN EXISTS (SELECT 1 FROM user_known_repos k WHERE k.user_id=?
@@ -214,36 +214,6 @@ func diversifyIssues(issues []models.Issue, limit int) []models.Issue {
 		batch = slices.Delete(batch, pick, pick+1)
 	}
 	return result
-}
-
-// languageIDToGitHub maps config IDs to GitHub language names
-// This handles the mismatch between frontend IDs (cpp, csharp) and
-// GitHub's language names (C++, C#) stored in the database
-var languageIDToGitHub = map[string][]string{
-	"c":          {"C"},
-	"cpp":        {"C++"},
-	"csharp":     {"C#"},
-	"fsharp":     {"F#"},
-	"shell":      {"Shell", "Bash"},
-	"objectivec": {"Objective-C"},
-	// Legacy label format (for existing users with old preferences)
-	"C / C++":      {"C", "C++"},
-	"Shell / Bash": {"Shell", "Bash"},
-}
-
-// expandLanguages expands language IDs to GitHub language names
-// e.g., "cpp" becomes ["C", "C++"], "csharp" becomes ["C#"]
-func expandLanguages(languages []string) []string {
-	expanded := make([]string, 0, len(languages)*2)
-	for _, lang := range languages {
-		if githubNames, ok := languageIDToGitHub[lang]; ok {
-			expanded = append(expanded, githubNames...)
-		} else {
-			// No mapping needed - use as-is (e.g., "Python", "JavaScript")
-			expanded = append(expanded, lang)
-		}
-	}
-	return expanded
 }
 
 // maybeRefreshGitHubActivity checks if a user's GitHub activity should be refreshed
