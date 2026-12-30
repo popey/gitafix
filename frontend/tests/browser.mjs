@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import { preview } from 'vite';
+import { checkMixedPlatforms } from './mixed-platform.mjs';
 
 const dir = mkdtempSync(join(tmpdir(), 'gitafix-test-'));
 const binary = join(dir, 'gitafix');
@@ -145,8 +146,14 @@ async function checkSiteStats(page) {
 
 let api, server, browser;
 
-async function startApi() {
-  api = spawn(binary, ['-serve-only'], { env, stdio: 'inherit' });
+async function startApi(database = db) {
+  // Reset the per-IP request budget between suites sharing one loopback address.
+  if (api) {
+    const stopped = once(api, 'exit');
+    api.kill();
+    await stopped;
+  }
+  api = spawn(binary, ['-serve-only'], { env: { ...env, DATABASE_PATH: database }, stdio: 'inherit' });
   for (let i = 0; i < 50; i++) {
     if (api.exitCode !== null) throw new Error('Test API stopped');
     if (await fetch('http://127.0.0.1:15010/api/health').then(r => r.ok).catch(() => false)) return;
@@ -280,11 +287,6 @@ try {
       throw error;
     } finally { await context.close(); }
   }
-  // Isolate the preference scenarios from the first suite's per-IP
-  // request budget. All four browser contexts share one loopback address.
-  const stopped = once(api, 'exit');
-  api.kill();
-  await stopped;
   await startApi();
   sql(`INSERT INTO issues (github_id,title,repo,language,description,repo_stars,tags,url,created_at) VALUES
     (4,'Python task','example/python','Python','Fix the Python command line tool',20,'[]','https://github.com/example/python/issues/1',CURRENT_TIMESTAMP),
@@ -328,6 +330,7 @@ try {
     await page.close();
     console.log(`Preference failure, retry and reload passed at ${width}px`);
   }
+  await checkMixedPlatforms(browser, join(dir, 'mixed.db'), startApi);
 } finally {
   await browser?.close();
   await server?.close();
