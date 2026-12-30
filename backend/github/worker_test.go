@@ -78,6 +78,15 @@ func TestValidationUsesCurrentIssueInQueue(t *testing.T) {
 }
 
 func TestValidationResumesAfterRedirectExhaustsBudget(t *testing.T) {
+	testValidationBudget(t, true)
+}
+
+func TestValidationRetriesPartialLookupWithFullBudget(t *testing.T) {
+	testValidationBudget(t, false)
+}
+
+func testValidationBudget(t *testing.T, redirects bool) {
+	t.Helper()
 	discoveryTest(t, func(t *testing.T) {
 		if _, err := database.DB.Exec(`INSERT INTO issues(github_id,repo,title,url,created_at,fetched_at) VALUES
             (1,'example/old','First','https://github.com/example/old/issues/1',CURRENT_TIMESTAMP,datetime('now','-3 days')),
@@ -105,8 +114,14 @@ func TestValidationResumesAfterRedirectExhaustsBudget(t *testing.T) {
 			case "/rate_limit":
 				return &http.Response{StatusCode: 200, Body: http.NoBody}, nil
 			case first:
+				if !redirects {
+					body = `{"id":1,"title":"Unconfirmed","body":null,"state":"open","html_url":"https://github.com/example/old/issues/1"}`
+					break
+				}
 				status = 301
 				header.Set("Location", moved)
+			case "/repos/example/old":
+				body = `{}` // Missing visibility leaves one request for the next row.
 			case moved:
 				status = 301
 				header.Set("Location", current)
@@ -128,7 +143,7 @@ func TestValidationResumesAfterRedirectExhaustsBudget(t *testing.T) {
 		}
 		client := clients["github"]
 		// An exhausted window before a batch must leave the first row in
-		// place. The next window runs out inside its visibility check.
+		// place. The next window runs out during a visibility check.
 		for range 3 {
 			resp, err := client.Get(t.Context(), "https://api.github.com/rate_limit")
 			if err != nil {
@@ -140,6 +155,11 @@ func TestValidationResumesAfterRedirectExhaustsBudget(t *testing.T) {
 		defer cancel()
 		workers.New(Job(client)).Run(ctx, time.Minute, time.Hour)
 		want := []string{first, moved, current, second, project}
+		if !redirects {
+			// The first issue spent two slots. Give the interrupted second
+			// issue the first turn when the next three slots are available.
+			want = []string{first, "/repos/example/old", second, second, project}
+		}
 		if len(paths) < len(want) || !slices.Equal(paths[:len(want)], want) {
 			t.Fatalf("got requests %v, want prefix %v", paths, want)
 		}

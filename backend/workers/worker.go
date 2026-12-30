@@ -285,7 +285,7 @@ func (j Job) validate(ctx context.Context, cursor *validationCursor) (r Result) 
 		r.Err = err
 		return
 	}
-	attempted := false
+	attempts := 0
 	for n, entry := range entries {
 		if ctx.Err() != nil {
 			r.Err = ctx.Err()
@@ -306,14 +306,17 @@ func (j Job) validate(ctx context.Context, cursor *validationCursor) (r Result) 
 			r.Err = err
 			break
 		}
-		attempted = true
+		attempts++
 		_, err = refresh(ctx, j.Provider, issue)
 		if err != nil {
 			r.Err = err
-			// Redirects or visibility checks can exhaust the budget partway
-			// through a lookup. Give later rows a turn before retrying it.
-			cursor.after[entry.queue] = entry
-			if errors.Is(err, sources.ErrBudget) {
+			limited := errors.Is(err, sources.ErrBudget)
+			// Give a lookup interrupted by earlier work a full window next
+			// time. If it exhausted the window on its own, let others try.
+			if !limited || attempts == 1 {
+				cursor.after[entry.queue] = entry
+			}
+			if limited {
 				break
 			}
 		} else {
@@ -332,7 +335,7 @@ func (j Job) validate(ctx context.Context, cursor *validationCursor) (r Result) 
 	// A one-check budget may never reach the second queue. Alternate the
 	// first slot after a truncated batch, including when its first lookup
 	// failed transiently. A cooldown with no work must not consume a turn.
-	if attempted && errors.Is(r.Err, sources.ErrBudget) {
+	if attempts > 0 && errors.Is(r.Err, sources.ErrBudget) {
 		cursor.oldestFirst = !cursor.oldestFirst
 	}
 	return
