@@ -61,8 +61,9 @@ func (w *Workers) Run(ctx context.Context, validateInterval, fetchInterval time.
 	}
 	for source, j := range w.jobs {
 		group.Go(func() {
+			var oldestFirst bool
 			for ctx.Err() == nil {
-				j.Validate(ctx)
+				j.validate(ctx, &oldestFirst)
 				if wait(ctx, validateInterval) != nil {
 					return
 				}
@@ -166,10 +167,10 @@ const validationQueue = `
     SELECT id, 0 AS queue, ROW_NUMBER() OVER (ORDER BY checked,id) AS position FROM recent
     UNION ALL
     SELECT id, 1, ROW_NUMBER() OVER (ORDER BY checked,id) FROM oldest
- ) ORDER BY position,queue LIMIT 100`
+ ) ORDER BY position,queue != ? LIMIT 100`
 
-func pending(ctx context.Context, source issues.Source) ([]int64, error) {
-	rows, err := database.DB.QueryContext(ctx, validationQueue, source.Platform, source.Host, source.Platform, source.Host)
+func pending(ctx context.Context, source issues.Source, oldestFirst bool) ([]int64, error) {
+	rows, err := database.DB.QueryContext(ctx, validationQueue, source.Platform, source.Host, source.Platform, source.Host, oldestFirst)
 	if err != nil {
 		return nil, err
 	}
@@ -185,17 +186,23 @@ func pending(ctx context.Context, source issues.Source) ([]int64, error) {
 	return ids, rows.Err()
 }
 
-func (j Job) Validate(ctx context.Context) (r Result) {
+func (j Job) Validate(ctx context.Context) Result {
+	var oldestFirst bool
+	return j.validate(ctx, &oldestFirst)
+}
+
+func (j Job) validate(ctx context.Context, oldestFirst *bool) (r Result) {
 	source := j.Provider.Source()
 	defer func() { record(ctx, source, "validation", r) }()
 	if err := Cleanup(ctx, source); err != nil {
 		r.Err = err
 	}
-	ids, err := pending(ctx, source)
+	ids, err := pending(ctx, source, *oldestFirst)
 	if err != nil {
 		r.Err = err
 		return
 	}
+	attempted := false
 	for n, id := range ids {
 		if ctx.Err() != nil {
 			r.Err = ctx.Err()
@@ -225,12 +232,19 @@ func (j Job) Validate(ctx context.Context) (r Result) {
 		} else {
 			r.Checked++
 		}
+		attempted = true
 		if n+1 < len(ids) {
 			if err := wait(ctx, time.Second); err != nil {
 				r.Err = err
 				break
 			}
 		}
+	}
+	// A one-check budget may never reach the second queue. Alternate the
+	// first slot after a truncated batch, including when its first lookup
+	// failed transiently. A cooldown with no work must not consume a turn.
+	if attempted && errors.Is(r.Err, sources.ErrBudget) {
+		*oldestFirst = !*oldestFirst
 	}
 	return
 }

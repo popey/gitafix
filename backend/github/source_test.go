@@ -174,7 +174,10 @@ func TestContributorPagination(t *testing.T) {
 			header := http.Header{}
 			header.Set("Link", tc.link)
 			client := discoveryClient(t, discoveryReply{target: "/repos/example/demo/contributors?anon=true&per_page=1", header: header, body: tc.body})
-			got := fetchContributorCount(t.Context(), client, "example/demo")
+			got, err := fetchContributorCount(t.Context(), client, "example/demo")
+			if err != nil {
+				t.Fatal(err)
+			}
 			if tc.want == nil {
 				if got != nil {
 					t.Fatalf("expected unknown count, got %d", *got)
