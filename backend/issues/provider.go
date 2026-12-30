@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -185,7 +186,14 @@ func (s Source) provisional(id, name string) bool {
 }
 
 func (s Source) unchangedOrPromoted(previous, current, name string) bool {
-	return previous == current || (s.provisional(previous, name) && current != "" && !strings.HasPrefix(current, "path:"))
+	if previous == current {
+		return true
+	}
+	if !s.provisional(previous, name) {
+		return false
+	}
+	id, err := strconv.ParseInt(current, 10, 64)
+	return err == nil && id > 0 && strconv.FormatInt(id, 10) == current
 }
 
 // RefreshCard takes a current snapshot before checking an older feed result.

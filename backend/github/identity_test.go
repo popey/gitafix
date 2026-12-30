@@ -365,10 +365,18 @@ func TestRefreshCardOnlyRetriesMatchingPromotions(t *testing.T) {
 			t.Fatal(err)
 		}
 		old := feedCard(t, 1)
+		noRequests := provider{client: discoveryClient(t)}
+		for _, ids := range [][2]string{{"0", "8"}, {"-1", "8"}, {"023", "8"}, {"23", "owner"}, {"23", "path:other"}} {
+			if _, err := database.DB.Exec("UPDATE issues SET project_id=?,namespace_id=?", ids[0], ids[1]); err != nil {
+				t.Fatal(err)
+			}
+			if changed, err := issues.RefreshCard(t.Context(), noRequests, &old); !changed || err != nil {
+				t.Errorf("invalid promotion %v: reselect %t, err %v", ids, changed, err)
+			}
+		}
 		if _, err := database.DB.Exec("UPDATE issues SET project_id='23',namespace_id='8'"); err != nil {
 			t.Fatal(err)
 		}
-		noRequests := provider{client: discoveryClient(t)}
 		for _, tc := range []struct {
 			name   string
 			change func(*models.Issue)
