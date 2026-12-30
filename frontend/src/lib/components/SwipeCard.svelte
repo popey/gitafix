@@ -1,4 +1,5 @@
 <script>
+  import ProjectMetrics from './ProjectMetrics.svelte';
   import { createEventDispatcher, onMount } from 'svelte';
   import { renderMarkdown } from '../markdown.js';
   import { t } from '../i18n/index.js';
@@ -260,13 +261,6 @@
     return translate('time.yearsAgo', { n: Math.floor(diffDays / 365) });
   }
 
-  function formatNumber(count) {
-    if (!count || count === 0) return '0';
-    if (count >= 1000000) return `${(count / 1000000).toFixed(1)}M`;
-    if (count >= 1000) return `${(count / 1000).toFixed(1)}k`;
-    return String(count);
-  }
-
   // Extract org and repo from "org/repo" format
   function parseRepo(repoName) {
     const parts = (repoName || '').split('/');
@@ -319,11 +313,7 @@
         <span class="repo-separator">/</span>
         <span class="repo-name">{repoParts.repo}</span>
       </div>
-      <div class="stats-inline">
-        <span class="stat"><i class="fa-solid fa-star"></i> {formatNumber(issue.repo_stars)}</span>
-        <span class="stat"><i class="fa-solid fa-code-fork"></i> {formatNumber(issue.repo_forks)}</span>
-        <span class="stat"><i class="fa-solid fa-users"></i> {formatNumber(issue.repo_contributors)}</span>
-      </div>
+      <ProjectMetrics {issue} />
     </div>
 
     <!-- Repo description -->
@@ -339,7 +329,7 @@
       {#if issueAge}
         <span class="age">{issueAge}</span>
       {/if}
-      {#if issue.comment_count > 0}
+      {#if issue.comment_count != null}
         <span class="comments"><i class="fa-solid fa-comment"></i> {issue.comment_count}</span>
       {/if}
     </div>
@@ -507,23 +497,6 @@
     color: var(--text-primary);
     font-size: 15px;
     font-weight: 600;
-  }
-
-  .stats-inline {
-    display: flex;
-    gap: 12px;
-  }
-
-  .stat {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    color: var(--text-tertiary);
-    font-size: 13px;
-  }
-
-  .stat i {
-    font-size: 12px;
   }
 
   .repo-description {
@@ -736,18 +709,6 @@
       font-size: 180px;
       bottom: 80px;
       right: 30px;
-    }
-
-    .stats-bar {
-      gap: 20px;
-    }
-
-    .stat {
-      font-size: 15px;
-    }
-
-    .stat i {
-      font-size: 14px;
     }
   }
 </style>

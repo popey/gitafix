@@ -28,24 +28,6 @@
   let minRepoStars = 0;
   let issueAgePreference = 0;
 
-  // Filter options
-  const vibrancyOptions = [
-    { value: 0, label: 'Any' },
-    { value: 1, label: '1+ stars' },
-    { value: 10, label: '10+ stars' },
-    { value: 100, label: '100+ stars' },
-    { value: 1000, label: '1,000+ stars' },
-    { value: 10000, label: '10,000+ stars' },
-  ];
-
-  const freshnessOptions = [
-    { value: 0, label: 'Any age' },
-    { value: 7, label: 'This week' },
-    { value: 30, label: 'This month' },
-    { value: 90, label: 'This quarter' },
-    { value: 365, label: 'This year' },
-  ];
-
   function handleShowIssueList(type) {
     dispatch('showIssueList', { type });
   }
@@ -103,9 +85,9 @@
         { id: 'fr', label: 'French' },
         { id: 'de', label: 'German' },
       ];
-      // Build list of valid language names (github_name and github_names)
+      // Accept the same IDs, aliases and display names as the issue filter.
       validLanguages = (configResult.languages || []).flatMap(lang => {
-        const names = [];
+        const names = [lang.id, ...(lang.aliases || [])].map(name => name.toLowerCase());
         if (lang.github_name) names.push(lang.github_name.toLowerCase());
         if (lang.github_names) names.push(...lang.github_names.map(n => n.toLowerCase()));
         if (lang.label) names.push(lang.label.toLowerCase());
@@ -149,7 +131,6 @@
       return;
     }
 
-    // Use proper casing from GitHub
     const properName = input.charAt(0).toUpperCase() + input.slice(1);
 
     if (!languages.some(l => l.toLowerCase() === inputLower)) {
@@ -437,8 +418,8 @@
       <p class="hint">{$t('profile.issueFiltersHint')}</p>
       <div class="filter-grid">
         <div class="filter-item">
-          <label for="vibrancy">{$t('profile.githubStars')}</label>
-          <select id="vibrancy" bind:value={minRepoStars} on:change={handleVibrancyChange}>
+          <label for="vibrancy">{$t('profile.projectStars')}</label>
+          <select id="vibrancy" aria-describedby="star-hint" bind:value={minRepoStars} on:change={handleVibrancyChange}>
             <option value={0}>{$t('profile.vibrancy.any')}</option>
             <option value={1}>{$t('profile.vibrancy.1')}</option>
             <option value={10}>{$t('profile.vibrancy.10')}</option>
@@ -458,6 +439,7 @@
           </select>
         </div>
       </div>
+      <p class="hint" id="star-hint">{$t('profile.starHint')}</p>
     </section>
 
     <section class="section">
