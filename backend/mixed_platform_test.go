@@ -106,7 +106,13 @@ func TestMixedPlatformDiscovery(t *testing.T) {
 		t.Helper()
 		response := call(t, h, user, "GET", path, "", 200)
 		out := map[string]entry{}
-		add := func(i models.Issue) { out[i.URL] = entry{i.ID, i.Title, i.State} }
+		add := func(i models.Issue) {
+			t.Helper()
+			if _, exists := out[i.URL]; exists {
+				t.Fatalf("%s: duplicate issue URL %q", path, i.URL)
+			}
+			out[i.URL] = entry{i.ID, i.Title, i.State}
+		}
 		if path == "saved" {
 			for _, s := range decodeResponse[models.SavedIssuesResponse](t, response).SavedIssues {
 				add(s.Issue)
