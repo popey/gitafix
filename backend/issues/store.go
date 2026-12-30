@@ -226,20 +226,21 @@ func (c *change) write(ctx context.Context, tx *sql.Tx) error {
 	// confirmed. Other project details need a matching path or native ID.
 	provisional := cached.Source.provisional(cached.Project.ID, cached.Project.Name)
 	sameProject := cached.Project.ID == p.ID || (provisional && strings.EqualFold(cached.Project.Name, p.Name))
-	// GitHub has legacy cards with only a task language. Preserve that
-	// fallback, but never carry a previous project's hint across a transfer.
-	// For other sources an edit can also remove the only task evidence.
+	// Legacy GitHub issues can have a separate task language. Do not
+	// promote a seed hint to repository metadata or take a language
+	// inherited from the previous project across a confirmed transfer.
 	return tx.QueryRowContext(ctx, `UPDATE issues SET
             state=?,closed_at=?,last_checked_at=?,
             repo=?,project_id=?,namespace_id=?,namespace=?,project_url=?,lookup_key=?,url=?,
             title=?,description=?,detected_language=?,language_confidence=?,
             repo_language=COALESCE(:lang,CASE WHEN :same OR :provisional THEN
-                COALESCE(repo_language,CASE WHEN platform='github' THEN language END) END,''),
+                COALESCE(repo_language,CASE WHEN platform='github' THEN NULLIF(language,language_hint COLLATE NOCASE) END) END,''),
             language_hint=COALESCE(:hint,CASE WHEN :same THEN language_hint END,''),
             language=COALESCE(NULLIF(?,''),
                 NULLIF(COALESCE(:lang,CASE WHEN :same THEN repo_language END),''),
                 NULLIF(COALESCE(:hint,CASE WHEN :same THEN language_hint END),''),
-                CASE WHEN platform='github' THEN language END,''),
+                CASE WHEN platform='github' AND (:provisional OR language IS NOT repo_language COLLATE NOCASE)
+                    THEN NULLIF(language,language_hint COLLATE NOCASE) END,''),
             tags=COALESCE(?,tags),beginner_score=COALESCE(?,beginner_score),comment_count=COALESCE(?,comment_count),
             repo_stars=COALESCE(?,CASE WHEN :same THEN repo_stars END),
             repo_description=COALESCE(?,CASE WHEN :same THEN repo_description END),
