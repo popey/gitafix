@@ -53,14 +53,25 @@ async function checkSourceActions(page) {
   await page.locator('.card-stack .empty').waitFor();
   sql(`INSERT INTO issues (platform,host,external_id,project_id,namespace_id,namespace,repo,
         title,language,description,repo_stars,tags,url,created_at) VALUES
+    ('gitlab','gitlab.com','2','48','7','sample','sample/docs','First card','Go',
+     'Skip this issue in detail view',20,'["good first issue"]','https://gitlab.com/sample/docs/-/issues/2',CURRENT_TIMESTAMP),
     ('gitlab','gitlab.com','1','47','6','org/sub','org/sub/api','Nested project','Go',
      'This issue can be blocked by namespace',20,'["beginner"]','https://gitlab.com/org/sub/api/-/issues/1',CURRENT_TIMESTAMP),
     ('launchpad','launchpad.net','1','47','','','${path}','Independent tracker','Go',
      '${description}',NULL,'[]','${url}',CURRENT_TIMESTAMP);`);
-  sql("UPDATE issues SET project_url='https://gitlab.com/org/sub/api' WHERE platform='gitlab'");
+  sql("UPDATE issues SET project_url='https://gitlab.com/org/sub/api' WHERE platform='gitlab' AND project_id='47'");
   await page.locator('.card-stack .empty button').click();
-  await page.locator('.card').filter({ hasText: 'Nested project' }).waitFor();
-  await page.keyboard.press('ArrowUp');
+
+  // The labels rank First card ahead of Nested project. Skipping in detail
+  // view replaces the original opener while the dialog stays open.
+  await page.locator('.card').filter({ hasText: 'First card' }).press('Enter');
+  await page.locator('.modal .skip').press('Enter');
+  const nextTitle = page.locator('.modal .title').filter({ hasText: 'Nested project' });
+  await nextTitle.waitFor();
+  await page.keyboard.press('Escape');
+  await page.locator('.card:focus').filter({ hasText: 'Nested project' }).waitFor();
+  await page.keyboard.press('Enter');
+  await nextTitle.waitFor();
   assert.equal(await page.locator('.modal .org-name').innerText(), 'org/sub');
   assert.equal(await page.locator('.modal .source-host').innerText(), 'gitlab.com');
   await checkProjectLink(page, 'GitLab', 'https://gitlab.com/org/sub/api/-/issues/1');
