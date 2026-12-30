@@ -181,6 +181,16 @@ func save(ctx context.Context, changes []change) (int, error) {
 		}
 		promoted[c.item.Project] = true
 	}
+	// Import validates the whole page against one source. Track additions
+	// at commit, including known-repository imports and pages committed
+	// before a scheduled poll is interrupted. Unregistered sources have no row.
+	if inserted > 0 {
+		source := changes[0].item.Source
+		if _, err := tx.ExecContext(ctx, `UPDATE source_worker_status SET last_addition=CURRENT_TIMESTAMP
+			WHERE platform=? AND host=? AND enabled=1`, source.Platform, source.Host); err != nil {
+			return 0, err
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return 0, err
 	}

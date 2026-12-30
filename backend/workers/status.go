@@ -61,13 +61,11 @@ func record(ctx context.Context, source issues.Source, name string, result Resul
 	var err error
 	switch name {
 	case "discovery":
-		// Earlier pages may have committed new rows even if a later page
-		// failed. Empty successful polls must never advance last_addition.
+		// Import already recorded each page's additions at commit time.
 		_, err = database.DB.ExecContext(ctx, `
 			UPDATE source_worker_status SET discovery_attempt=CURRENT_TIMESTAMP,
 				discovery_result=?1,added=?2,
-				discovery_success=CASE WHEN ?1='complete' THEN CURRENT_TIMESTAMP ELSE discovery_success END,
-				last_addition=CASE WHEN ?2>0 THEN CURRENT_TIMESTAMP ELSE last_addition END
+				discovery_success=CASE WHEN ?1='complete' THEN CURRENT_TIMESTAMP ELSE discovery_success END
 			WHERE platform=?3 AND host=?4`, outcome, result.Added, source.Platform, source.Host)
 	case "validation":
 		// A mixed batch can still be making progress. A clean idle pass

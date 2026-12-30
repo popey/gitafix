@@ -407,8 +407,10 @@ these conditions.
 - **Discovery** has gone 13 hours without a complete poll (two six-hour
   intervals plus an hour). A complete poll with zero additions counts.
   Failed, partial and quota-deferred runs leave the last success unchanged.
-- **GitHub** has gone 13 hours without an actual insertion. The last poll's
-  `added` count includes rows committed before a later failure. Updates to
+- **GitHub** has gone 13 hours without an actual insertion. Each import
+  updates `last_addition` when it commits new rows, including imports from
+  known repositories and pages saved before a poll was interrupted. The
+  `added` count covers the last reported scheduled poll only. Updates to
   existing rows never count. Quiet trackers have no minimum volume.
 - **Validation** has made no progress for 45 minutes and open issues were
   last checked or fetched over 24 hours ago. The monitor checks the live
