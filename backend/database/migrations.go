@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"errors"
+	"fmt"
 	"log"
 	"strings"
 )
@@ -36,13 +37,6 @@ func RunMigrations() (err error) {
 	if err := migrate(tx); err != nil {
 		return err
 	}
-	var broken bool
-	if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_foreign_key_check)").Scan(&broken); err != nil {
-		return err
-	}
-	if broken {
-		return errors.New("migration would leave broken foreign keys")
-	}
 	if err := tx.Commit(); err != nil {
 		return err
 	}
@@ -59,8 +53,27 @@ func replaceTable(tx *sql.Tx, table string) error {
         WHERE name=?`, table, table+"_new"); err != nil {
 		return err
 	}
-	_, err := tx.Exec("DROP TABLE " + table + "; ALTER TABLE " + table + "_new RENAME TO " + table)
-	return err
+	if _, err := tx.Exec("DROP TABLE " + table + "; ALTER TABLE " + table + "_new RENAME TO " + table); err != nil {
+		return err
+	}
+	// Check references from and to this table only when it is rebuilt.
+	// An existing orphan elsewhere must not block an ordinary restart.
+	var child, rowID, parent string
+	err := tx.QueryRow(`WITH affected(name) AS (
+            SELECT ?1 UNION
+            SELECT s.name FROM sqlite_schema s JOIN pragma_foreign_key_list(s.name) k
+            WHERE s.type='table' AND k."table"=?1 COLLATE NOCASE
+        )
+        SELECT v."table", COALESCE(v.rowid,'unknown'), v.parent
+        FROM affected a JOIN pragma_foreign_key_check(a.name) v
+        WHERE v."table"=?1 OR v.parent=?1 COLLATE NOCASE LIMIT 1`, table).Scan(&child, &rowID, &parent)
+	if err == sql.ErrNoRows {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return fmt.Errorf("migration would leave broken foreign keys in %s at rowid %s referencing %s", child, rowID, parent)
 }
 
 func migrate(tx *sql.Tx) error {

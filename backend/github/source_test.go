@@ -147,17 +147,20 @@ func TestDisabledGitHub(t *testing.T) {
 
 func TestContributorPagination(t *testing.T) {
 	for _, tc := range []struct {
-		host string
-		want int
+		link string
+		want *int
 	}{
-		{"api.github.com", 72},
-		{"example.org", 1},
+		{"https://api.github.com/repos/example/demo/contributors?per_page=1&page=72", new(72)},
+		{"https://example.org/repos/example/demo/contributors?per_page=1&page=72", nil},
+		{"https://api.github.com/repos/example/demo/contributors?per_page=1&page=72&token=example", nil},
+		{"https://api.github.com/repos/example/../demo/contributors?per_page=1&page=72", nil},
 	} {
 		header := http.Header{}
-		header.Set("Link", `<https://`+tc.host+`/repos/example/demo/contributors?per_page=1&page=72>; rel="last"`)
-		client := discoveryClient(t, discoveryReply{target: "/repos/example/demo/contributors?anon=true&per_page=1", header: header})
-		if got := fetchContributorCount(t.Context(), client, "example/demo"); got != tc.want {
-			t.Errorf("%s: got %d contributors, want %d", tc.host, got, tc.want)
+		header.Set("Link", `<`+tc.link+`>; rel="last"`)
+		client := discoveryClient(t, discoveryReply{target: "/repos/example/demo/contributors?anon=true&per_page=1", header: header, body: "[{}]"})
+		got := fetchContributorCount(t.Context(), client, "example/demo")
+		if (got == nil) != (tc.want == nil) || (got != nil && *got != *tc.want) {
+			t.Errorf("unexpected contributor count for pagination link %q", tc.link)
 		}
 	}
 }
