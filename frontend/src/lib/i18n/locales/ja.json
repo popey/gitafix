@@ -119,7 +119,10 @@
     "groupRepo": "プロジェクト",
     "openIssues": "オープン",
     "closedIssues": "クローズ",
+    "unavailableIssues": "利用できない課題",
+    "open": "オープン",
     "closed": "クローズ",
+    "unavailable": "利用不可",
     "savedOn": "{date} に保存",
     "unknown": "不明"
   },

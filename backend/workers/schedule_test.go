@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"testing"
 	"testing/synctest"
@@ -151,16 +152,31 @@ func TestDiscoveryBoundsAndPartialFailure(t *testing.T) {
 func TestValidationFairnessAndProgress(t *testing.T) {
 	withSources(t, func(t *testing.T, a, b *fake) {
 		for _, p := range []*fake{a, b} {
-			if _, err := database.DB.Exec(`WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<120)
+			if _, err := database.DB.Exec(`WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<180)
             INSERT INTO issues(platform,host,external_id,lookup_key,project_id,repo,title,url,created_at,fetched_at)
             SELECT ?,?,x,x,'42','example/demo','Original',?||x,
             datetime('now', CASE WHEN x<=60 THEN '-2 days' ELSE '-90 days' END),
             datetime('now', CASE WHEN x<=60 THEN '-2 days' ELSE '-80 days' END) FROM n`, p.source.Platform, p.source.Host, "https://"+p.source.Host+"/example/demo/issues/"); err != nil {
 				t.Fatal(err)
 			}
-			ids, err := pending(t.Context(), p.source, false)
-			if err != nil || len(ids) != 100 || ids[1]-ids[0] != 60 || ids[99]-ids[0] != 109 {
-				t.Fatalf("queue %v: %v", ids, err)
+			entries, err := pending(t.Context(), p.source, validationCursor{})
+			if err != nil || len(entries) != 100 || entries[1].id-entries[0].id != 60 || entries[99].id-entries[0].id != 109 {
+				t.Fatalf("queue %v: %v", entries, err)
+			}
+			// Resume past the first 100 old rows. The recent slice still
+			// gets half the slots and both queues wrap without duplicates.
+			cursor := validationCursor{after: [2]validationEntry{entries[0], entries[1]}}
+			cursor.after[1].id += 99
+			rotated, err := pending(t.Context(), p.source, cursor)
+			if err != nil || len(rotated) != 100 || rotated[0].id != entries[2].id || rotated[1].id != cursor.after[1].id+1 || rotated[98].id != entries[0].id {
+				t.Fatalf("rotated queue %v: %v", rotated, err)
+			}
+			seen := map[int64]bool{}
+			for n, entry := range rotated {
+				if entry.queue != n%2 || seen[entry.id] {
+					t.Fatalf("entry %d out of order or repeated: %+v", n, entry)
+				}
+				seen[entry.id] = true
 			}
 		}
 		a.lookup = func(_ context.Context, ref issues.Reference) (issues.Issue, error) {
@@ -403,6 +419,78 @@ func TestDiscoveryPageDeadline(t *testing.T) {
 		start = time.Now()
 		if r := a.job().Discover(ctx); !errors.Is(r.Err, context.Canceled) || time.Since(start) != time.Second {
 			t.Fatalf("cancellation: %+v after %s", r, time.Since(start))
+		}
+	})
+}
+
+func TestRunAdvancesPastRecurringFailures(t *testing.T) {
+	withSources(t, func(t *testing.T, recent, old *fake) {
+		var jobs []Job
+		var checked [2][]string
+		for i, p := range []*fake{recent, old} {
+			p.populate(t, 3)
+			var next time.Time
+			j := p.job()
+			j.Limited = func() bool { return time.Now().Before(next) }
+			p.lookup = func(_ context.Context, ref issues.Reference) (issues.Issue, error) {
+				next = time.Now().Add(time.Minute)
+				checked[i] = append(checked[i], ref.ExternalID)
+				if ref.ExternalID == "1" {
+					return issues.Issue{}, issues.ErrIncomplete
+				}
+				return issues.Issue{Reference: ref, State: issues.Unavailable}, nil
+			}
+			jobs = append(jobs, j)
+		}
+		// Tie the timestamps so the local ID has to break the tie. Each
+		// provider has only one populated queue and one lookup per run.
+		if _, err := database.DB.Exec(`UPDATE issues SET fetched_at=datetime('now','-2 days'),
+            created_at=CASE WHEN platform=? THEN datetime('now','-90 days') ELSE CURRENT_TIMESTAMP END`, old.source.Platform); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 210*time.Second)
+		defer cancel()
+		New(jobs...).Run(ctx, time.Minute, time.Hour)
+		for i, p := range []*fake{recent, old} {
+			if !slices.Equal(checked[i], []string{"1", "2", "1", "3"}) {
+				t.Errorf("%s validations: %v", p.source.Platform, checked[i])
+			}
+			var failed, done int
+			err := database.DB.QueryRow(`SELECT
+                COUNT(*) FILTER (WHERE external_id='1' AND state='open' AND title='Original' AND last_checked_at IS NULL),
+                COUNT(*) FILTER (WHERE external_id IN ('2','3') AND state='unavailable' AND last_checked_at IS NOT NULL)
+                FROM issues WHERE platform=?`, p.source.Platform).Scan(&failed, &done)
+			if err != nil || failed != 1 || done != 2 {
+				t.Errorf("%s: preserved %d failures, validated %d siblings: %v", p.source.Platform, failed, done, err)
+			}
+		}
+	})
+}
+
+func TestValidationMovesThroughFailingBacklog(t *testing.T) {
+	withSources(t, func(t *testing.T, p, _ *fake) {
+		if _, err := database.DB.Exec(`WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<105)
+            INSERT INTO issues(platform,host,external_id,lookup_key,project_id,repo,title,url,created_at,fetched_at)
+            SELECT ?,?,x,x,'42','example/demo','Original',?||x,datetime('now','-90 days'),datetime('now','-80 days')
+            FROM n`, p.source.Platform, p.source.Host, "https://"+p.source.Host+"/example/demo/issues/"); err != nil {
+			t.Fatal(err)
+		}
+		p.lookup = func(_ context.Context, ref issues.Reference) (issues.Issue, error) {
+			if want := strconv.Itoa((p.checks-1)%105 + 1); ref.ExternalID != want {
+				t.Fatalf("lookup %d: got %s, want %s", p.checks, ref.ExternalID, want)
+			}
+			return issues.Issue{}, issues.ErrIncomplete
+		}
+		var cursor validationCursor
+		for i := 1; i <= 2; i++ {
+			r := p.job().validate(t.Context(), &cursor)
+			if r.Checked != 0 || !errors.Is(r.Err, issues.ErrIncomplete) || p.checks != i*100 {
+				t.Fatalf("batch %d: %+v, attempts %d", i, r, p.checks)
+			}
+		}
+		var unchanged int
+		if err := database.DB.QueryRow("SELECT COUNT(*) FROM issues WHERE last_checked_at IS NULL AND state='open'").Scan(&unchanged); err != nil || unchanged != 105 {
+			t.Fatalf("unchanged rows %d: %v", unchanged, err)
 		}
 	})
 }

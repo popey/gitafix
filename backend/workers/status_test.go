@@ -182,6 +182,37 @@ func TestDiscoveryStatus(t *testing.T) {
 	if _, err := database.DB.Exec("UPDATE source_worker_status SET last_addition='2001-01-02'"); err != nil {
 		t.Fatal(err)
 	}
+	// Refreshing an existing issue and finding nothing both complete a page.
+	const partial = `discovery_result='partial' AND added=0 AND discovery_success='2001-01-01'
+		AND last_addition='2001-01-02' FROM source_worker_status`
+	poll()
+	expectStatus(t, partial)
+	first.batch = nil
+	poll()
+	expectStatus(t, partial)
+
+	// A budget pause between pages must preserve the completed empty page.
+	var sweep discoverySweep
+	job.BudgetDelay = func() time.Duration {
+		if sweep.next == 1 {
+			return time.Minute
+		}
+		return 0
+	}
+	r, _ := job.discover(ctx, &sweep)
+	if !errors.Is(r.Err, sources.ErrBudget) || sweep.next != 1 {
+		t.Fatalf("expected a pause before page two, got %+v at %d", r, sweep.next)
+	}
+	job.BudgetDelay = nil
+	r, _ = job.discover(ctx, &sweep)
+	record(ctx, source, "discovery", r)
+	expectStatus(t, partial)
+	first.err = issues.ErrIncomplete
+	r, _ = job.discover(ctx, &sweep)
+	record(ctx, source, "discovery", r)
+	expectStatus(t, `discovery_result='failed' AND added=0 AND discovery_success='2001-01-01'
+		AND last_addition='2001-01-02' FROM source_worker_status`)
+	first.err = nil
 	second.err = sources.ErrBudget
 	poll()
 	expectStatus(t, `discovery_result='deferred' AND added=0 AND discovery_success='2001-01-01'

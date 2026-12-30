@@ -88,6 +88,35 @@ async function checkSourceActions(page) {
   await page.keyboard.press('Escape');
 }
 
+async function checkSavedStatuses(page) {
+  // Add two inactive saves to the same account as the real swipe.
+  sql(`INSERT INTO saved_issues (user_id,issue_id)
+       SELECT s.user_id,i.id FROM saved_issues s CROSS JOIN issues i
+       WHERE s.issue_id=(SELECT id FROM issues WHERE github_id=1) AND i.github_id IN (6,7)`);
+  await page.locator('nav [aria-label="Saved issues"]').click();
+  await page.getByText('A friendly issue').first().waitFor();
+  const list = page.locator('.saved-list');
+  const select = list.locator('#sort-select');
+  assert.equal(await select.inputValue(), 'date');
+  for (const [repo, title, status] of [
+    ['example/demo', 'A friendly issue', 'Open'],
+    ['example/archive', 'Completed task', 'Closed'],
+    ['example/removed', 'Missing project', 'Unavailable']
+  ]) {
+    const name = `github.com · ${repo} · ${title} · ${status}`;
+    const button = list.getByRole('button', { name, exact: true });
+    assert.equal(await button.locator('.status-badge').innerText(), status);
+  }
+
+  await select.selectOption('status');
+  assert.deepEqual(await list.locator('.group-label, .item-title').allTextContents(), [
+    'Open Issues', 'A friendly issue',
+    'Closed Issues', 'Completed task',
+    'Unavailable Issues', 'Missing project'
+  ]);
+  assert.deepEqual(await list.locator('.group-count').allTextContents(), ['1', '1', '1']);
+}
+
 async function checkSiteStats(page) {
   await page.locator('.site-stats-link').click();
   const stats = page.locator('.global-stats');
@@ -129,6 +158,9 @@ try {
        INSERT INTO user_preferences (user_id,languages) VALUES ('${legacy}','["Go"]');
        INSERT INTO issues (github_id,title,repo,language,description,repo_stars,tags,url,created_at)
        VALUES (1,'A friendly issue','example/demo','Go','Helpful **formatting** and ![image](https://example.org/image.png) [ok](https://example.org/docs) [no](http://example.org/)',20,'[]','https://github.com/example/demo/issues/1',CURRENT_TIMESTAMP);`);
+  sql(`INSERT INTO issues (github_id,title,repo,url,state,created_at) VALUES
+       (6,'Completed task','example/archive','https://github.com/example/archive/issues/1','closed',CURRENT_TIMESTAMP),
+       (7,'Missing project','example/removed','https://github.com/example/removed/issues/1','unavailable',CURRENT_TIMESTAMP)`);
   await startApi();
   server = await preview({ preview: { host: '127.0.0.1', port: 18088, strictPort: true,
     proxy: { '/api': { target: 'http://127.0.0.1:15010' } } } });
@@ -211,8 +243,7 @@ try {
         console.log('Block, refill and genuine exhaustion passed');
       }
       await checkSourceActions(page);
-      await page.locator('nav [aria-label="Saved issues"]').click();
-      await page.getByText('A friendly issue').first().waitFor();
+      await checkSavedStatuses(page);
       await page.locator('nav [aria-label="Profile"]').click();
       const allIssues = page.locator('.stat-clickable').filter({ hasText: 'Total in backend database' });
       await allIssues.press('Enter');

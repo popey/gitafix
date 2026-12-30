@@ -97,13 +97,33 @@ func TestGitHubRenameAndTransfer(t *testing.T) {
             VALUES(43,'43','101','sample/new','Sibling','https://github.com/sample/new/issues/2',CURRENT_TIMESTAMP)`); err != nil {
 			t.Fatal(err)
 		}
+		// The rename kept Go. A transfer to another native project cannot
+		// inherit that classification without evidence from the issue itself.
+		checkLanguage := func(want string, wantStars int) {
+			t.Helper()
+			var language, projectLanguage string
+			var stars int
+			err := database.DB.QueryRow("SELECT language,repo_language,repo_stars FROM issues WHERE id=?", id).Scan(&language, &projectLanguage, &stars)
+			if err != nil || language != want || projectLanguage != want || stars != wantStars {
+				t.Fatalf("language %q, project language %q, stars %d, want %q and %d stars, err %v", language, projectLanguage, stars, want, wantStars, err)
+			}
+		}
+		checkLanguage("Go", 100)
 		client := discoveryClient(t,
-			discoveryReply{target: "/repos/sample/new/issues/1", body: `{"id":42,"title":"Transferred","state":"open","body":null,"html_url":"https://github.com/other/destination/issues/77"}`},
+			discoveryReply{target: "/repos/sample/new/issues/1", body: `{"id":42,"title":"Transferred","state":"open","body":null,"html_url":"https://github.com/other/unclassified/issues/55"}`},
+			discoveryReply{target: "/repos/other/unclassified", body: `{"visibility":"public","id":201,"owner":{"id":9},"language":null,"stargazers_count":7}`},
+			discoveryReply{target: "/repos/other/unclassified/issues/55", body: `{"id":42,"title":"Transferred","state":"open","body":null,"html_url":"https://github.com/other/destination/issues/77"}`},
 			discoveryReply{target: "/repos/other/destination", body: `{"visibility":"public","id":202,"owner":{"id":9},"language":"Python","stargazers_count":0,"forks_count":2,"description":"new project"}`},
 		)
 		changed, err := issues.Refresh(t.Context(), provider{client: client}, readCachedIssue(t, 42))
 		if err != nil || !changed {
 			t.Fatalf("transfer changed=%t, err %v", changed, err)
+		}
+		check("other/unclassified", "201", "other", "9", "55")
+		checkLanguage("", 7)
+		changed, err = issues.Refresh(t.Context(), provider{client: client}, readCachedIssue(t, 42))
+		if err != nil || !changed {
+			t.Fatalf("second transfer changed=%t, err %v", changed, err)
 		}
 		check("other/destination", "202", "other", "9", "77")
 		var moved int

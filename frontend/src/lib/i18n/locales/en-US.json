@@ -119,7 +119,10 @@
     "groupRepo": "Project",
     "openIssues": "Open Issues",
     "closedIssues": "Closed Issues",
+    "unavailableIssues": "Unavailable Issues",
+    "open": "Open",
     "closed": "Closed",
+    "unavailable": "Unavailable",
     "savedOn": "Saved {date}",
     "unknown": "Unknown"
   },
