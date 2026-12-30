@@ -52,6 +52,7 @@
   let activePreviewDirection = null;
 
   function handleKeydown(event) {
+    if (event.target.closest?.('dialog')) return;
     if (event.target.tagName === 'INPUT' || event.target.tagName === 'TEXTAREA') return;
     // Ignore key repeat - only respond to initial press
     if (event.repeat) return;

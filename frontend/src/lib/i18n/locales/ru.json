@@ -42,7 +42,7 @@
   "onboarding": {
     "aboutYou": "О вас",
     "selectLanguages": "Выберите языки, которые вы можете читать, чтобы мы отфильтровали остальные",
-    "connectAccounts": "Подключить аккаунты (необязательно)",
+    "connectAccounts": "Профиль GitHub (необязательно)",
     "whatEnjoy": "Что вам нравится делать?",
     "selectContributions": "Выберите все типы вкладов, которые хотите делать, чтобы мы нашли подходящие issue",
     "languagesKnow": "Какие языки программирования вы знаете?",
@@ -53,9 +53,8 @@
     "otherLanguage": "Другой язык...",
     "saveFailed": "Не удалось сохранить настройки. Попробуйте ещё раз.",
     "letsGo": "Поехали!",
-    "comingSoon": "Скоро:",
-    "comingSoonPlatforms": "GitLab, Forgejo, Sourcehut",
     "github": {
+      "optional": "Можно пропустить поиск профиля GitHub и просматривать задачи из всех подключённых источников.",
       "placeholder": "Имя пользователя GitHub",
       "lookUp": "Найти",
       "foundLanguages": "Мы нашли {count} языков в ваших репозиториях",
@@ -101,7 +100,7 @@
     "headers": {
       "id": "ID",
       "language": "Язык",
-      "repo": "Репозиторий",
+      "repo": "Проект",
       "title": "Название",
       "created": "Создано",
       "link": "Ссылка"
@@ -111,14 +110,13 @@
     "title": "Сохранённые Issue",
     "empty": "Пока нет сохранённых issue",
     "emptyHint": "Свайпните вправо на issue, над которыми хотите поработать",
-    "viewOnGitHub": "Посмотреть на GitHub",
     "loading": "Загрузка сохранённых issue...",
     "failedToLoad": "Не удалось загрузить сохранённые issue",
     "groupBy": "Группировать по:",
     "groupDate": "Дате сохранения",
     "groupLanguage": "Языку",
     "groupStatus": "Статусу",
-    "groupRepo": "Репозиторию",
+    "groupRepo": "Проект",
     "openIssues": "Открытые Issue",
     "closedIssues": "Закрытые Issue",
     "closed": "Закрыто",
@@ -127,7 +125,7 @@
   },
   "detail": {
     "noDescription": "Описание отсутствует",
-    "viewOnGitHub": "GitHub"
+    "viewOnSource": "Посмотреть на {source}"
   },
   "profile": {
     "title": "Профиль",
@@ -243,7 +241,7 @@
     "dataGithub": "Только если вы решите добавить",
     "dataNote": "Сброс удаляет данные учётной записи с сервера. Данные могут сохраниться в резервных копиях и журналах.",
     "credits": "Создано на Svelte + Go.",
-    "creditsSource": "Issue получены из публичного API GitHub."
+    "creditsSource": "На каждой карточке указано, из какого публичного трекера взята задача."
   },
   "time": {
     "today": "сегодня",

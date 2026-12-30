@@ -42,7 +42,7 @@
   "onboarding": {
     "aboutYou": "あなたについて",
     "selectLanguages": "読める言語を選択（その他は非表示にします）",
-    "connectAccounts": "アカウント連携（任意）",
+    "connectAccounts": "GitHub プロフィール（任意）",
     "whatEnjoy": "何をするのが好きですか？",
     "selectContributions": "希望する貢献の種類を選択してください",
     "languagesKnow": "使える言語は？",
@@ -53,9 +53,8 @@
     "otherLanguage": "その他の言語...",
     "saveFailed": "設定を保存できませんでした。もう一度お試しください。",
     "letsGo": "さあ始めよう！",
-    "comingSoon": "近日対応：",
-    "comingSoonPlatforms": "GitLab, Forgejo, Sourcehut",
     "github": {
+      "optional": "GitHub のプロフィール検索をスキップしても、有効なすべてのサービスの課題を閲覧できます。",
       "placeholder": "GitHub ユーザー名",
       "lookUp": "検索",
       "foundLanguages": "{count} 言語が見つかりました",
@@ -101,7 +100,7 @@
     "headers": {
       "id": "ID",
       "language": "言語",
-      "repo": "リポジトリ",
+      "repo": "プロジェクト",
       "title": "タイトル",
       "created": "作成日",
       "link": "リンク"
@@ -111,14 +110,13 @@
     "title": "保存した Issue",
     "empty": "保存した Issue はまだありません",
     "emptyHint": "気になる Issue を右スワイプで保存",
-    "viewOnGitHub": "GitHub で見る",
     "loading": "読込中...",
     "failedToLoad": "読込失敗",
     "groupBy": "グループ化：",
     "groupDate": "保存日",
     "groupLanguage": "言語",
     "groupStatus": "ステータス",
-    "groupRepo": "リポジトリ",
+    "groupRepo": "プロジェクト",
     "openIssues": "オープン",
     "closedIssues": "クローズ",
     "closed": "クローズ",
@@ -127,7 +125,7 @@
   },
   "detail": {
     "noDescription": "説明なし",
-    "viewOnGitHub": "GitHub"
+    "viewOnSource": "{source} で見る"
   },
   "profile": {
     "title": "プロフィール",
@@ -243,7 +241,7 @@
     "dataGithub": "連携時のみ使用",
     "dataNote": "リセットするとサーバー上のアカウントデータが削除されます。バックアップやログにはデータが残ることがあります。",
     "credits": "Svelte + Go で構築。",
-    "creditsSource": "GitHub 公開 API を使用。"
+    "creditsSource": "各カードには、課題が登録されている公開トラッカーが表示されます。"
   },
   "time": {
     "today": "今日",

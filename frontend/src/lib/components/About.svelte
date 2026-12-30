@@ -8,6 +8,7 @@
   <section class="section">
     <h3>{$t('about.whatIs')}</h3>
     <p>{$t('about.whatIsDesc')}</p>
+    <p>{$t('onboarding.github.optional')}</p>
   </section>
 
   <section class="section">
@@ -87,10 +88,10 @@
     <h3>{$t('about.filtering')}</h3>
     <p>{$t('about.filteringDesc')}</p>
     <ul>
-      <li><strong>GitHub Stars</strong> - {$t('about.filterSize')}</li>
-      <li><strong>Issue Freshness</strong> - {$t('about.filterFreshness')}</li>
-      <li><strong>Programming Languages</strong> - {$t('about.filterLangs')}</li>
-      <li><strong>Reading Languages</strong> - {$t('about.filterReading')}</li>
+      <li><strong>{$t('profile.projectStars')}</strong> - {$t('about.filterSize')}</li>
+      <li><strong>{$t('profile.issueFreshness')}</strong> - {$t('about.filterFreshness')}</li>
+      <li><strong>{$t('profile.programmingLanguages')}</strong> - {$t('about.filterLangs')}</li>
+      <li><strong>{$t('profile.readingLanguages')}</strong> - {$t('about.filterReading')}</li>
     </ul>
     <p class="data-note">{$t('about.filterNote')}</p>
   </section>
@@ -112,7 +113,7 @@
       <li><strong>Anonymous ID</strong> - {$t('about.dataId')}</li>
       <li><strong>Preferences</strong> - {$t('about.dataPrefs')}</li>
       <li><strong>Swipe history</strong> - {$t('about.dataHistory')}</li>
-      <li><strong>GitHub username</strong> - {$t('about.dataGithub')}</li>
+      <li><strong>{$t('onboarding.github.placeholder')}</strong> - {$t('about.dataGithub')}</li>
     </ul>
     <p class="data-note">{$t('about.dataNote')}</p>
   </section>
