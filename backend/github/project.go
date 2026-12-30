@@ -29,7 +29,9 @@ func (info RepoInfo) project(repo string) (issues.Project, bool) {
 }
 
 func (info RepoInfo) details(item *issues.Issue) {
-	item.ProjectLanguage = &info.Language
+	if language := strings.TrimSpace(info.Language); language != "" {
+		item.ProjectLanguage = &language
+	}
 	item.ProjectDescription = info.Description
 	item.Stars = info.StargazersCount
 	item.Forks = info.ForksCount

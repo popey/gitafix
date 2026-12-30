@@ -224,13 +224,13 @@ func RefreshStale(ctx context.Context, batch []models.Issue, stale map[int64]boo
 		}
 		feedChecks.used++
 		refresh, err := issues.RefreshCard(ctx, provider{client: githubClient}, &i)
+		changed = changed || refresh
 		if err != nil {
 			if err == ErrRateLimited {
 				feedChecks.used = 16
 			}
 			break
 		}
-		changed = changed || refresh
 	}
 	return changed
 }

@@ -195,25 +195,28 @@ func (c *change) write(ctx context.Context, tx *sql.Tx) error {
 			p.Name, item.LookupKey, item.URL, item.Title, item.Body, item.ProjectLanguage, c.task, item.ProjectLanguage, c.tags,
 			item.CreatedAt, item.Comments, item.Stars, item.ProjectDescription, c.human, c.confidence, item.Contributors, item.Forks).Scan(&c.language)
 	}
-	// Legacy rows kept their repository language in language. On a
-	// transfer, clear project metadata that belonged to the old project.
-	sameProject := cached.Project.ID == p.ID || (cached.Platform == "github" && cached.Host == "github.com" &&
-		strings.HasPrefix(cached.Project.ID, "path:") && strings.EqualFold(cached.Project.Name, p.Name))
+	// A legacy path change alone cannot prove a transfer. Retain the
+	// language and contributor count until superseded or a transfer is
+	// confirmed. Other project details need a matching path or native ID.
+	provisional := cached.Source.provisional(cached.Project.ID, cached.Project.Name)
+	sameProject := cached.Project.ID == p.ID || (provisional && strings.EqualFold(cached.Project.Name, p.Name))
+	// Keep the issue language as a last resort even after a transfer, without
+	// assigning the previous repository's language to the new repository.
 	return tx.QueryRowContext(ctx, `UPDATE issues SET
             state=?,closed_at=?,last_checked_at=?,
             repo=?,project_id=?,namespace_id=?,namespace=?,project_url=?,lookup_key=?,url=?,
             title=?,description=?,detected_language=?,language_confidence=?,
-            repo_language=COALESCE(:lang,CASE WHEN :same THEN COALESCE(repo_language,language) END,''),
-            language=COALESCE(NULLIF(?,''),:lang,CASE WHEN :same THEN COALESCE(repo_language,language) END,''),
+            repo_language=COALESCE(NULLIF(:lang,''),CASE WHEN :same OR :provisional THEN COALESCE(repo_language,language) END,''),
+            language=COALESCE(NULLIF(?,''),NULLIF(:lang,''),CASE WHEN :same THEN NULLIF(repo_language,'') END,language,''),
             tags=COALESCE(?,tags),comment_count=COALESCE(?,comment_count),
             repo_stars=COALESCE(?,CASE WHEN :same THEN repo_stars END),
             repo_description=COALESCE(?,CASE WHEN :same THEN repo_description END),
-            repo_contributors=COALESCE(?,CASE WHEN :same THEN repo_contributors END),
+            repo_contributors=COALESCE(?,CASE WHEN :same OR :provisional THEN repo_contributors END),
             repo_forks=COALESCE(?,CASE WHEN :same THEN repo_forks END)
             WHERE `+checkedIssue+` RETURNING language`,
 		cached.args(item.State, item.ClosedAt, checkTime().Format(checkLayout), p.Name, p.ID, p.NamespaceID, p.Namespace, p.URL, item.LookupKey, item.URL,
-			item.Title, item.Body, c.human, c.confidence, sql.Named("lang", item.ProjectLanguage), sql.Named("same", sameProject), c.task, c.tags, item.Comments,
-			item.Stars, item.ProjectDescription, item.Contributors, item.Forks)...).Scan(&c.language)
+			item.Title, item.Body, c.human, c.confidence, sql.Named("lang", item.ProjectLanguage), sql.Named("same", sameProject), sql.Named("provisional", provisional),
+			c.task, c.tags, item.Comments, item.Stars, item.ProjectDescription, item.Contributors, item.Forks)...).Scan(&c.language)
 }
 
 // PromoteProject resolves provisional GitHub IDs with the issue update or

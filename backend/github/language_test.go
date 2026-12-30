@@ -97,3 +97,90 @@ func TestRevalidateLanguage(t *testing.T) {
 		}
 	}
 }
+
+func TestMissingProjectLanguage(t *testing.T) {
+	for _, language := range []string{"", "  "} {
+		var item issues.Issue
+		RepoInfo{Language: language}.details(&item)
+		if item.ProjectLanguage != nil {
+			t.Errorf("unexpected project language %q", *item.ProjectLanguage)
+		}
+	}
+}
+
+func TestLegacyDiscoveryPreservesKnownLanguage(t *testing.T) {
+	for _, tc := range []struct {
+		name, metadata string
+		ordinary       bool
+	}{
+		{"known repo null", `"language":null,`, false},
+		{"known repo empty", `"language":"",`, false},
+		{"known repo missing", "", false},
+		{"search hint cannot replace a stored language", `"language":null,`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			discoveryTest(t, func(t *testing.T) {
+				_, err := database.DB.Exec(`INSERT INTO issues(github_id,repo,title,url,language,created_at)
+                    VALUES(42,'example/demo','Legacy','https://github.com/example/demo/issues/7','Go',CURRENT_TIMESTAMP)`)
+				if err != nil {
+					t.Fatal(err)
+				}
+				p := provider{repo: "example/demo"}
+				query := knownSearchTarget("good-first-issue", 1)
+				if tc.ordinary {
+					p = provider{language: "Python", label: "good first issue"}
+					query = searchTarget(p.language, p.label, 1)
+				}
+				p.client = discoveryClient(t,
+					discoveryReply{target: query, body: results(hit(42, "demo", "Updated", ""))},
+					discoveryReply{target: "/repos/example/demo", body: `{` + tc.metadata + `"id":23,"owner":{"id":8},"visibility":"public"}`},
+					discoveryReply{target: "/repos/example/demo/contributors?anon=true&per_page=1", body: "[]"})
+				if n, err := issues.Import(t.Context(), p, 1); err != nil || n != 0 {
+					t.Fatalf("inserted %d, err %v", n, err)
+				}
+				var task, repo string
+				err = database.DB.QueryRow(`SELECT language,repo_language FROM issues
+                    WHERE github_id=42 AND project_id='23' AND namespace_id='8' AND title='Updated'`).Scan(&task, &repo)
+				if err != nil || task != "Go" || repo != "Go" {
+					t.Fatalf("task %q, project %q, err %v", task, repo, err)
+				}
+			})
+		})
+	}
+}
+
+func TestTransferWithoutProjectLanguage(t *testing.T) {
+	for _, tc := range []struct{ name, body, want string }{
+		{"retain issue language", "", "Python"},
+		{"new task takes precedence", webTask, "TypeScript"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			discoveryTest(t, func(t *testing.T) {
+				_, err := database.DB.Exec(`INSERT INTO issues(github_id,project_id,repo,title,url,language,repo_language,
+                    repo_contributors,repo_stars,repo_forks,repo_description,created_at)
+                    VALUES(42,'101','example/old','Original','https://github.com/example/old/issues/7',
+                    'Python','Go',250,10,12,'Old project',CURRENT_TIMESTAMP)`)
+				if err != nil {
+					t.Fatal(err)
+				}
+				client := discoveryClient(t,
+					discoveryReply{target: "/repos/example/old/issues/7", body: hit(42, "new", "Transferred", tc.body)},
+					discoveryReply{target: "/repos/example/new", body: `{"visibility":"public","id":202,"owner":{"id":8},"language":null}`},
+					discoveryReply{target: "/repos/example/new/issues/7", body: hit(42, "new", "Edited", "")})
+				for _, stage := range []string{"transfer", "next check"} {
+					if _, err := issues.Refresh(t.Context(), provider{client: client}, readCachedIssue(t, 42)); err != nil {
+						t.Fatal(err)
+					}
+					var language, repo string
+					var cleared bool
+					err := database.DB.QueryRow(`SELECT language,COALESCE(repo_language,''),
+                        repo_contributors IS NULL AND repo_stars IS NULL AND repo_forks IS NULL AND repo_description IS NULL
+                        FROM issues WHERE github_id=42 AND project_id='202' AND repo='example/new'`).Scan(&language, &repo, &cleared)
+					if err != nil || language != tc.want || repo != "" || !cleared {
+						t.Errorf("%s: language %q, project language %q, cleared %t, err %v", stage, language, repo, cleared, err)
+					}
+				}
+			})
+		})
+	}
+}

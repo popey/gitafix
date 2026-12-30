@@ -79,3 +79,39 @@ func TestFailedContributorCountPreservesKnownMetricOnRename(t *testing.T) {
 		}
 	})
 }
+
+func TestLegacyRenameKeepsLanguageAndContributorsUntilConfirmedTransfer(t *testing.T) {
+	discoveryTest(t, func(t *testing.T) {
+		_, err := database.DB.Exec(`INSERT INTO issues(github_id,repo,title,url,repo_contributors,language,repo_language,
+            repo_stars,repo_forks,repo_description,created_at)
+            VALUES(42,'example/old','Original','https://github.com/example/old/issues/7',250,'Python','Go',
+            92,6,'Old project',CURRENT_TIMESTAMP)`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		client := discoveryClient(t,
+			discoveryReply{target: "/repos/example/old/issues/7", body: hit(42, "renamed", "Moved", "")},
+			discoveryReply{target: "/repos/example/renamed", body: `{"visibility":"public","id":101,"owner":{"id":8}}`},
+			discoveryReply{target: "/repos/example/renamed/issues/7", body: hit(42, "new", "Transferred", "")},
+			discoveryReply{target: "/repos/example/new", body: `{"visibility":"public","id":202,"owner":{"id":8}}`})
+		for _, tc := range []struct {
+			repo, project, language string
+			contributors            int
+		}{
+			{"example/renamed", "101", "Go", 250}, {"example/new", "202", "", -1},
+		} {
+			if _, err := issues.Refresh(t.Context(), provider{client: client}, readCachedIssue(t, 42)); err != nil {
+				t.Fatal(err)
+			}
+			var count int
+			var repoLanguage, language string
+			var cleared bool
+			err := database.DB.QueryRow(`SELECT COALESCE(repo_contributors,-1),repo_language,language,
+                repo_stars IS NULL AND repo_forks IS NULL AND repo_description IS NULL
+                FROM issues WHERE github_id=42 AND repo=? AND project_id=?`, tc.repo, tc.project).Scan(&count, &repoLanguage, &language, &cleared)
+			if err != nil || count != tc.contributors || repoLanguage != tc.language || language != "Python" || !cleared {
+				t.Errorf("%s: contributors %d, repo language %q, language %q, cleared %t, err %v", tc.repo, count, repoLanguage, language, cleared, err)
+			}
+		}
+	})
+}

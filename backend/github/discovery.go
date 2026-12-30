@@ -459,7 +459,9 @@ func (p provider) publicHits(ctx context.Context, q issues.Discovery, hits []Sea
 			item.Project = project
 			known = known && cached == project
 			if !known {
-				if info.Language == "" {
+				// A search language is a hint for a new issue. Missing
+				// metadata must not replace a known language on refresh.
+				if cached.ID == "" && strings.TrimSpace(info.Language) == "" {
 					info.Language = p.language
 				}
 				info.details(&item)

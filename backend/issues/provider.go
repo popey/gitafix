@@ -178,6 +178,16 @@ func Refresh(ctx context.Context, p Provider, cached Cached) (bool, error) {
 	return !result.written || item.State != Open || cached.Reference != item.Reference || edited, nil
 }
 
+// Only GitHub used path-based IDs before native project and owner IDs
+// were available. A matching path lets us recognize a promotion in place.
+func (s Source) provisional(id, name string) bool {
+	return s.Platform == "github" && s.Host == "github.com" && name != "" && id == "path:"+strings.ToLower(name)
+}
+
+func (s Source) unchangedOrPromoted(previous, current, name string) bool {
+	return previous == current || (s.provisional(previous, name) && current != "" && !strings.HasPrefix(current, "path:"))
+}
+
 // RefreshCard takes a current snapshot before checking an older feed result.
 func RefreshCard(ctx context.Context, p Provider, card *models.Issue) (bool, error) {
 	source := p.Source()
@@ -188,10 +198,19 @@ func RefreshCard(ctx context.Context, p Provider, card *models.Issue) (bool, err
 	if err != nil {
 		return false, err
 	}
-	if cached.ID != card.ID || cached.URL != card.URL || cached.Project.ID != card.ProjectID ||
-		cached.Project.NamespaceID != card.NamespaceID || cached.State != Open {
+	if cached.ID != card.ID || cached.State != Open || cached.URL != card.URL ||
+		(card.LookupKey != "" && cached.LookupKey != card.LookupKey) ||
+		(card.Repo != "" && cached.Project.Name != card.Repo) ||
+		(card.ProjectURL != "" && cached.Project.URL != card.ProjectURL) ||
+		(card.Namespace != "" && cached.Project.Namespace != card.Namespace) ||
+		!source.unchangedOrPromoted(card.ProjectID, cached.Project.ID, cached.Project.Name) ||
+		!source.unchangedOrPromoted(card.NamespaceID, cached.Project.NamespaceID, cached.Project.Namespace) {
 		return true, nil
 	}
+	// An earlier card can promote siblings without checking them. Validate
+	// against the reloaded row, and reapply filters even if its text is unchanged.
+	promoted := cached.Project.ID != card.ProjectID || cached.Project.NamespaceID != card.NamespaceID
 	cached.Card = card
-	return Refresh(ctx, p, cached)
+	changed, err := Refresh(ctx, p, cached)
+	return promoted || changed, err
 }
