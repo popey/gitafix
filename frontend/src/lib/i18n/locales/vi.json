@@ -119,7 +119,10 @@
     "groupRepo": "Dự án",
     "openIssues": "Issue Đang Mở",
     "closedIssues": "Issue Đã Đóng",
+    "unavailableIssues": "Issue không khả dụng",
+    "open": "Đang mở",
     "closed": "Đã đóng",
+    "unavailable": "Không khả dụng",
     "savedOn": "Lưu vào {date}",
     "unknown": "Không rõ"
   },

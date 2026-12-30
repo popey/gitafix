@@ -54,13 +54,17 @@ test('fail closed for untrusted web origins, ambiguous paths and API links', () 
   assert.equal(projectInfo({ ...issue, platform: 'unknown' }).url, null);
 });
 
-test('each locale names the source in actions and explains optional profile lookup', async () => {
+test('each locale names the source, explains optional profile lookup and labels saved issue states', async () => {
   const locales = new URL('../src/lib/i18n/locales/', import.meta.url);
   for (const file of await readdir(locales)) {
     if (!file.endsWith('.json')) continue;
-    const { detail, about, onboarding } = JSON.parse(await readFile(new URL(file, locales), 'utf8'));
+    const { detail, about, onboarding, savedList } = JSON.parse(await readFile(new URL(file, locales), 'utf8'));
     assert.match(detail.viewOnSource, /\{source\}/, file);
     assert.match(onboarding.github.optional, /GitHub/, file);
     assert.ok(about.creditsSource.trim(), file);
+    for (const status of ['open', 'closed', 'unavailable']) {
+      assert.ok(savedList[status]?.trim(), `${file} missing ${status} badge`);
+      assert.ok(savedList[`${status}Issues`]?.trim(), `${file} missing ${status} group`);
+    }
   }
 });

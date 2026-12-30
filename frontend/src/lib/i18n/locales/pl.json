@@ -119,7 +119,10 @@
     "groupRepo": "Projekt",
     "openIssues": "Otwarte",
     "closedIssues": "Zamknięte",
+    "unavailableIssues": "Niedostępne",
+    "open": "Otwarte",
     "closed": "Zamknięte",
+    "unavailable": "Niedostępne",
     "savedOn": "Zapisano {date}",
     "unknown": "Nieznane"
   },

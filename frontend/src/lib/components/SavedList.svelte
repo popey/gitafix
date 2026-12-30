@@ -47,6 +47,12 @@
     return colors[lang] || '#6b7280';
   }
 
+  const statuses = ['open', 'closed', 'unavailable'];
+
+  function issueStatus(issue) {
+    return statuses.includes(issue.state) ? issue.state : 'unavailable';
+  }
+
   // Group issues based on sort mode
   function groupIssues(issues, mode, translate) {
     if (mode === 'date') {
@@ -61,8 +67,8 @@
       if (mode === 'language') {
         key = label = issue.language || unknownLabel;
       } else if (mode === 'status') {
-        key = issue.state === 'closed' ? 'closed' : 'open';
-        label = translate(key === 'open' ? 'savedList.openIssues' : 'savedList.closedIssues');
+        key = issueStatus(issue);
+        label = translate(`savedList.${key}Issues`);
       } else {
         ({ key, label } = projectInfo(issue));
       }
@@ -72,7 +78,7 @@
     }
 
     return [...groups.values()].sort((a, b) => {
-      if (mode === 'status') return a.key === 'open' ? -1 : 1;
+      if (mode === 'status') return statuses.indexOf(a.key) - statuses.indexOf(b.key);
       if (a.label === unknownLabel) return 1;
       if (b.label === unknownLabel) return -1;
       return a.label.localeCompare(b.label);
@@ -125,8 +131,11 @@
         {/if}
         {#each group.items as saved (saved.id)}
           {@const project = projectInfo(saved.issue)}
-          <div class="saved-item" class:closed={saved.issue.state === 'closed'}>
-            <button class="item-content" aria-label="{project.label} · {saved.issue.title}" on:click={() => handleItemClick(saved)}>
+          {@const status = issueStatus(saved.issue)}
+          {@const statusLabel = $t(`savedList.${status}`)}
+          <div class="saved-item" class:closed={status === 'closed'}>
+            <button class="item-content" aria-label="{project.label} · {saved.issue.title} · {statusLabel}"
+              on:click={() => handleItemClick(saved)}>
               <!-- Header: repo + stats -->
               <div class="item-header">
                 <ProjectName {project} />
@@ -144,9 +153,7 @@
                       <span class="tag">{tag}</span>
                     {/each}
                   {/if}
-                  {#if saved.issue.state === 'closed'}
-                    <span class="status-badge closed">{$t('savedList.closed')}</span>
-                  {/if}
+                  <span class="status-badge {status}">{statusLabel}</span>
                 </div>
                 <div class="footer-right">
                   {#if saved.issue.language}
@@ -358,6 +365,8 @@
   }
 
   .status-badge {
+    background: var(--bg-tertiary);
+    color: var(--text-secondary);
     padding: 2px 8px;
     border-radius: 10px;
     font-size: 12px;

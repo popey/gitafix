@@ -119,7 +119,10 @@
     "groupRepo": "Proyek",
     "openIssues": "Issue Terbuka",
     "closedIssues": "Issue Tertutup",
+    "unavailableIssues": "Issue Tidak Tersedia",
+    "open": "Terbuka",
     "closed": "Tertutup",
+    "unavailable": "Tidak tersedia",
     "savedOn": "Disimpan {date}",
     "unknown": "Tidak diketahui"
   },

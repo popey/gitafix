@@ -119,7 +119,10 @@
     "groupRepo": "项目",
     "openIssues": "开放的 Issue",
     "closedIssues": "已关闭的 Issue",
+    "unavailableIssues": "不可用的 Issue",
+    "open": "开放中",
     "closed": "已关闭",
+    "unavailable": "不可用",
     "savedOn": "保存于 {date}",
     "unknown": "未知"
   },

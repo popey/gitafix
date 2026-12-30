@@ -119,7 +119,10 @@
     "groupRepo": "Prosiect",
     "openIssues": "Issues Agored",
     "closedIssues": "Issues wedi'u Cau",
+    "unavailableIssues": "Issues nad ydynt ar gael",
+    "open": "Ar agor",
     "closed": "Wedi cau",
+    "unavailable": "Ddim ar gael",
     "savedOn": "Cadwyd ar {date}",
     "unknown": "Anhysbys"
   },

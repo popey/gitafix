@@ -119,7 +119,10 @@
     "groupRepo": "Проєкт",
     "openIssues": "Відкриті Issue",
     "closedIssues": "Закриті Issue",
+    "unavailableIssues": "Недоступні Issue",
+    "open": "Відкрито",
     "closed": "Закрито",
+    "unavailable": "Недоступно",
     "savedOn": "Збережено {date}",
     "unknown": "Невідомо"
   },
