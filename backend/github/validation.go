@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -16,9 +15,17 @@ import (
 
 	"gitafix/database"
 	"gitafix/models"
+	"gitafix/sources"
 )
 
 var issuePath = regexp.MustCompile(`^https://github\.com/([A-Za-z0-9-]+/[A-Za-z0-9_.-]+)/issues/([1-9][0-9]*)$`)
+
+func parseIssueURL(raw string) []string {
+	if !sources.ValidWebURL("github", raw) {
+		return nil
+	}
+	return issuePath.FindStringSubmatch(raw)
+}
 
 const cachedColumns = `id,github_id,repo,url,project_id,lookup_key`
 
@@ -80,22 +87,16 @@ func throttle(resp *http.Response) error {
 	return ErrRateLimited
 }
 
-func fetchStatus(ctx context.Context, client *http.Client, token, path string, result any) (missing bool, err error) {
+func fetchStatus(ctx context.Context, client *sources.Client, path string, result any) (missing bool, err error) {
 	validationPause.Lock()
 	paused := time.Now().Before(validationPause.until)
 	validationPause.Unlock()
 	if paused {
 		return false, ErrRateLimited
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.github.com/repos/"+path, nil)
-	if err != nil {
-		return false, err
-	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
-	}
-	resp, err := client.Do(req)
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	resp, err := request(ctx, client, "https://api.github.com/repos/"+path)
 	if err != nil {
 		return false, err
 	}
@@ -134,8 +135,8 @@ func fetchStatus(ctx context.Context, client *http.Client, token, path string, r
 
 // Return true when the feed should be selected again. A repository can be
 // renamed, or a single issue transferred. Only trust the original GitHub ID.
-func revalidate(ctx context.Context, client *http.Client, token string, item cachedIssue) (bool, error) {
-	parts := issuePath.FindStringSubmatch(item.url)
+func revalidate(ctx context.Context, client *sources.Client, item cachedIssue) (bool, error) {
+	parts := parseIssueURL(item.url)
 	if parts == nil || parts[1] != item.repo || parts[2] != item.lookupKey {
 		return false, fmt.Errorf("invalid cached issue location")
 	}
@@ -147,21 +148,23 @@ func revalidate(ctx context.Context, client *http.Client, token string, item cac
 		Body     string     `json:"body"`
 		ClosedAt *time.Time `json:"closed_at"`
 	}
-	missing, err := fetchStatus(ctx, client, token, item.repo+"/issues/"+item.lookupKey, &issue)
+	missing, err := fetchStatus(ctx, client, item.repo+"/issues/"+item.lookupKey, &issue)
 	if err != nil {
 		return false, err
 	}
 	if missing {
 		// An inaccessible issue alone says nothing about the other issues.
 		var repo RepoInfo
-		gone, err := fetchStatus(ctx, client, token, item.repo, &repo)
+		gone, err := fetchStatus(ctx, client, item.repo, &repo)
 		if err != nil {
 			return false, err
 		}
-		if gone || repo.Visibility == "private" || repo.Visibility == "internal" {
+		if gone || repo.Private || repo.Visibility == "private" || repo.Visibility == "internal" {
 			return item.unavailable(ctx, true)
 		}
-		if repo.Visibility != "public" {
+		// A redirect can identify a public repository by its new name.
+		// The missing issue is the only row we can retire in that case.
+		if repo.Visibility != "public" || repo.ID <= 0 {
 			return false, fmt.Errorf("incomplete GitHub repository response")
 		}
 	}
@@ -169,18 +172,18 @@ func revalidate(ctx context.Context, client *http.Client, token string, item cac
 	if missing || (issue.ID != 0 && issue.ID != item.githubID) {
 		return item.unavailable(ctx, false)
 	}
-	canonical := issuePath.FindStringSubmatch(issue.URL)
+	canonical := parseIssueURL(issue.URL)
 	if canonical == nil || issue.ID == 0 || issue.Title == "" || (issue.State != "open" && issue.State != "closed") {
 		return false, fmt.Errorf("incomplete GitHub issue response")
 	}
 	var p project
 	var target RepoInfo
-	if canonical[1] != item.repo || strings.HasPrefix(item.projectID, "path:") {
-		gone, err := fetchStatus(ctx, client, token, canonical[1], &target)
+	if client.Authenticated() || canonical[1] != item.repo || strings.HasPrefix(item.projectID, "path:") {
+		gone, err := fetchStatus(ctx, client, canonical[1], &target)
 		if err != nil {
 			return false, err
 		}
-		if gone || target.Visibility == "private" || target.Visibility == "internal" {
+		if gone || target.Private || target.Visibility == "private" || target.Visibility == "internal" {
 			return item.unavailable(ctx, false)
 		}
 		var ok bool
@@ -238,12 +241,15 @@ func revalidate(ctx context.Context, client *http.Client, token string, item cac
 
 // RecheckURL allows operators to investigate an exact cached link immediately.
 func RecheckURL(url string) error {
+	if githubClient == nil {
+		return sources.ErrDisabled
+	}
 	var i cachedIssue
 	err := database.DB.QueryRow("SELECT "+cachedColumns+" FROM issues WHERE "+githubSource+" AND url=? AND state='open'", url).Scan(i.dest()...)
 	if err != nil {
 		return err
 	}
-	_, err = revalidate(context.Background(), &http.Client{Timeout: 10 * time.Second}, os.Getenv("GITHUB_TOKEN"), i)
+	_, err = revalidate(context.Background(), githubClient, i)
 	return err
 }
 
@@ -251,9 +257,9 @@ func RecheckURL(url string) error {
 // bound both request latency and extra quota use across all visitors.
 var feedChecks struct {
 	sync.Mutex
-	token string
-	reset time.Time
-	used  int
+	enabled bool
+	reset   time.Time
+	used    int
 }
 
 // Only a matching provisional path may become a native GitHub ID in place.
@@ -270,7 +276,7 @@ func RefreshStale(ctx context.Context, batch []models.Issue, stale map[int64]boo
 		return false
 	}
 	defer feedChecks.Unlock()
-	if feedChecks.token == "" {
+	if !feedChecks.enabled {
 		return false
 	}
 	if time.Now().After(feedChecks.reset) {
@@ -308,7 +314,7 @@ func RefreshStale(ctx context.Context, batch []models.Issue, stale map[int64]boo
 			}
 		}
 		feedChecks.used++
-		refresh, err := revalidate(ctx, http.DefaultClient, feedChecks.token, cachedIssue{
+		refresh, err := revalidate(ctx, githubClient, cachedIssue{
 			id: i.ID, githubID: *i.GitHubID, repo: i.Repo, url: i.URL, projectID: projectID, lookupKey: i.LookupKey, card: &i,
 		})
 		if err != nil {

@@ -23,7 +23,7 @@ func TestStoreIssueLanguage(t *testing.T) {
 	if err := database.RunMigrations(); err != nil {
 		t.Fatal(err)
 	}
-	client := &http.Client{Transport: transportFunc(func(r *http.Request) (*http.Response, error) {
+	client := testClient(t, "", func(r *http.Request) (*http.Response, error) {
 		body := `{"visibility":"public","id":101,"owner":{"id":8},"language":"Python","stargazers_count":20}`
 		switch r.URL.Path {
 		case "/repos/example/mixed":
@@ -33,7 +33,7 @@ func TestStoreIssueLanguage(t *testing.T) {
 			return nil, fmt.Errorf("unexpected path %s", r.URL.Path)
 		}
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
-	})}
+	})
 	issue := SearchIssue{
 		ID: 1, Title: "Simplify loading state", CreatedAt: time.Now(),
 		HTMLURL:       "https://github.com/example/mixed/issues/1",
@@ -45,7 +45,7 @@ func TestStoreIssueLanguage(t *testing.T) {
 		{webTask, "TypeScript"},
 	} {
 		issue.Body = test.body
-		storeSearchResults(t.Context(), client, "", []SearchIssue{issue}, "Go")
+		storeSearchResults(t.Context(), client, []SearchIssue{issue}, "Go")
 		var got string
 		if err := database.DB.QueryRow("SELECT language FROM issues WHERE github_id=1").Scan(&got); err != nil {
 			t.Fatal(err)
@@ -104,10 +104,10 @@ func TestRevalidateLanguage(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := webTask
-	client := &http.Client{Transport: transportFunc(func(r *http.Request) (*http.Response, error) {
+	client := testClient(t, "", func(r *http.Request) (*http.Response, error) {
 		reply := fmt.Sprintf(`{"id":1,"html_url":%q,"state":"open","title":"Update page","body":%q}`, item.url, body)
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(reply))}, nil
-	})}
+	})
 	for _, test := range []struct {
 		body, want string
 		changed    bool
@@ -117,7 +117,7 @@ func TestRevalidateLanguage(t *testing.T) {
 		{"Please update the documentation", "Python", true},
 	} {
 		body = test.body
-		changed, err := revalidate(t.Context(), client, "", item)
+		changed, err := revalidate(t.Context(), client, item)
 		if err != nil || changed != test.changed {
 			t.Fatalf("changed = %t, err = %v", changed, err)
 		}

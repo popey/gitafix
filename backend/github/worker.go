@@ -4,8 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"log"
-	"net/http"
-	"os"
 	"time"
 
 	"gitafix/database"
@@ -14,7 +12,7 @@ import (
 // StartWorkers starts background goroutines for issue validation and fetching
 func StartWorkers(validateInterval, fetchInterval time.Duration) {
 	feedChecks.Lock()
-	feedChecks.token = os.Getenv("GITHUB_TOKEN")
+	feedChecks.enabled = githubClient.Authenticated()
 	feedChecks.Unlock()
 	// Validation worker - runs frequently to remove closed issues
 	go func() {
@@ -126,8 +124,7 @@ func validateIssues() {
 
 	log.Printf("Validating %d issues...", len(queue))
 
-	client := &http.Client{Timeout: 10 * time.Second}
-	token := os.Getenv("GITHUB_TOKEN")
+	client := githubClient
 
 	changedCount := 0
 	checkedCount := 0
@@ -147,7 +144,7 @@ func validateIssues() {
 			log.Printf("Error loading issue %d for validation: %v", id, err)
 			continue
 		}
-		changed, err := revalidate(context.Background(), client, token, issue)
+		changed, err := revalidate(context.Background(), client, issue)
 		if err != nil {
 			if err == ErrRateLimited {
 				rateLimitHits++

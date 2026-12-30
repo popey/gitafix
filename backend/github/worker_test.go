@@ -53,6 +53,9 @@ func TestQueueAndCleanup(t *testing.T) {
 	if rows.Err() != nil || len(ids) != 2 || ids[0] != 1 || ids[1] != 2 {
 		t.Fatalf("bad queue %v", ids)
 	}
+	oldClient := githubClient
+	SetClient(discoveryClient(t))
+	t.Cleanup(func() { SetClient(oldClient) })
 	if err := RecheckURL("other-url"); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("GitHub CLI selected another source: %v", err)
 	}

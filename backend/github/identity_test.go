@@ -38,7 +38,7 @@ func TestGitHubRenameAndTransfer(t *testing.T) {
 					replies = append(replies, discoveryReply{target: "/repos/" + path + "/contributors?anon=true&per_page=1", body: "[]"})
 				}
 			}
-			if got := storeSearchResults(t.Context(), discoveryClient(t, replies...), "", []SearchIssue{issue}, "Go"); got != added {
+			if got := storeSearchResults(t.Context(), discoveryClient(t, replies...), []SearchIssue{issue}, "Go"); got != added {
 				t.Fatalf("%s: added %d, want %d", path, got, added)
 			}
 		}
@@ -92,7 +92,7 @@ func TestGitHubRenameAndTransfer(t *testing.T) {
 			discoveryReply{target: "/repos/sample/new/issues/1", body: `{"id":42,"title":"Transferred","state":"open","html_url":"https://github.com/other/destination/issues/77"}`},
 			discoveryReply{target: "/repos/other/destination", body: `{"visibility":"public","id":202,"owner":{"id":9},"language":"Python","stargazers_count":0,"forks_count":2,"description":"new project"}`},
 		)
-		changed, err := revalidate(t.Context(), client, "", readCachedIssue(t, 42))
+		changed, err := revalidate(t.Context(), client, readCachedIssue(t, 42))
 		if err != nil || !changed {
 			t.Fatalf("transfer changed=%t, err %v", changed, err)
 		}
@@ -128,7 +128,7 @@ func TestGitHubProjectScope(t *testing.T) {
 			discoveryReply{target: "/repos/example/demo/issues/1", body: `{"id":1,"title":"Reported","state":"open","html_url":"https://github.com/example/demo/issues/1"}`},
 			discoveryReply{target: "/repos/example/demo", body: `{"visibility":"public","id":42,"owner":{"id":8}}`},
 		)
-		if changed, err := revalidate(t.Context(), client, "", stale); err != nil || !changed {
+		if changed, err := revalidate(t.Context(), client, stale); err != nil || !changed {
 			t.Fatalf("promotion changed=%t, err %v", changed, err)
 		}
 
@@ -156,7 +156,7 @@ func TestGitHubProjectScope(t *testing.T) {
 				discoveryReply{target: "/repos/example/demo/issues/1", status: 404},
 				discoveryReply{target: "/repos/example/demo", status: 404},
 			)
-			if changed, err := revalidate(t.Context(), client, "", item); err != nil || !changed {
+			if changed, err := revalidate(t.Context(), client, item); err != nil || !changed {
 				t.Fatalf("unavailable changed=%t, err %v", changed, err)
 			}
 			check(n == 1)
@@ -168,9 +168,9 @@ func TestRefreshStaleSkipsOtherSources(t *testing.T) {
 	discoveryTest(t, func(t *testing.T) {
 		// No outbound request is expected, even for a lookalike URL.
 		scriptActivity(t)
-		token, reset, used := feedChecks.token, feedChecks.reset, feedChecks.used
-		defer func() { feedChecks.token, feedChecks.reset, feedChecks.used = token, reset, used }()
-		feedChecks.token, feedChecks.reset, feedChecks.used = "offline", time.Now().Add(time.Minute), 0
+		enabled, reset, used := feedChecks.enabled, feedChecks.reset, feedChecks.used
+		defer func() { feedChecks.enabled, feedChecks.reset, feedChecks.used = enabled, reset, used }()
+		feedChecks.enabled, feedChecks.reset, feedChecks.used = true, time.Now().Add(time.Minute), 0
 		id := int64(1)
 		const link = "https://github.com/example/demo/issues/1"
 		batch := []models.Issue{

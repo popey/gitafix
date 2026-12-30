@@ -24,12 +24,19 @@ func TestRefreshPromotedSiblings(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				t.Setenv("GITHUB_TOKEN", "")
-				old := http.DefaultTransport
-				defer func() { http.DefaultTransport = old }()
+				old := githubClient
+				defer SetClient(old)
+				token, wantCalls := "", 5
+				if via == "feed" {
+					// Authenticated checks also verify the second issue's visibility.
+					token, wantCalls = "example", 6
+				}
 				calls := 0
-				http.DefaultTransport = transportFunc(func(r *http.Request) (*http.Response, error) {
+				SetClient(testClient(t, token, func(r *http.Request) (*http.Response, error) {
 					calls++
+					if (r.Header.Get("Authorization") != "") != (token != "") {
+						t.Fatal("unexpected authorization on validation request")
+					}
 					status, body := 200, ""
 					switch r.URL.Path {
 					case "/repos/example/demo/issues/1":
@@ -44,13 +51,13 @@ func TestRefreshPromotedSiblings(t *testing.T) {
 						t.Fatalf("unexpected request %s", r.URL.Path)
 					}
 					return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body))}, nil
-				})
+				}))
 				if via == "worker" {
 					validateIssues()
 				} else {
-					token, reset, used := feedChecks.token, feedChecks.reset, feedChecks.used
-					defer func() { feedChecks.token, feedChecks.reset, feedChecks.used = token, reset, used }()
-					feedChecks.token, feedChecks.reset, feedChecks.used = "offline", time.Now().Add(time.Minute), 0
+					enabled, reset, used := feedChecks.enabled, feedChecks.reset, feedChecks.used
+					defer func() { feedChecks.enabled, feedChecks.reset, feedChecks.used = enabled, reset, used }()
+					feedChecks.enabled, feedChecks.reset, feedChecks.used = true, time.Now().Add(time.Minute), 0
 					var cards []models.Issue
 					for id := int64(1); id <= 3; id++ {
 						i := readCachedIssue(t, id)
@@ -70,8 +77,8 @@ func TestRefreshPromotedSiblings(t *testing.T) {
 						t.Errorf("row %d: state %q, project %q, checked %t, err %v", n+1, state, project, checked, err)
 					}
 				}
-				if calls != 5 {
-					t.Errorf("got %d requests, want three issues and two repository checks", calls)
+				if calls != wantCalls {
+					t.Errorf("got %d validation requests, want %d", calls, wantCalls)
 				}
 			})
 		})
@@ -118,7 +125,7 @@ func TestDiscoveryKeepsKnownMetadata(t *testing.T) {
 					script = append(script, discoveryReply{target: "/repos/example/demo/contributors?anon=true&per_page=1", status: tc.status, body: tc.reply})
 				}
 				hit := SearchIssue{ID: 1, Title: "New", Body: tc.body, HTMLURL: "https://github.com/example/demo/issues/1", RepositoryURL: "https://api.github.com/repos/example/demo"}
-				storeSearchResults(t.Context(), discoveryClient(t, script...), "", []SearchIssue{hit}, tc.fallback)
+				storeSearchResults(t.Context(), discoveryClient(t, script...), []SearchIssue{hit}, tc.fallback)
 				var count int
 				var language, repoLanguage string
 				err = database.DB.QueryRow(`SELECT COALESCE(repo_contributors,-1),language,repo_language FROM issues
@@ -161,7 +168,7 @@ func TestLookupKeepsKnownMetadata(t *testing.T) {
 				)
 				// A subsequent refresh at the new location must keep the fallback too.
 				for range 2 {
-					if _, err := revalidate(t.Context(), client, "", readCachedIssue(t, 1)); err != nil {
+					if _, err := revalidate(t.Context(), client, readCachedIssue(t, 1)); err != nil {
 						t.Fatal(err)
 					}
 					var count int
@@ -180,9 +187,9 @@ func TestLookupKeepsKnownMetadata(t *testing.T) {
 func TestRefreshStaleRejectsReplacedIdentities(t *testing.T) {
 	discoveryTest(t, func(t *testing.T) {
 		scriptActivity(t)
-		token, reset, used := feedChecks.token, feedChecks.reset, feedChecks.used
-		defer func() { feedChecks.token, feedChecks.reset, feedChecks.used = token, reset, used }()
-		feedChecks.token, feedChecks.reset, feedChecks.used = "offline", time.Now().Add(time.Minute), 0
+		enabled, reset, used := feedChecks.enabled, feedChecks.reset, feedChecks.used
+		defer func() { feedChecks.enabled, feedChecks.reset, feedChecks.used = enabled, reset, used }()
+		feedChecks.enabled, feedChecks.reset, feedChecks.used = true, time.Now().Add(time.Minute), 0
 		const link = "https://github.com/example/demo/issues/1"
 		if _, err := database.DB.Exec(`INSERT INTO issues(github_id,repo,title,url,created_at)
 			VALUES(1,'example/demo','First',?,CURRENT_TIMESTAMP)`, link); err != nil {
@@ -223,7 +230,7 @@ func TestContributorResponse(t *testing.T) {
 		h := http.Header{}
 		h.Set("Link", tc.link)
 		client := discoveryClient(t, discoveryReply{target: "/repos/example/demo/contributors?anon=true&per_page=1", header: h, body: tc.body})
-		got := fetchContributorCount(t.Context(), client, "", "example/demo")
+		got := fetchContributorCount(t.Context(), client, "example/demo")
 		if (got == nil) != (tc.want == nil) || (got != nil && *got != *tc.want) {
 			t.Errorf("unexpected contributor count for link %q, body %q", tc.link, tc.body)
 		}

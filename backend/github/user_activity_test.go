@@ -1,9 +1,12 @@
 package github
 
 import (
+	"io"
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -12,6 +15,7 @@ import (
 
 func TestShouldRefreshUserActivity(t *testing.T) {
 	discoveryTest(t, func(t *testing.T) {
+		scriptActivity(t)
 		if ShouldRefreshUserActivity("reader") {
 			t.Fatal("refresh without preferences")
 		}
@@ -49,10 +53,9 @@ func TestShouldRefreshUserActivity(t *testing.T) {
 
 func scriptActivity(t *testing.T, replies ...discoveryReply) {
 	t.Helper()
-	t.Setenv("GITHUB_TOKEN", "")
-	old := http.DefaultTransport
-	t.Cleanup(func() { http.DefaultTransport = old })
-	http.DefaultTransport = discoveryClient(t, replies...).Transport
+	old := githubClient
+	t.Cleanup(func() { SetClient(old) })
+	SetClient(discoveryClient(t, replies...))
 }
 
 func TestFetchUserActivity(t *testing.T) {
@@ -151,4 +154,108 @@ func TestFetchIssuesFromKnownRepos(t *testing.T) {
 			t.Fatalf("expected a single imported issue, count %d, err %v", count, err)
 		}
 	})
+}
+
+func TestAnonymousPRSearchBackoff(t *testing.T) {
+	for _, tc := range []struct {
+		name              string
+		status            int
+		token, retryAfter string
+		reset, wait       time.Duration
+	}{
+		{"primary", 403, "example", "", 90 * time.Second, 90 * time.Second},
+		{"stale reset", 403, "example", "", -time.Second, time.Minute},
+		{"secondary", 403, "example", "30", 0, 30 * time.Second},
+		{"throttled", 429, "example", "120", 0, 2 * time.Minute},
+		{"anonymous only", 429, "", "", 0, time.Minute},
+		{"just below cap", 429, "example", "3599", 0, time.Hour - time.Second},
+		{"at cap", 429, "example", "3600", 0, time.Hour},
+		{"just above cap", 429, "example", "3601", 0, time.Hour},
+		{"bounded", 429, "example", "9223372036854775807", 0, time.Hour},
+		{"max uint64", 429, "example", "18446744073709551615", 0, time.Hour},
+		{"uint64 overflow", 429, "example", "18446744073709551616", 0, time.Minute},
+		{"invalid", 429, "example", "invalid", 0, time.Minute},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			discoveryTest(t, func(t *testing.T) {
+				if _, err := database.DB.Exec(`INSERT INTO users(id) VALUES('reader');
+					INSERT INTO user_preferences(user_id) VALUES('reader')`); err != nil {
+					t.Fatal(err)
+				}
+				old := githubClient
+				defer SetClient(old)
+				defer func() { activityPause.until = time.Time{} }()
+				authQuota := &RateLimitInfo{Limit: 30, Remaining: 20, Reset: time.Now().Add(time.Minute)}
+				if tc.token != "" {
+					lastSearchRateLimit.Store(authQuota)
+				}
+				until := time.Now().Add(tc.wait)
+				core, searches := 0, 0
+				SetClient(testClient(t, tc.token, func(r *http.Request) (*http.Response, error) {
+					status, body := 200, "[]"
+					header := http.Header{}
+					switch r.URL.Path {
+					case "/users/demo/starred", "/users/demo/repos":
+						core++
+						if (r.Header.Get("Authorization") != "") != (tc.token != "") {
+							t.Fatal("unexpected core authorization")
+						}
+					case "/search/issues":
+						searches++
+						if r.Header.Get("Authorization") != "" || !strings.Contains(r.URL.Query().Get("q"), "is:public type:pr") {
+							t.Fatal("expected anonymous public PR search")
+						}
+						body = `{"items":[]}`
+						if time.Now().Before(until) {
+							status = tc.status
+							header.Set("X-RateLimit-Limit", "10")
+							if tc.retryAfter != "" {
+								header.Set("Retry-After", tc.retryAfter)
+							}
+							if tc.reset != 0 {
+								header.Set("X-RateLimit-Remaining", "0")
+								header.Set("X-RateLimit-Reset", strconv.FormatInt(time.Now().Add(tc.reset).Unix(), 10))
+							}
+						}
+					default:
+						t.Fatalf("unexpected path %s", r.URL.Path)
+					}
+					return &http.Response{StatusCode: status, Header: header, Body: io.NopCloser(strings.NewReader(body))}, nil
+				}))
+
+				// Repeat the feed's refresh decision after an anonymous throttle.
+				for range 20 {
+					if ShouldRefreshUserActivity("reader") {
+						if err := FetchUserActivity("reader", "demo"); err != ErrRateLimited {
+							t.Fatalf("expected throttling, got %v", err)
+						}
+					}
+				}
+				// A refresh already scheduled before the throttle must also stop.
+				if err := FetchUserActivity("reader", "demo"); err != ErrRateLimited {
+					t.Fatalf("expected paused activity, got %v", err)
+				}
+				if core != 2 || searches != 1 {
+					t.Fatalf("20 feed checks made %d core and %d PR requests", core, searches)
+				}
+				if tc.token != "" && lastSearchRateLimit.Load() != authQuota {
+					t.Fatal("anonymous search overwrote authenticated quota")
+				}
+				if validationPause.until.After(time.Now()) {
+					t.Fatal("anonymous search paused issue validation")
+				}
+				time.Sleep(tc.wait - time.Second)
+				if ShouldRefreshUserActivity("reader") {
+					t.Fatal("retried during cooldown")
+				}
+				time.Sleep(time.Second)
+				if !ShouldRefreshUserActivity("reader") {
+					t.Fatal("activity still paused after retry deadline")
+				}
+				if err := FetchUserActivity("reader", "demo"); err != nil || core != 4 || searches != 2 || ShouldRefreshUserActivity("reader") {
+					t.Fatalf("retry made %d core and %d PR requests total, err %v", core, searches, err)
+				}
+			})
+		})
+	}
 }

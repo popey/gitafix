@@ -17,6 +17,7 @@ import (
 	"gitafix/database"
 	"gitafix/github"
 	"gitafix/models"
+	"gitafix/sources"
 
 	"github.com/go-chi/chi/v5"
 )
@@ -64,11 +65,13 @@ func profileRequest(t *testing.T, username string) *httptest.ResponseRecorder {
 func useProfileAPI(t *testing.T) *profileAPI {
 	t.Helper()
 	setupTestDB(t)
-	t.Setenv("GITHUB_TOKEN", "")
-	old := http.DefaultTransport
-	t.Cleanup(func() { http.DefaultTransport = old })
 	api := &profileAPI{t: t, status: http.StatusOK}
-	http.DefaultTransport = api
+	clients, err := sources.Load(func(string) string { return "" }, api)
+	if err != nil {
+		t.Fatal(err)
+	}
+	github.SetClient(clients["github"])
+	t.Cleanup(func() { github.SetClient(nil) })
 	return api
 }
 
@@ -81,7 +84,7 @@ func TestGitHubProfileCache(t *testing.T) {
 			{ID: "other", GitHubName: "Ruby"},
 		})
 		defer github.InitLanguageMap(config.Get().Languages)
-		api.avatar = "https://example.org/avatar"
+		api.avatar = "https://avatars.githubusercontent.com/u/123?v=4"
 		api.repos = `[{"language":"C"},{"language":"c++"},{"language":"PYTHON"},{"language":"Python"},
 			{"language":"Ruby"},{"language":"Ruby","private":true},{"language":null},{"language":"unmapped"}]`
 		api.events = `[{"type":"PullRequestEvent"},{"type":"PullRequestEvent"},{"type":"PullRequestReviewEvent"},
@@ -140,7 +143,7 @@ func TestGitHubProfileCache(t *testing.T) {
 
 		// Just past 12 hours the caller still gets the old profile, then
 		// subsequent hits should see the updated avatar and empty lists.
-		api.avatar, api.repos, api.events = "https://example.org/new", "[]", "[]"
+		api.avatar, api.repos, api.events = "https://avatars.githubusercontent.com/u/321?v=4", "[]", "[]"
 		want.Username = "demo"
 		check("demo", want, requests)
 		empty := models.GitHubProfile{

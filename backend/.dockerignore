@@ -9,5 +9,6 @@
 !middleware/*.go
 !models/*.go
 !reports/*.go
+!sources/*.go
 **/*_test.go
 *_test.go
