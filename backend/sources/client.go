@@ -226,7 +226,11 @@ func (c *Client) Pause(header http.Header) {
 	delay := time.Minute
 	raw := header.Get("Retry-After")
 	if seconds, err := strconv.ParseUint(raw, 10, 64); err == nil && seconds > 0 {
-		delay = time.Duration(min(seconds, 3600)) * time.Second
+		if seconds <= 3600 {
+			delay = time.Duration(seconds) * time.Second
+		} else {
+			delay = time.Hour
+		}
 	} else if retry, err := http.ParseTime(raw); err == nil && retry.After(now) {
 		delay = retry.Sub(now)
 	}
