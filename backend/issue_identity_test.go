@@ -48,7 +48,7 @@ func TestIssueSourceJSON(t *testing.T) {
 	}
 	want := map[int]issue{
 		1: {1, json.RawMessage("701"), "github", "github.com", "701", "path:sample/site", "path:sample", "sample",
-			"https://github.com/sample/site", "1", "sample/site", "https://github.com/sample/site/issues/1", json.RawMessage("10"), json.RawMessage("0")},
+			"https://github.com/sample/site", "1", "sample/site", "https://github.com/sample/site/issues/1", json.RawMessage("10"), json.RawMessage("null")},
 		2: {2, nil, "gitlab", "gitlab.com", "701", "88", "11", "sample",
 			"https://gitlab.com/sample/site", "1", "sample/site", "https://gitlab.com/sample/site/-/issues/1", json.RawMessage("5"), json.RawMessage("null")},
 		3: {3, nil, "sourcehut", "todo.sr.ht", `["tracker:1",1]`, "tracker:1", "", "",

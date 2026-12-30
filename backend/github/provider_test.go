@@ -353,7 +353,7 @@ func TestRefreshCardMetadata(t *testing.T) {
 		card := models.Issue{
 			ID: c.ID, Platform: c.Platform, Host: c.Host, ExternalID: c.ExternalID, URL: c.URL,
 			ProjectID: c.Project.ID, NamespaceID: c.Project.NamespaceID,
-			Language: "TypeScript", Title: item.Title, Description: item.Body, Tags: item.Tags, CommentCount: item.Comments,
+			Language: "TypeScript", Title: item.Title, Description: item.Body, Tags: item.Tags, CommentCount: item.Comments, RepoForks: item.Forks,
 		}
 		check := func(want bool) {
 			t.Helper()

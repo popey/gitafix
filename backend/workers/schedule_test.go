@@ -1,0 +1,286 @@
+package workers
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"net/http"
+	"path/filepath"
+	"strconv"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"gitafix/database"
+	"gitafix/issues"
+	"gitafix/models"
+	"gitafix/sources"
+)
+
+type fake struct {
+	source        issues.Source
+	pages, checks int
+	lookup        func(context.Context, issues.Reference) (issues.Issue, error)
+	discover      func(context.Context, issues.Discovery) ([]issues.Issue, error)
+}
+
+func (p *fake) Source() issues.Source { return p.source }
+func (p *fake) Discover(ctx context.Context, q issues.Discovery) ([]issues.Issue, error) {
+	p.pages++
+	if p.discover != nil {
+		return p.discover(ctx, q)
+	}
+	i := p.item("1")
+	return []issues.Issue{i, i}, nil // repeated hit
+}
+func (p *fake) Lookup(ctx context.Context, ref issues.Reference) (issues.Issue, error) {
+	p.checks++
+	if p.lookup != nil {
+		return p.lookup(ctx, ref)
+	}
+	return p.item(ref.ExternalID), nil
+}
+func (p *fake) item(id string) issues.Issue {
+	return issues.Issue{
+		Reference: issues.Reference{Source: p.source, ExternalID: id, LookupKey: id,
+			Project: issues.Project{ID: "42", Name: "example/demo"}, URL: "https://" + p.source.Host + "/example/demo/issues/" + id},
+		State: issues.Open, Title: "Checked", CreatedAt: time.Now(),
+	}
+}
+func (p *fake) job() Job {
+	return Job{Provider: p, Interactive: true, Pages: []Page{{Provider: p, Limit: 2}}}
+}
+
+func withSources(t *testing.T, run func(*testing.T, *fake, *fake)) {
+	t.Helper()
+	synctest.Test(t, func(t *testing.T) {
+		if err := database.Initialize(filepath.Join(t.TempDir(), "workers.db")); err != nil {
+			t.Fatal(err)
+		}
+		defer database.Close()
+		if err := database.RunMigrations(); err != nil {
+			t.Fatal(err)
+		}
+		run(t, &fake{source: issues.Source{Platform: "gitlab", Host: "gitlab.com"}}, &fake{source: issues.Source{Platform: "codeberg", Host: "codeberg.org"}})
+	})
+}
+
+func (p *fake) populate(t *testing.T, count int) []models.Issue {
+	t.Helper()
+	cards := make([]models.Issue, count)
+	for n := range cards {
+		item := p.item(strconv.Itoa(n + 1))
+		r, err := database.DB.Exec(`INSERT INTO issues(platform,host,external_id,lookup_key,project_id,repo,title,url,created_at,fetched_at)
+            VALUES(?,?,?,?,?,?,'Original',?,CURRENT_TIMESTAMP,datetime('now','-2 days'))`,
+			item.Platform, item.Host, item.ExternalID, item.LookupKey, item.Project.ID, item.Project.Name, item.URL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		id, err := r.LastInsertId()
+		if err != nil {
+			t.Fatal(err)
+		}
+		cards[n] = models.Issue{ID: id, Platform: item.Platform, Host: item.Host, ExternalID: item.ExternalID, ProjectID: item.Project.ID, URL: item.URL}
+	}
+	return cards
+}
+
+func TestSeedAndSchedules(t *testing.T) {
+	withSources(t, func(t *testing.T, a, b *fake) {
+		if _, err := database.DB.Exec(`INSERT INTO issues(github_id,repo,title,url,created_at,fetched_at)
+          VALUES(1,'example/demo','Disabled','https://github.com/example/demo/issues/1',CURRENT_TIMESTAMP,datetime('now','-4 days'))`); err != nil {
+			t.Fatal(err)
+		}
+		a.populate(t, 1)
+		a.lookup = func(ctx context.Context, _ issues.Reference) (issues.Issue, error) {
+			<-ctx.Done()
+			return issues.Issue{}, ctx.Err()
+		}
+		w := New(a.job(), b.job())
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		done := make(chan struct{})
+		go func() { defer close(done); w.Run(ctx, 10*time.Minute, time.Minute) }()
+		time.Sleep(61 * time.Second)
+		synctest.Wait()
+		cancel()
+		<-done
+		// The existing source skips the seed and both run on the next
+		// discovery interval despite the blocked validation request.
+		if a.pages != 1 || b.pages != 2 || a.checks != 1 || b.checks != 0 {
+			t.Fatalf("checks/pages: %d/%d and %d/%d", a.checks, a.pages, b.checks, b.pages)
+		}
+		var rows, disabled int
+		if err := database.DB.QueryRow("SELECT count(*),count(*) FILTER(WHERE platform='github' AND last_checked_at IS NULL) FROM issues").Scan(&rows, &disabled); err != nil || rows != 3 || disabled != 1 {
+			t.Fatalf("expected exactly one per source and disabled GitHub untouched, got %d/%d: %v", rows, disabled, err)
+		}
+	})
+}
+
+func TestDiscoveryBoundsAndPartialFailure(t *testing.T) {
+	withSources(t, func(t *testing.T, a, b *fake) {
+		job := a.job()
+		job.Pages = append(job.Pages, job.Pages[0])
+		a.discover = func(_ context.Context, q issues.Discovery) ([]issues.Issue, error) {
+			if q.Limit != 2 {
+				t.Fatalf("limit %d", q.Limit)
+			}
+			if a.pages == 1 {
+				return nil, issues.ErrIncomplete
+			}
+			return []issues.Issue{a.item("2")}, nil
+		}
+		if result := job.Discover(t.Context()); result.Added != 1 || !errors.Is(result.Err, issues.ErrIncomplete) {
+			t.Fatalf("lost partial failure: %+v", result)
+		}
+		if result := job.Discover(t.Context()); result.Added != 0 || result.Err != nil {
+			t.Fatalf("repeat import: %+v", result)
+		}
+		for _, pages := range [][]Page{nil, make([]Page, 101), {{Provider: b, Limit: 1}}, {{Provider: a, Limit: 101}}} {
+			job.Pages = pages
+			if result := job.Discover(t.Context()); result.Err == nil {
+				t.Fatal("accepted invalid pages")
+			}
+		}
+		if a.pages != 4 || b.pages != 0 {
+			t.Fatal("invalid work reached provider")
+		}
+	})
+}
+
+func TestValidationFairnessAndProgress(t *testing.T) {
+	withSources(t, func(t *testing.T, a, b *fake) {
+		for _, p := range []*fake{a, b} {
+			if _, err := database.DB.Exec(`WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<120)
+            INSERT INTO issues(platform,host,external_id,lookup_key,project_id,repo,title,url,created_at,fetched_at)
+            SELECT ?,?,x,x,'42','example/demo','Original',?||x,
+            datetime('now', CASE WHEN x<=60 THEN '-2 days' ELSE '-90 days' END),
+            datetime('now', CASE WHEN x<=60 THEN '-2 days' ELSE '-80 days' END) FROM n`, p.source.Platform, p.source.Host, "https://"+p.source.Host+"/example/demo/issues/"); err != nil {
+				t.Fatal(err)
+			}
+			ids, err := pending(t.Context(), p.source)
+			if err != nil || len(ids) != 100 || ids[1]-ids[0] != 60 || ids[99]-ids[0] != 109 {
+				t.Fatalf("queue %v: %v", ids, err)
+			}
+		}
+		a.lookup = func(_ context.Context, ref issues.Reference) (issues.Issue, error) {
+			switch a.checks {
+			case 1:
+				return issues.Issue{}, context.DeadlineExceeded
+			case 2:
+				return a.item(ref.ExternalID), nil
+			default:
+				return issues.Issue{}, sources.ErrBudget
+			}
+		}
+		if result := a.job().Validate(t.Context()); result.Checked != 1 || !errors.Is(result.Err, sources.ErrBudget) || a.checks != 3 {
+			t.Fatalf("partial progress %+v, attempts %d", result, a.checks)
+		}
+		var checked int
+		if err := database.DB.QueryRow("SELECT count(last_checked_at) FROM issues").Scan(&checked); err != nil || checked != 1 {
+			t.Fatalf("failed checks marked fresh: %d, %v", checked, err)
+		}
+	})
+}
+
+type transport func(*http.Request) (*http.Response, error)
+
+func (f transport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestThrottleCLIAndRecovery(t *testing.T) {
+	withSources(t, func(t *testing.T, a, b *fake) {
+		calls := 0
+		clients, err := sources.Load(func(key string) string {
+			if key == "ISSUE_SOURCES" {
+				return `[{"platform":"gitlab","seeds":[{"id":"42"}]}]`
+			}
+			return ""
+		}, transport(func(*http.Request) (*http.Response, error) {
+			calls++
+			if calls == 1 {
+				return &http.Response{StatusCode: 429, Header: http.Header{"Retry-After": {"3"}}, Body: http.NoBody}, nil
+			}
+			return &http.Response{StatusCode: 200, Body: http.NoBody}, nil
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		client := clients["gitlab"]
+		a.lookup = func(ctx context.Context, ref issues.Reference) (issues.Issue, error) {
+			resp, err := client.Get(ctx, "https://gitlab.com/api/v4/projects/42")
+			if err != nil {
+				return issues.Issue{}, err
+			}
+			resp.Body.Close()
+			return a.item(ref.ExternalID), nil
+		}
+		left, right := a.populate(t, 1)[0], b.populate(t, 1)[0]
+		first := a.job()
+		first.Limited = client.Paused
+		w := New(first, b.job())
+		ctx := t.Context()
+		if result := first.Validate(ctx); result.Checked != 0 || !errors.Is(result.Err, sources.ErrBudget) {
+			t.Fatalf("throttle: %+v", result)
+		}
+		if err := w.RecheckURL(ctx, left.URL); !errors.Is(err, sources.ErrBudget) {
+			t.Fatalf("CLI during cooldown: %v", err)
+		}
+		if err := w.RecheckURL(ctx, right.URL); err != nil {
+			t.Fatal(err)
+		}
+		if err := New(first).RecheckURL(ctx, right.URL); err != sql.ErrNoRows {
+			t.Fatalf("disabled link: %v", err)
+		}
+		if err := w.RecheckURL(ctx, left.URL+"?unknown"); err != sql.ErrNoRows {
+			t.Fatalf("uncached link: %v", err)
+		}
+		var title string
+		if err := database.DB.QueryRow("SELECT title FROM issues WHERE id=? AND last_checked_at IS NULL", left.ID).Scan(&title); err != nil || title != "Original" {
+			t.Fatalf("throttle changed row: %v", err)
+		}
+		time.Sleep(3 * time.Second)
+		if err := w.RecheckURL(ctx, left.URL); err != nil || calls != 2 || a.checks != 2 || b.checks != 1 {
+			t.Fatalf("CLI recovery: %d/%d/%d, %v", calls, a.checks, b.checks, err)
+		}
+		if _, err := database.DB.Exec("UPDATE issues SET url=? WHERE id=?", left.URL, right.ID); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.RecheckURL(ctx, left.URL); err != issues.ErrIncomplete {
+			t.Fatalf("ambiguous link: %v", err)
+		}
+	})
+}
+
+func TestConcurrentInteractiveRefresh(t *testing.T) {
+	withSources(t, func(t *testing.T, a, b *fake) {
+		batch := append(a.populate(t, 10), b.populate(t, 10)...)
+		stale := map[int64]bool{}
+		for _, card := range batch {
+			stale[card.ID] = true
+		}
+		a.lookup = func(ctx context.Context, _ issues.Reference) (issues.Issue, error) {
+			<-ctx.Done()
+			return issues.Issue{}, ctx.Err()
+		}
+		w := New(a.job(), b.job())
+		start := time.Now()
+		done := make(chan bool, 1)
+		go func() { done <- w.RefreshStale(t.Context(), batch, stale) }()
+		synctest.Wait()
+		if w.RefreshStale(t.Context(), batch, stale) {
+			t.Fatal("overlapping refresh")
+		}
+		if !<-done || time.Since(start) != 1500*time.Millisecond || a.checks != 1 || b.checks != 8 {
+			t.Fatalf("interactive timeout after %s: %d/%d", time.Since(start), a.checks, b.checks)
+		}
+		w.RefreshStale(t.Context(), batch[10:], stale)
+		w.RefreshStale(t.Context(), batch[10:], stale)
+		if a.checks+b.checks != 16 {
+			t.Fatalf("unexpected shared work: %d checks", a.checks+b.checks)
+		}
+		time.Sleep(time.Minute)
+		if !w.RefreshStale(t.Context(), batch[10:11], stale) || b.checks != 16 {
+			t.Fatal("minute budget did not recover")
+		}
+	})
+}

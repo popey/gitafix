@@ -7,6 +7,7 @@ import (
 	"errors"
 	"strings"
 
+	"gitafix/config"
 	"gitafix/database"
 )
 
@@ -35,19 +36,27 @@ func issueFilter(ctx context.Context, userID string) (string, []any, string, err
 		human = []string{"en"}
 	}
 	filter := ` WHERE COALESCE(i.state,'open')='open'
- AND LENGTH(COALESCE(i.description,''))>20 AND COALESCE(i.repo_stars,0)>=?
+ AND LENGTH(COALESCE(i.description,''))>20
  AND NOT EXISTS (SELECT 1 FROM user_blocks b WHERE b.user_id=? AND b.item_type='repo'
    AND b.platform=i.platform AND b.host=i.host AND b.target_id=i.project_id)
  AND NOT EXISTS (SELECT 1 FROM user_blocks b WHERE b.user_id=? AND b.item_type='org'
    AND b.platform=i.platform AND b.host=i.host AND b.target_id=i.namespace_id)
  `
-	args := []any{max(1, stars), userID, userID}
+	args := []any{userID, userID}
+	if stars > 0 {
+		// A missing count cannot satisfy an explicit minimum.
+		filter += " AND i.repo_stars>=? "
+		args = append(args, stars)
+	} else {
+		// The one-star quality rule only applies to GitHub.
+		filter += " AND (i.platform<>'github' OR i.repo_stars>=1) "
+	}
 	if age > 0 {
 		filter += " AND i.created_at>=datetime('now', '-' || ? || ' days') "
 		args = append(args, age)
 	}
-	if expanded := expandLanguages(languages); len(expanded) > 0 {
-		filter += " AND LOWER(i.language) IN (LOWER(?)" + strings.Repeat(",LOWER(?)", len(expanded)-1) + ") "
+	if expanded := config.ExpandLanguages(languages); len(expanded) > 0 {
+		filter += " AND LOWER(i.language) IN (?" + strings.Repeat(",?", len(expanded)-1) + ") "
 		for _, l := range expanded {
 			args = append(args, l)
 		}

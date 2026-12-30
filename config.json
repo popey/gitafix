@@ -1,14 +1,14 @@
 {
   "languages": [
-    {"id": "python", "label": "Python", "color": "#3776ab", "github_name": "Python"},
-    {"id": "javascript", "label": "JavaScript", "color": "#f7df1e", "github_name": "JavaScript"},
-    {"id": "typescript", "label": "TypeScript", "color": "#3178c6", "github_name": "TypeScript"},
+    {"id": "python", "aliases": ["py"], "label": "Python", "color": "#3776ab", "github_name": "Python"},
+    {"id": "javascript", "aliases": ["js"], "label": "JavaScript", "color": "#f7df1e", "github_name": "JavaScript"},
+    {"id": "typescript", "aliases": ["ts"], "label": "TypeScript", "color": "#3178c6", "github_name": "TypeScript"},
     {"id": "java", "label": "Java", "color": "#b07219", "github_name": "Java"},
-    {"id": "csharp", "label": "C#", "color": "#178600", "github_name": "C#"},
+    {"id": "csharp", "aliases": ["c-sharp"], "label": "C#", "color": "#178600", "github_name": "C#"},
     {"id": "c", "label": "C", "color": "#555555", "github_name": "C"},
-    {"id": "cpp", "label": "C++", "color": "#f34b7d", "github_name": "C++"},
+    {"id": "cpp", "aliases": ["cxx"], "label": "C++", "color": "#f34b7d", "github_name": "C++"},
     {"id": "php", "label": "PHP", "color": "#4f5d95", "github_name": "PHP"},
-    {"id": "go", "label": "Go", "color": "#00add8", "github_name": "Go"},
+    {"id": "go", "aliases": ["golang"], "label": "Go", "color": "#00add8", "github_name": "Go"},
     {"id": "rust", "label": "Rust", "color": "#dea584", "github_name": "Rust"},
     {"id": "ruby", "label": "Ruby", "color": "#cc342d", "github_name": "Ruby"},
     {"id": "swift", "label": "Swift", "color": "#fa7343", "github_name": "Swift"},
@@ -16,19 +16,19 @@
     {"id": "dart", "label": "Dart", "color": "#00b4ab", "github_name": "Dart"},
     {"id": "scala", "label": "Scala", "color": "#c22d40", "github_name": "Scala"},
     {"id": "r", "label": "R", "color": "#198ce7", "github_name": "R"},
-    {"id": "shell", "label": "Shell / Bash", "color": "#89e051", "github_names": ["Shell", "Bash"]},
+    {"id": "shell", "aliases": ["sh"], "label": "Shell / Bash", "color": "#89e051", "github_names": ["Shell", "Bash"]},
     {"id": "lua", "label": "Lua", "color": "#000080", "github_name": "Lua"},
     {"id": "perl", "label": "Perl", "color": "#0298c3", "github_name": "Perl"},
     {"id": "haskell", "label": "Haskell", "color": "#5e5086", "github_name": "Haskell"},
     {"id": "elixir", "label": "Elixir", "color": "#6e4a7e", "github_name": "Elixir"},
     {"id": "clojure", "label": "Clojure", "color": "#db5855", "github_name": "Clojure"},
     {"id": "julia", "label": "Julia", "color": "#a270ba", "github_name": "Julia"},
-    {"id": "fsharp", "label": "F#", "color": "#b845fc", "github_name": "F#"},
+    {"id": "fsharp", "aliases": ["f-sharp"], "label": "F#", "color": "#b845fc", "github_name": "F#"},
     {"id": "erlang", "label": "Erlang", "color": "#b83998", "github_name": "Erlang"},
     {"id": "ocaml", "label": "OCaml", "color": "#3be133", "github_name": "OCaml"},
     {"id": "zig", "label": "Zig", "color": "#ec915c", "github_name": "Zig"},
     {"id": "nim", "label": "Nim", "color": "#ffc200", "github_name": "Nim"},
-    {"id": "objectivec", "label": "Objective-C", "color": "#438eff", "github_name": "Objective-C"}
+    {"id": "objectivec", "aliases": ["objc"], "label": "Objective-C", "color": "#438eff", "github_name": "Objective-C"}
   ],
   "frameworks": {
     "python": [
