@@ -65,9 +65,12 @@ func fetchStatus(ctx context.Context, client *sources.Client, path string, resul
 		return true, nil
 	case 403:
 		msg, err := forbiddenReason(resp)
-		if err != nil {
+		if err == ErrRateLimited {
 			client.Pause(resp.Header)
-			return false, ErrRateLimited
+			return false, err
+		}
+		if err != nil {
+			return false, issues.ErrIncomplete
 		}
 		if strings.Contains(msg, "repository access blocked") {
 			return true, nil

@@ -49,6 +49,11 @@ func TestValidationUsesCurrentIssueInQueue(t *testing.T) {
 		{"project unavailable", []discoveryReply{
 			{target: first, status: 404}, {target: project, status: 404},
 		}, "unavailable", "unavailable", 2, 1},
+		{"empty 403 leaves the other lookup available", []discoveryReply{
+			{target: first, status: 403},
+			{target: second, body: `{"id":2,"title":"Open","body":null,"state":"open","html_url":"https://github.com/example/demo/issues/2"}`},
+			{target: project, body: `{"visibility":"public","id":23,"owner":{"id":8}}`},
+		}, "open", "open", 1, 1},
 		{"transient failures", []discoveryReply{
 			{target: first, status: 503}, {target: second, status: 503},
 		}, "open", "open", 0, 0},
