@@ -25,6 +25,7 @@ func languageJob(client *sources.Client, languages []string) workers.Job {
 	j := workers.Job{
 		Provider:    provider{client: client},
 		Interactive: client.Authenticated(),
+		BudgetDelay: client.BudgetDelay,
 		Limited:     func() bool { return client.Paused() || lowBudget(lastCoreRateLimit.Load()) },
 	}
 	for _, lang := range languages {
