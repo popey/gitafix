@@ -319,6 +319,15 @@ func TestCooldownIsLocalAndBounded(t *testing.T) {
 		if c.Paused() {
 			t.Fatal("HTTP date ignored")
 		}
+		c.Pause(http.Header{"Retry-After": {"3599"}})
+		time.Sleep(time.Hour - 2*time.Second)
+		if !c.Paused() {
+			t.Fatal("numeric retry expired early")
+		}
+		time.Sleep(time.Second)
+		if c.Paused() {
+			t.Fatal("numeric retry exceeded requested duration")
+		}
 		c.Pause(http.Header{"Retry-After": {"18446744073709551615"}})
 		c.Pause(http.Header{"Retry-After": {"1"}})
 		time.Sleep(time.Hour - time.Second)
