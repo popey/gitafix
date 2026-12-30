@@ -3,6 +3,7 @@ package database_test
 import (
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"gitafix/database"
@@ -47,6 +48,32 @@ func TestMigrateSourceRelationships(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+}
+
+func TestRelationshipUpgradeRollback(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "relationships.db")
+	old := prepareUpgrade(t, path)
+	db := openFixture(t, path)
+	// A broken reference from the last table rebuilt must also roll back
+	// the issue, favourite and block upgrades in the same transaction.
+	if _, err := db.Exec(`PRAGMA foreign_keys=OFF;
+		UPDATE user_known_repos SET user_id='missing' WHERE id=79;
+		PRAGMA foreign_keys=ON`); err != nil {
+		t.Fatal(err)
+	}
+	before := dataRows(t, db)
+	if err := database.RunMigrations(); err == nil || !strings.Contains(err.Error(), "user_known_repos at rowid 79 referencing users") {
+		t.Fatalf("expected a broken reference from the rebuilt table, got %v", err)
+	}
+	compare(t, old.schema, schemaRows(t, db), false)
+	compare(t, before, dataRows(t, db), false)
+	if _, err := db.Exec("UPDATE user_known_repos SET user_id='bob' WHERE id=79"); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.RunMigrations(); err != nil {
+		t.Fatal(err)
+	}
+	compare(t, old.rows, dataRows(t, db), false)
 }
 
 func TestRelationshipPromotionMergesAnExistingTarget(t *testing.T) {
