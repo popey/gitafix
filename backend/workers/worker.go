@@ -27,7 +27,7 @@ type Job struct {
 	Pages       []Page
 	Interactive bool
 	Limited     func() bool          // Keep the adapter's quota reserve for other uses.
-	BudgetDelay func() time.Duration // Local rolling budget, separate from upstream throttles.
+	BudgetDelay func() time.Duration // Time until the next search can start, before attempting a page.
 }
 
 type Workers struct {
@@ -75,7 +75,7 @@ func (w *Workers) Run(ctx context.Context, validateInterval, fetchInterval time.
 				start := sweep.next
 				result, retry := j.discover(ctx, &sweep)
 				record(ctx, source, "discovery", result)
-				// Resume after a local reset with jitter. Allow one retry
+				// Resume after a budget reset with jitter. Allow one retry
 				// without progress, then fall back to the normal interval.
 				resumed = retry > 0 && (!resumed || sweep.next > start)
 				delay = fetchInterval

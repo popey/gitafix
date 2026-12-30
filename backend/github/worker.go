@@ -25,8 +25,16 @@ func languageJob(client *sources.Client, languages []string) workers.Job {
 	j := workers.Job{
 		Provider:    provider{client: client},
 		Interactive: client.Authenticated(),
-		BudgetDelay: client.BudgetDelay,
-		Limited:     func() bool { return client.Paused() || lowBudget(lastCoreRateLimit.Load()) },
+		// A reserved search slot is not an attempted page. Wait before
+		// advancing the cursor, without pausing core validation requests.
+		BudgetDelay: func() time.Duration {
+			delay := client.BudgetDelay()
+			if search := lastSearchRateLimit.Load(); lowBudget(search) {
+				delay = max(delay, min(time.Until(search.Reset), time.Hour))
+			}
+			return delay
+		},
+		Limited: func() bool { return client.Paused() || lowBudget(lastCoreRateLimit.Load()) },
 	}
 	for _, lang := range languages {
 		j.Pages = append(j.Pages,
