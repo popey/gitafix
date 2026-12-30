@@ -34,7 +34,9 @@ func languageJob(client *sources.Client, languages []string) workers.Job {
 			}
 			return delay
 		},
-		Limited: func() bool { return client.Paused() || lowBudget(lastCoreRateLimit.Load()) },
+		Limited: func() bool {
+			return client.Paused() || lowBudget(lastCoreRateLimit.Load()) || client.BudgetDelay() > 0
+		},
 	}
 	for _, lang := range languages {
 		j.Pages = append(j.Pages,
