@@ -37,6 +37,15 @@ async function checkProjectLink(page, source, url) {
   assert.ok(await link.evaluate(el => el === document.activeElement));
 }
 
+async function checkNativeDismissal(page, opener) {
+  const dialog = page.locator('dialog');
+  await dialog.evaluate(el => el.requestClose());
+  await dialog.waitFor({ state: 'detached' });
+  assert.ok(await opener.evaluate(el => el === document.activeElement));
+  await page.keyboard.press('Enter');
+  await page.locator('dialog:modal').waitFor();
+}
+
 async function checkSourceActions(page) {
   const path = 'ubuntu/+source/' + 'long-package-name-'.repeat(6) + 'demo';
   const url = `https://bugs.launchpad.net/${path}/+bug/1`;
@@ -153,6 +162,8 @@ try {
         assert.equal(await body.locator('img, iframe').count(), 0);
         assert.equal(await body.locator('a[href]').getAttribute('href'), 'https://example.org/docs');
       }
+      await checkNativeDismissal(page, page.locator('.card'));
+      await checkProjectLink(page, 'GitHub', 'https://github.com/example/demo/issues/1');
       await page.keyboard.press('Escape');
       await page.locator('.card:focus').waitFor();
       assert.equal(await page.evaluate(() => localStorage.getItem('gitafix_device_id')), null);
@@ -196,11 +207,14 @@ try {
       await page.locator('nav [aria-label="Saved issues"]').click();
       await page.getByText('A friendly issue').first().waitFor();
       await page.locator('nav [aria-label="Profile"]').click();
-      await page.locator('.stat-clickable').filter({ hasText: 'Total in backend database' }).click();
+      const allIssues = page.locator('.stat-clickable').filter({ hasText: 'Total in backend database' });
+      await allIssues.press('Enter');
       const row = page.locator('.issues-table tr').filter({ hasText: 'Independent tracker' });
       assert.equal(await row.locator('.source-host').innerText(), 'launchpad.net');
       assert.equal(await row.locator('.issue-link').innerText(), 'View on Launchpad');
       assert.ok(await page.locator('.modal-container .modal-scroll').evaluate(el => el.scrollWidth <= el.clientWidth));
+      await checkNativeDismissal(page, allIssues);
+      await row.waitFor();
       await page.keyboard.press('Escape');
       await checkSiteStats(page);
       await page.locator('.tabs .tab').last().click();

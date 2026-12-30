@@ -33,7 +33,7 @@
 <svelte:window on:keydown={handleKeydown} />
 
 {#if isOpen}
-  <dialog use:openDialog class="modal-container" aria-label="{title}">
+  <dialog use:openDialog={close} class="modal-container" aria-label="{title}">
     <div class="modal-header">
       <h3>{title} ({issues.length})</h3>
       <button class="close-btn" on:click={close}>{$t('common.close')}</button>
@@ -84,7 +84,7 @@
 <style>
   .pagination { display: flex; justify-content: space-between; align-items: center; padding: 1rem; }
   .pagination button:disabled { opacity: 0.45; }
-  .modal-container {
+  .modal-container:global([open]) {
     width: 100%;
     height: 100%;
     max-width: none;
