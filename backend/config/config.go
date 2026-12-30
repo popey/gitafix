@@ -12,6 +12,7 @@ type Language struct {
 	ID          string   `json:"id"`
 	Label       string   `json:"label"`
 	Color       string   `json:"color"`
+	Aliases     []string `json:"aliases,omitempty"`
 	GitHubName  string   `json:"github_name,omitempty"`
 	GitHubNames []string `json:"github_names,omitempty"`
 }

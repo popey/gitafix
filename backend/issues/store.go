@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"gitafix/config"
 	"gitafix/database"
 	"gitafix/models"
 )
@@ -116,6 +117,7 @@ type change struct {
 	task, human string
 	confidence  float64
 	tags        *string
+	score       *int
 
 	written  bool
 	language string
@@ -133,6 +135,10 @@ func save(ctx context.Context, changes []change) (int, error) {
 		}
 		c := &changes[i]
 		c.task = issueLanguage(c.item.Body)
+		c.item.LanguageHint = config.HintLabel(c.item.LanguageHint)
+		if c.item.ProjectLanguage != nil {
+			c.item.ProjectLanguage = new(strings.TrimSpace(*c.item.ProjectLanguage))
+		}
 		c.human, c.confidence = detectHumanLanguage(c.item.Title, c.item.Body)
 		if c.item.Tags != nil {
 			encoded, err := json.Marshal(c.item.Tags)
@@ -140,6 +146,7 @@ func save(ctx context.Context, changes []change) (int, error) {
 				return 0, err
 			}
 			c.tags = new(string(encoded))
+			c.score = new(beginnerScore(c.item.Tags, c.item.LabelAliases))
 		}
 	}
 
@@ -187,12 +194,14 @@ func (c *change) write(ctx context.Context, tx *sql.Tx) error {
 	if cached.ID == 0 {
 		return tx.QueryRowContext(ctx, `
             INSERT INTO issues (platform,host,external_id,github_id,project_id,namespace_id,namespace,project_url,
-                repo,lookup_key,url,title,description,repo_language,language,tags,created_at,comment_count,repo_stars,
+                repo,lookup_key,url,title,description,repo_language,language_hint,language,tags,beginner_score,created_at,comment_count,repo_stars,
                 repo_description,detected_language,language_confidence,repo_contributors,repo_forks)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,COALESCE(?,''),COALESCE(NULLIF(?,''),?,''),COALESCE(?,'[]'),?,?,?,?,?,?,?,?)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,COALESCE(:lang,''),:hint,
+                COALESCE(NULLIF(?,''),NULLIF(:lang,''),:hint),COALESCE(?,'[]'),?,?,?,?,?,?,?,?,?)
             ON CONFLICT(platform,host,external_id) DO NOTHING RETURNING language`,
 			item.Platform, item.Host, item.ExternalID, item.GitHubID, p.ID, p.NamespaceID, p.Namespace, p.URL,
-			p.Name, item.LookupKey, item.URL, item.Title, item.Body, item.ProjectLanguage, c.task, item.ProjectLanguage, c.tags,
+			p.Name, item.LookupKey, item.URL, item.Title, item.Body, sql.Named("lang", item.ProjectLanguage), sql.Named("hint", item.LanguageHint),
+			c.task, c.tags, c.score,
 			item.CreatedAt, item.Comments, item.Stars, item.ProjectDescription, c.human, c.confidence, item.Contributors, item.Forks).Scan(&c.language)
 	}
 	// A legacy path change alone cannot prove a transfer. Retain the
@@ -200,15 +209,18 @@ func (c *change) write(ctx context.Context, tx *sql.Tx) error {
 	// confirmed. Other project details need a matching path or native ID.
 	provisional := cached.Source.provisional(cached.Project.ID, cached.Project.Name)
 	sameProject := cached.Project.ID == p.ID || (provisional && strings.EqualFold(cached.Project.Name, p.Name))
-	// Keep the issue language as a last resort even after a transfer, without
-	// assigning the previous repository's language to the new repository.
+	// GitHub has legacy cards with only a task language. Preserve that
+	// fallback, but never carry a previous project's hint across a transfer.
+	// For other sources an edit can also remove the only task evidence.
 	return tx.QueryRowContext(ctx, `UPDATE issues SET
             state=?,closed_at=?,last_checked_at=?,
             repo=?,project_id=?,namespace_id=?,namespace=?,project_url=?,lookup_key=?,url=?,
             title=?,description=?,detected_language=?,language_confidence=?,
-            repo_language=COALESCE(NULLIF(:lang,''),CASE WHEN :same OR :provisional THEN COALESCE(repo_language,language) END,''),
-            language=COALESCE(NULLIF(?,''),NULLIF(:lang,''),CASE WHEN :same THEN NULLIF(repo_language,'') END,language,''),
-            tags=COALESCE(?,tags),comment_count=COALESCE(?,comment_count),
+            repo_language=COALESCE(NULLIF(:lang,''),CASE WHEN :same OR :provisional THEN COALESCE(repo_language,CASE WHEN platform='github' THEN language END) END,''),
+            language_hint=COALESCE(NULLIF(:hint,''),CASE WHEN :same THEN language_hint END,''),
+            language=COALESCE(NULLIF(?,''),NULLIF(:lang,''),CASE WHEN :same THEN NULLIF(repo_language,'') END,
+                NULLIF(:hint,''),CASE WHEN :same THEN NULLIF(language_hint,'') END,CASE WHEN platform='github' THEN language END,''),
+            tags=COALESCE(?,tags),beginner_score=COALESCE(?,beginner_score),comment_count=COALESCE(?,comment_count),
             repo_stars=COALESCE(?,CASE WHEN :same THEN repo_stars END),
             repo_description=COALESCE(?,CASE WHEN :same THEN repo_description END),
             repo_contributors=COALESCE(?,CASE WHEN :same OR :provisional THEN repo_contributors END),
@@ -216,7 +228,7 @@ func (c *change) write(ctx context.Context, tx *sql.Tx) error {
             WHERE `+checkedIssue+` RETURNING language`,
 		cached.args(item.State, item.ClosedAt, checkTime().Format(checkLayout), p.Name, p.ID, p.NamespaceID, p.Namespace, p.URL, item.LookupKey, item.URL,
 			item.Title, item.Body, c.human, c.confidence, sql.Named("lang", item.ProjectLanguage), sql.Named("same", sameProject), sql.Named("provisional", provisional),
-			c.task, c.tags, item.Comments, item.Stars, item.ProjectDescription, item.Contributors, item.Forks)...).Scan(&c.language)
+			sql.Named("hint", item.LanguageHint), c.task, c.tags, c.score, item.Comments, item.Stars, item.ProjectDescription, item.Contributors, item.Forks)...).Scan(&c.language)
 }
 
 // PromoteProject resolves provisional GitHub IDs with the issue update or

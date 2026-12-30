@@ -158,8 +158,8 @@
 
     // Check if it matches an existing language (case-insensitive)
     const matchingLang = languages.find(l =>
-      l.label.toLowerCase() === trimmed.toLowerCase() ||
-      l.id.toLowerCase() === trimmed.toLowerCase()
+      [l.label, l.id, ...(l.aliases || []), l.github_name, ...(l.github_names || [])]
+        .some(name => name?.toLowerCase() === trimmed.toLowerCase())
     );
 
     if (matchingLang) {
