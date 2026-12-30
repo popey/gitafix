@@ -16,6 +16,7 @@ import (
 	"gitafix/database"
 	"gitafix/issues"
 	"gitafix/sources"
+	"gitafix/workers"
 )
 
 // Run the real pacing timers on a virtual clock. Each run owns its SQLite
@@ -594,6 +595,106 @@ func TestDiscoveryCoverageOfIndividualHits(t *testing.T) {
 				result := languageJob(discoveryClient(t, replies...), []string{"Go"}).Discover(t.Context())
 				if result.Added != tc.added || !errors.Is(result.Err, tc.want) {
 					t.Fatalf("got %+v, want %d inserts and %v", result, tc.added, tc.want)
+				}
+			})
+		})
+	}
+}
+
+func TestRunResumesLowBudgetDiscovery(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		hits int
+	}{{"empty pages", 0}, {"metadata exceeds a window", 3}} {
+		t.Run(tc.name, func(t *testing.T) {
+			discoveryTest(t, func(t *testing.T) {
+				var searches []string
+				var sent []time.Time
+				clients, err := sources.Load(func(key string) string {
+					if key == "ISSUE_SOURCES" {
+						return `[{"platform":"github","requests_per_minute":3}]`
+					}
+					if key == "GITHUB_TOKEN" {
+						return "example"
+					}
+					return ""
+				}, transportFunc(func(r *http.Request) (*http.Response, error) {
+					sent = append(sent, time.Now())
+					var body string
+					switch {
+					case r.URL.Path == "/search/issues":
+						searches = append(searches, r.URL.Query().Get("q"))
+						var items []string
+						if len(searches) == 1 {
+							for i := range tc.hits {
+								items = append(items, hit(i+1, "demo"+strconv.Itoa(i), "Issue", ""))
+							}
+						}
+						body = results(items...)
+					case strings.HasSuffix(r.URL.Path, "/contributors"):
+						body = "[]"
+					default:
+						body = `{"visibility":"public","id":42,"owner":{"id":8}}`
+					}
+					return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+				}))
+				if err != nil {
+					t.Fatal(err)
+				}
+				languages := []string{"Go", "Python", "Rust"}
+				job := languageJob(clients["github"], languages)
+				ctx, cancel := context.WithTimeout(t.Context(), 10*time.Minute)
+				defer cancel()
+				workers.New(job).Run(ctx, time.Hour, 6*time.Hour)
+				if len(searches) != 6 {
+					t.Fatalf("got %d searches, want all six in one sweep: %v", len(searches), searches)
+				}
+				for i, s := range searches {
+					label := []string{"good first issue", "help wanted"}[i%2]
+					if !strings.Contains(s, fmt.Sprintf(`language:%s label:"%s"`, languages[i/2], label)) {
+						t.Fatalf("page %d: %s", i, s)
+					}
+				}
+				for i := 3; i < len(sent); i++ {
+					if sent[i].Sub(sent[i-3]) < time.Minute {
+						t.Fatal("exceeded rolling rate budget")
+					}
+				}
+				var count int
+				if err := database.DB.QueryRow("SELECT count(*) FROM issues").Scan(&count); err != nil || count != tc.hits {
+					t.Fatalf("imported %d of %d items: %v", count, tc.hits, err)
+				}
+			})
+		})
+	}
+}
+
+func TestDiscoveryRequiresPublicProjectMetadata(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		status     int
+		want       error
+	}{
+		{"empty", "{}", 200, issues.ErrIncomplete},
+		{"null", "null", 200, issues.ErrIncomplete},
+		{"missing visibility", `{"id":42,"owner":{"id":8}}`, 200, issues.ErrIncomplete},
+		{"missing owner", `{"id":42,"visibility":"public"}`, 200, issues.ErrIncomplete},
+		{"missing id", `{"owner":{"id":8},"visibility":"public"}`, 200, issues.ErrIncomplete},
+		{"missing repository", "", 404, nil},
+		{"private", `{"visibility":"private"}`, 200, nil},
+		{"internal", `{"visibility":"internal"}`, 200, nil},
+		{"fork", `{"visibility":"public","fork":true}`, 200, nil},
+		{"archive", `{"visibility":"public","archived":true}`, 200, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			discoveryTest(t, func(t *testing.T) {
+				client := discoveryClient(t,
+					discoveryReply{target: searchTarget("Go", "good first issue", 30), body: results(hit(42, "demo", "Issue", ""))},
+					discoveryReply{target: "/repos/example/demo", status: tc.status, body: tc.body},
+					discoveryReply{target: searchTarget("Go", "help wanted", 20), body: results()})
+				result := languageJob(client, []string{"Go"}).Discover(t.Context())
+				if result.Added != 0 || !errors.Is(result.Err, tc.want) {
+					t.Fatalf("discovery result %+v, want %v", result, tc.want)
 				}
 			})
 		})

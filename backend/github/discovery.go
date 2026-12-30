@@ -300,6 +300,14 @@ func fetchRepoInfo(ctx context.Context, client *sources.Client, repo string) (Re
 		return RepoInfo{}, issues.ErrIncomplete
 	}
 
+	// Explicitly excluded projects need no further identity checks. A
+	// successful but incomplete lookup is not an empty search result.
+	if info.Private || info.Visibility == "private" || info.Visibility == "internal" || info.Fork || info.Archived {
+		return RepoInfo{}, nil
+	}
+	if _, ok := info.project(repo); !ok || !info.public(repo) {
+		return RepoInfo{}, issues.ErrIncomplete
+	}
 	return info, nil
 }
 
@@ -394,6 +402,22 @@ func (p provider) Discover(ctx context.Context, q issues.Discovery) ([]issues.Is
 	return p.publicHits(ctx, q, hits)
 }
 
+// Pace only scheduled discovery. Every actual request still passes the
+// rolling limiter, and upstream reserves may have changed during the wait.
+func (p provider) waitForMetadata(ctx context.Context) error {
+	if p.repo == "" {
+		if delay := p.client.BudgetDelay(); delay > 0 {
+			if err := waitForDiscovery(ctx, delay); err != nil {
+				return err
+			}
+		}
+	}
+	if lowBudget(lastCoreRateLimit.Load()) || p.client.Paused() {
+		return ErrRateLimited
+	}
+	return ctx.Err()
+}
+
 func (p provider) publicHits(ctx context.Context, q issues.Discovery, hits []SearchIssue) ([]issues.Issue, error) {
 	var batch []issues.Issue
 	metadata := make(map[string]RepoInfo)
@@ -437,9 +461,14 @@ func (p provider) publicHits(ctx context.Context, q issues.Discovery, hits []Sea
 		if !known || p.client.Authenticated() {
 			info, ok := metadata[repo]
 			if !ok {
-				info, err = fetchRepoInfo(ctx, p.client, repo)
+				if err = p.waitForMetadata(ctx); err == nil {
+					info, err = fetchRepoInfo(ctx, p.client, repo)
+				}
 				if err != nil {
 					q.Partial(err)
+					if err == ErrRateLimited {
+						break
+					}
 				}
 				metadata[repo] = info
 			}
@@ -458,7 +487,9 @@ func (p provider) publicHits(ctx context.Context, q issues.Discovery, hits []Sea
 				info.details(&item)
 				// Share both successful and failed lookups across this batch.
 				if _, tried := contributors[repo]; !tried && ctx.Err() == nil && !lowBudget(lastCoreRateLimit.Load()) {
-					contributors[repo], err = fetchContributorCount(ctx, p.client, repo)
+					if err = p.waitForMetadata(ctx); err == nil {
+						contributors[repo], err = fetchContributorCount(ctx, p.client, repo)
+					}
 					// Contributor data is optional. Even a throttle on the
 					// last hit must defer this run and keep verified issues.
 					if err == ErrRateLimited {

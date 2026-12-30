@@ -77,8 +77,8 @@ func TestAuthenticatedIssueVisibility(t *testing.T) {
 					}
 				}
 				// A search hit must not bypass the visibility check on an existing row.
-				if _, err := issues.Import(t.Context(), provider{client: githubClient, language: "Go", label: "good first issue"}, 1); err != nil {
-					t.Fatal(err)
+				if _, err := issues.Import(t.Context(), provider{client: githubClient, language: "Go", label: "good first issue"}, 1); (err != nil) != tc.inconclusive {
+					t.Fatalf("unexpected discovery result: %v", err)
 				}
 				check("search", tc.title, "open", tc.title == "updated")
 				if _, err := database.DB.Exec(`UPDATE issues SET title='original',last_checked_at=NULL`); err != nil {
