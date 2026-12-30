@@ -152,15 +152,17 @@ func (j Job) discover(ctx context.Context, sweep *discoverySweep) (Result, time.
 			r.Err = ctx.Err()
 			return r, 0
 		}
-		if j.limited() {
-			r.Err = sources.ErrBudget
-			return r, 0
-		}
+		// Discovery can resume after a local reset. Check the delay
+		// before the shared preflight would stop it for the full interval.
 		if j.BudgetDelay != nil {
 			if delay := j.BudgetDelay(); delay > 0 {
 				r.Err = sources.ErrBudget
 				return r, delay
 			}
+		}
+		if j.limited() {
+			r.Err = sources.ErrBudget
+			return r, 0
 		}
 		page := j.Pages[sweep.next]
 		sweep.next++
@@ -302,22 +304,22 @@ func (j Job) validate(ctx context.Context, cursor *validationCursor) (r Result) 
 			r.Err = err
 			break
 		}
+		attempted = true
 		_, err = refresh(ctx, j.Provider, issue)
 		if err != nil {
 			r.Err = err
+			// Redirects or visibility checks can exhaust the budget partway
+			// through a lookup. Give later rows a turn before retrying it.
+			cursor.after[entry.queue] = entry
 			if errors.Is(err, sources.ErrBudget) {
 				break
 			}
-			// Retry a failed lookup only after giving later rows a turn.
-			// A quota rejection above leaves the unattempted row in place.
-			cursor.after[entry.queue] = entry
 		} else {
 			// Once this queue makes progress, give earlier failures a
 			// chance to recover even if new rows keep becoming due.
 			cursor.after[entry.queue] = validationEntry{}
 			r.Checked++
 		}
-		attempted = true
 		if n+1 < len(entries) {
 			if err := wait(ctx, time.Second); err != nil {
 				r.Err = err
