@@ -23,11 +23,11 @@ func statusDB(t *testing.T) {
 	}
 }
 
-func expectStatus(t *testing.T, condition string) {
+func expectStatus(t *testing.T, condition string, args ...any) {
 	t.Helper()
 	var ok bool
-	if err := database.DB.QueryRow("SELECT " + condition).Scan(&ok); err != nil || !ok {
-		t.Fatalf("expected %s (got %v, %v)", condition, ok, err)
+	if err := database.DB.QueryRow("SELECT "+condition, args...).Scan(&ok); err != nil || !ok {
+		t.Fatalf("expected %s with %v (got %v, %v)", condition, args, ok, err)
 	}
 }
 
@@ -221,6 +221,45 @@ func TestDiscoveryStatus(t *testing.T) {
 	poll()
 	expectStatus(t, `discovery_result='complete' AND added=0 AND discovery_success>'2001-01-01'
 		AND last_addition='2001-01-02' FROM source_worker_status`)
+}
+
+func TestIncompletePageStatus(t *testing.T) {
+	statusDB(t)
+	ctx := t.Context()
+	p := &fake{source: issues.Source{Platform: "gitlab", Host: "gitlab.com"}}
+	if err := register(ctx, New(p.job()).jobs); err != nil {
+		t.Fatal(err)
+	}
+	p.populate(t, 1)
+	poll := func(batch []issues.Issue, failure error, want string) {
+		t.Helper()
+		p.discover = func(_ context.Context, q issues.Discovery) ([]issues.Issue, error) {
+			q.Partial(failure)
+			return batch, nil
+		}
+		r := p.job().Discover(ctx)
+		if r.Err != failure || r.Added != 0 {
+			t.Fatalf("unexpected discovery result: %+v", r)
+		}
+		record(ctx, p.source, "discovery", r)
+		expectStatus(t, `discovery_result=? AND added=0 AND discovery_success IS NULL
+			AND last_addition IS NULL FROM source_worker_status`, want)
+	}
+	batch := []issues.Issue{p.item("1")}
+	poll(batch, issues.ErrIncomplete, "partial")
+	expectStatus(t, "title='Checked' AND last_checked_at IS NOT NULL FROM issues")
+	poll(nil, issues.ErrIncomplete, "failed")
+	poll(batch, sources.ErrBudget, "deferred")
+	if n, err := issues.Import(ctx, p, 2); n != 0 || err != sources.ErrBudget {
+		t.Fatalf("expected original budget error from Import, got %d: %v", n, err)
+	}
+
+	// A verified hit alone is insufficient if the update lost its snapshot.
+	if _, err := database.DB.Exec(`CREATE TRIGGER skip_refresh BEFORE UPDATE ON issues
+		BEGIN SELECT RAISE(IGNORE); END`); err != nil {
+		t.Fatal(err)
+	}
+	poll(batch, issues.ErrIncomplete, "failed")
 }
 
 func TestValidationStatus(t *testing.T) {

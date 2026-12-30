@@ -113,9 +113,9 @@ func wait(ctx context.Context, duration time.Duration) error {
 }
 
 type Result struct {
-	Added, Checked int
-	Err            error
-	completedPages int
+	Added, Checked    int
+	Err               error
+	discoveryProgress bool
 }
 
 func (j Job) limited() bool {
@@ -132,9 +132,9 @@ func (j Job) Discover(ctx context.Context) Result {
 // One sweep covers each configured page once. Count additions per fragment,
 // but carry failed or partially processed pages through to the final result.
 type discoverySweep struct {
-	next           int
-	failure        error
-	completedPages int
+	next     int
+	failure  error
+	progress bool
 }
 
 func (j Job) discover(ctx context.Context, sweep *discoverySweep) (Result, time.Duration) {
@@ -169,13 +169,15 @@ func (j Job) discover(ctx context.Context, sweep *discoverySweep) (Result, time.
 		// GitHub's largest search may need 61 requests, including project
 		// and contributor checks, at a configured minimum of three per minute.
 		pageCtx, cancel := context.WithTimeout(ctx, 30*time.Minute)
-		added, err := issues.Import(pageCtx, page.Provider, page.Limit)
+		added, written, err := issues.ImportPage(pageCtx, page.Provider, page.Limit)
 		cancel()
 		r.Added += added
-		if err == nil {
-			// Even an empty page or a refresh-only page advances this sweep.
-			sweep.completedPages++
-		} else {
+		// Complete pages count even when empty. Incomplete pages only
+		// advance the sweep if an insert or refresh actually committed.
+		if err == nil || written {
+			sweep.progress = true
+		}
+		if err != nil {
 			if !errors.Is(sweep.failure, sources.ErrBudget) {
 				sweep.failure = err
 			}
@@ -189,7 +191,7 @@ func (j Job) discover(ctx context.Context, sweep *discoverySweep) (Result, time.
 		}
 	}
 	r.Err = sweep.failure
-	r.completedPages = sweep.completedPages
+	r.discoveryProgress = sweep.progress
 	if sweep.next == len(j.Pages) {
 		*sweep = discoverySweep{}
 	}
@@ -283,7 +285,7 @@ func (j Job) validate(ctx context.Context, cursor *validationCursor) (r Result) 
 		r.Err = err
 		return
 	}
-	attempted := false
+	attempts := 0
 	for n, entry := range entries {
 		if ctx.Err() != nil {
 			r.Err = ctx.Err()
@@ -304,14 +306,17 @@ func (j Job) validate(ctx context.Context, cursor *validationCursor) (r Result) 
 			r.Err = err
 			break
 		}
-		attempted = true
+		attempts++
 		_, err = refresh(ctx, j.Provider, issue)
 		if err != nil {
 			r.Err = err
-			// Redirects or visibility checks can exhaust the budget partway
-			// through a lookup. Give later rows a turn before retrying it.
-			cursor.after[entry.queue] = entry
-			if errors.Is(err, sources.ErrBudget) {
+			limited := errors.Is(err, sources.ErrBudget)
+			// Give a lookup interrupted by earlier work a full window next
+			// time. If it exhausted the window on its own, let others try.
+			if !limited || attempts == 1 {
+				cursor.after[entry.queue] = entry
+			}
+			if limited {
 				break
 			}
 		} else {
@@ -330,7 +335,7 @@ func (j Job) validate(ctx context.Context, cursor *validationCursor) (r Result) 
 	// A one-check budget may never reach the second queue. Alternate the
 	// first slot after a truncated batch, including when its first lookup
 	// failed transiently. A cooldown with no work must not consume a turn.
-	if attempted && errors.Is(r.Err, sources.ErrBudget) {
+	if attempts > 0 && errors.Is(r.Err, sources.ErrBudget) {
 		cursor.oldestFirst = !cursor.oldestFirst
 	}
 	return
