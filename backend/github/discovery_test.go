@@ -135,13 +135,13 @@ func TestDiscoveryRefresh(t *testing.T) {
 			discoveryReply{target: first, body: results()},
 			discoveryReply{target: second, body: results(hit(42, "mixed", "Update docs", "Document the loading state."))},
 		)
-		fetch := func() {
+		fetch := func(want error) {
 			t.Helper()
-			if err := fetchIssuesForLanguages(t.Context(), client, []string{"C++"}); err != nil {
+			if err := fetchIssuesForLanguages(t.Context(), client, []string{"C++"}); !errors.Is(err, want) {
 				t.Fatal(err)
 			}
 		}
-		fetch()
+		fetch(issues.ErrIncomplete)
 		var id int64
 		var title, body, taskLang, repoLang, tags string
 		var stars, contributors, comments int
@@ -167,7 +167,7 @@ func TestDiscoveryRefresh(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		fetch()
+		fetch(nil)
 		var savedID int64
 		var count int
 		var state string
@@ -208,8 +208,8 @@ func TestDiscoveryRepositoryFilters(t *testing.T) {
 		}
 		script[0].body = results(hits...)
 		script = append(script, discoveryReply{target: searchTarget("Go", "help wanted", 20), body: results()})
-		if err := fetchIssuesForLanguages(t.Context(), discoveryClient(t, script...), []string{"Go"}); err != nil {
-			t.Fatal(err)
+		if err := fetchIssuesForLanguages(t.Context(), discoveryClient(t, script...), []string{"Go"}); !errors.Is(err, issues.ErrIncomplete) {
+			t.Fatalf("metadata failure went unreported: %v", err)
 		}
 		var count int
 		if err := database.DB.QueryRow("SELECT COUNT(*) FROM issues").Scan(&count); err != nil || count != 0 {
@@ -242,8 +242,8 @@ func TestDiscoverySearchFailure(t *testing.T) {
 					discoveryReply{target: searchTarget("Go", "help wanted", 20), body: results()},
 				)
 				start := time.Now()
-				if err := fetchIssuesForLanguages(t.Context(), client, []string{"C#", "Go"}); err != nil {
-					t.Fatal(err)
+				if err := fetchIssuesForLanguages(t.Context(), client, []string{"C#", "Go"}); err == nil {
+					t.Fatal("missing partial search failure")
 				}
 				var title string
 				if err := database.DB.QueryRow("SELECT title FROM issues WHERE github_id=42").Scan(&title); err != nil || title != "Second label" {
@@ -283,11 +283,8 @@ func TestDiscoveryQuota(t *testing.T) {
 				}
 				script[len(script)-1].header = exhausted
 				err := fetchIssuesForLanguages(t.Context(), discoveryClient(t, script...), []string{"Go"})
-				if !errors.Is(err, ErrRateLimited) {
+				if !errors.Is(err, sources.ErrBudget) {
 					t.Fatalf("expected quota pause, got %v", err)
-				}
-				if paused := strings.Contains(err.Error(), "preserve GitHub API quota"); paused != (test.status == 200) {
-					t.Fatalf("unexpected reason for stopping after HTTP %d: %v", test.status, err)
 				}
 				core, search := lowBudget(lastCoreRateLimit.Load()), lowBudget(lastSearchRateLimit.Load())
 				if core != test.core || search == core {
@@ -424,8 +421,8 @@ func TestDiscoveryIncompleteResultsKeepValidPublicHits(t *testing.T) {
 				return ""
 			}
 		})
-		if err := FetchIssuesForLanguages([]string{"Go"}); err != nil {
-			t.Fatal(err)
+		if err := FetchIssuesForLanguages([]string{"Go"}); !errors.Is(err, issues.ErrIncomplete) {
+			t.Fatalf("expected incomplete search coverage: %v", err)
 		}
 		var count, public int
 		err := database.DB.QueryRow("SELECT count(*),count(*) FILTER (WHERE github_id=42 AND title='Public') FROM issues").Scan(&count, &public)
@@ -483,6 +480,10 @@ func TestSecondaryLimitStopsBothLabelSearches(t *testing.T) {
 					t.Errorf("language search: %d requests, error %v", requests, err)
 				}
 				requests = 0
+				if _, err := fetchRepoGoodFirstIssues(t.Context(), client, "example/demo", 20); !errors.Is(err, ErrRateLimited) || requests != 0 {
+					t.Fatal("known search ignored shared throttle")
+				}
+				time.Sleep(time.Minute)
 				if _, err := fetchRepoGoodFirstIssues(t.Context(), client, "example/demo", 20); !errors.Is(err, ErrRateLimited) || requests != 1 {
 					t.Errorf("known repository search: %d requests, error %v", requests, err)
 				}

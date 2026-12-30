@@ -9,8 +9,6 @@ import (
 	"gitafix/issues"
 )
 
-const githubSource = `platform='github' AND host='github.com'`
-
 func native(p issues.Project) bool {
 	return p.ID != "" && p.NamespaceID != "" && !strings.HasPrefix(p.ID, "path:") && !strings.HasPrefix(p.NamespaceID, "path:")
 }

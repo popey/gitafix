@@ -9,11 +9,9 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"gitafix/issues"
-	"gitafix/models"
 	"gitafix/sources"
 )
 
@@ -24,31 +22,6 @@ func parseIssueURL(raw string) []string {
 		return nil
 	}
 	return issuePath.FindStringSubmatch(raw)
-}
-
-// A 403 can describe a single blocked repository even with ample quota.
-// Respect rate-limit responses across both scheduled and interactive checks.
-var validationPause struct {
-	sync.Mutex
-	until time.Time
-}
-
-func throttle(resp *http.Response) error {
-	until := time.Now().Add(time.Minute)
-	if seconds, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil && seconds > 0 {
-		until = time.Now().Add(time.Duration(seconds) * time.Second)
-	}
-	if resp.Header.Get("X-RateLimit-Remaining") == "0" {
-		if reset, err := strconv.ParseInt(resp.Header.Get("X-RateLimit-Reset"), 10, 64); err == nil && time.Unix(reset, 0).After(until) {
-			until = time.Unix(reset, 0)
-		}
-	}
-	validationPause.Lock()
-	if until.After(validationPause.until) {
-		validationPause.until = until
-	}
-	validationPause.Unlock()
-	return ErrRateLimited
 }
 
 func decodeResponse(body io.Reader, result any) error {
@@ -79,12 +52,6 @@ func forbiddenReason(resp *http.Response) (string, error) {
 }
 
 func fetchStatus(ctx context.Context, client *sources.Client, path string, result any) (missing bool, err error) {
-	validationPause.Lock()
-	paused := time.Now().Before(validationPause.until)
-	validationPause.Unlock()
-	if paused {
-		return false, ErrRateLimited
-	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	resp, err := request(ctx, client, "https://api.github.com/repos/"+path)
@@ -96,12 +63,11 @@ func fetchStatus(ctx context.Context, client *sources.Client, path string, resul
 	switch resp.StatusCode {
 	case 404, 410:
 		return true, nil
-	case 429:
-		return false, throttle(resp)
 	case 403:
 		msg, err := forbiddenReason(resp)
 		if err != nil {
-			return false, throttle(resp)
+			client.Pause(resp.Header)
+			return false, ErrRateLimited
 		}
 		if strings.Contains(msg, "repository access blocked") {
 			return true, nil
@@ -189,48 +155,4 @@ func RecheckURL(url string) error {
 		return sources.ErrDisabled
 	}
 	return issues.RecheckURL(context.Background(), provider{client: githubClient}, url)
-}
-
-// Only production workers enable opportunistic checks. Serialize them and
-// bound both request latency and extra quota use across all visitors.
-var feedChecks struct {
-	sync.Mutex
-	enabled bool
-	reset   time.Time
-	used    int
-}
-
-func RefreshStale(ctx context.Context, batch []models.Issue, stale map[int64]bool) bool {
-	if !feedChecks.TryLock() {
-		return false
-	}
-	defer feedChecks.Unlock()
-	if !feedChecks.enabled {
-		return false
-	}
-	if time.Now().After(feedChecks.reset) {
-		feedChecks.reset = time.Now().Add(time.Minute)
-		feedChecks.used = 0
-	}
-	ctx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
-	defer cancel()
-	changed := false
-	for _, i := range batch {
-		if i.Platform != "github" || i.Host != "github.com" || i.GitHubID == nil || !stale[i.ID] {
-			continue
-		}
-		if ctx.Err() != nil || feedChecks.used >= 16 || lowBudget(lastCoreRateLimit.Load()) {
-			break
-		}
-		feedChecks.used++
-		refresh, err := issues.RefreshCard(ctx, provider{client: githubClient}, &i)
-		changed = changed || refresh
-		if err != nil {
-			if err == ErrRateLimited {
-				feedChecks.used = 16
-			}
-			break
-		}
-	}
-	return changed
 }

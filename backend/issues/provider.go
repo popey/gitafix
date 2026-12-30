@@ -65,6 +65,9 @@ type Issue struct {
 type Discovery struct {
 	Limit         int
 	CachedProject func(externalID string) (Project, error)
+	// Partial records incomplete coverage when independently verified hits
+	// can still be committed. An error from Discover rejects the whole page.
+	Partial func(error)
 }
 
 // Discover returns public open issues. Lookup either confirms a state for
@@ -115,7 +118,8 @@ func Import(ctx context.Context, p Provider, limit int) (int, error) {
 		snapshots[id] = c
 		return c.Project, nil
 	}
-	batch, err := p.Discover(ctx, Discovery{Limit: limit, CachedProject: current})
+	var partial error
+	batch, err := p.Discover(ctx, Discovery{Limit: limit, CachedProject: current, Partial: func(err error) { partial = err }})
 	if err != nil {
 		return 0, err
 	}
@@ -146,7 +150,11 @@ func Import(ctx context.Context, p Provider, limit int) (int, error) {
 		}
 		changes = append(changes, change{cached: cached, item: item})
 	}
-	return save(ctx, changes)
+	added, err := save(ctx, changes)
+	if err != nil {
+		return 0, err
+	}
+	return added, partial
 }
 
 // Refresh returns true if the feed should be selected again, including when

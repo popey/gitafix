@@ -9,6 +9,7 @@ import (
 	"gitafix/database"
 	"gitafix/issues"
 	"gitafix/models"
+	"gitafix/workers"
 )
 
 func readCachedIssue(t *testing.T, githubID int64) issues.Cached {
@@ -172,18 +173,15 @@ func TestGitHubProjectScope(t *testing.T) {
 	})
 }
 
-func enableFeedChecks(t *testing.T) {
-	t.Helper()
-	enabled, reset, used := feedChecks.enabled, feedChecks.reset, feedChecks.used
-	t.Cleanup(func() { feedChecks.enabled, feedChecks.reset, feedChecks.used = enabled, reset, used })
-	feedChecks.enabled, feedChecks.reset, feedChecks.used = true, time.Now().Add(time.Minute), 0
+func testFeed() *workers.Workers {
+	return workers.New(workers.Job{Provider: provider{client: githubClient}, Interactive: true})
 }
 
 func TestRefreshStaleSkipsOtherSources(t *testing.T) {
 	discoveryTest(t, func(t *testing.T) {
 		// No outbound request is expected, even for a lookalike URL.
 		scriptActivity(t)
-		enableFeedChecks(t)
+
 		id := int64(1)
 		const link = "https://github.com/example/demo/issues/1"
 		batch := []models.Issue{
@@ -191,8 +189,8 @@ func TestRefreshStaleSkipsOtherSources(t *testing.T) {
 			{ID: 2, Platform: "github", Host: "mirror.example.org", GitHubID: &id, Repo: "example/demo", URL: link, LookupKey: "1"},
 			{ID: 3, Platform: "other", Host: "github.com", GitHubID: &id, Repo: "example/demo", URL: link, LookupKey: "1"},
 		}
-		if RefreshStale(t.Context(), batch, map[int64]bool{1: true, 2: true, 3: true}) || feedChecks.used != 0 {
-			t.Fatalf("GitHub tried to validate another source, used %d checks", feedChecks.used)
+		if testFeed().RefreshStale(t.Context(), batch, map[int64]bool{1: true, 2: true, 3: true}) {
+			t.Fatal("GitHub tried to validate another source")
 		}
 	})
 }
@@ -343,8 +341,8 @@ func TestRefreshStaleChecksPromotedSiblings(t *testing.T) {
 				return ""
 			}
 		})
-		enableFeedChecks(t)
-		if !RefreshStale(t.Context(), batch, map[int64]bool{1: true, 2: true, 3: true, 4: true}) {
+
+		if !testFeed().RefreshStale(t.Context(), batch, map[int64]bool{1: true, 2: true, 3: true, 4: true}) {
 			t.Fatal("feed was not reselected")
 		}
 		var checked, closed, kept int
@@ -399,9 +397,9 @@ func TestRefreshCardOnlyRetriesMatchingPromotions(t *testing.T) {
 			}
 		}
 		// Filters must see the new IDs even when the check fails.
-		enableFeedChecks(t)
+
 		scriptActivity(t, discoveryReply{target: "/repos/example/demo/issues/1", status: http.StatusServiceUnavailable})
-		if !RefreshStale(t.Context(), []models.Issue{old}, map[int64]bool{old.ID: true}) {
+		if !testFeed().RefreshStale(t.Context(), []models.Issue{old}, map[int64]bool{old.ID: true}) {
 			t.Fatal("transient error hid a promotion")
 		}
 		// A promoted card needs reselecting even when the upstream content is unchanged.

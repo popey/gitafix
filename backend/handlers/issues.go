@@ -10,9 +10,12 @@ import (
 	"gitafix/database"
 	"gitafix/github"
 	"gitafix/models"
+	"gitafix/workers"
 )
 
-func GetIssues(w http.ResponseWriter, r *http.Request) {
+type Feed struct{ Workers *workers.Workers }
+
+func (feed Feed) GetIssues(w http.ResponseWriter, r *http.Request) {
 	limitStr := r.URL.Query().Get("limit")
 	userID := accountID(r)
 
@@ -95,7 +98,7 @@ func GetIssues(w http.ResponseWriter, r *http.Request) {
         ORDER BY b.position,b.score DESC,b.fresh DESC,b.shuffle`
 
 	issues, stale, err := selectIssues(r, query, args)
-	if err == nil && github.RefreshStale(r.Context(), issues[:min(limit, len(issues))], stale) {
+	if err == nil && feed.Workers.RefreshStale(r.Context(), issues[:min(limit, len(issues))], stale) {
 		// Reapply all filters after moves and removals, including the block list.
 		issues, _, err = selectIssues(r, query, args)
 	}
@@ -139,22 +142,6 @@ func selectIssues(r *http.Request, query string, args []any) ([]models.Issue, ma
 	}
 
 	return issues, stale, rows.Err()
-}
-
-func SeedIssuesIfEmpty() error {
-	var seeded bool
-	err := database.DB.QueryRow("SELECT EXISTS(SELECT 1 FROM issues WHERE platform='github' AND host='github.com')").Scan(&seeded)
-	if err != nil {
-		return err
-	}
-
-	if seeded {
-		log.Println("GitHub issues already present, skipping seed")
-		return nil
-	}
-
-	log.Println("Seeding database with GitHub issues...")
-	return github.FetchAndStoreIssues()
 }
 
 // diversifyIssues prefers two issues per repo, then fills any remaining

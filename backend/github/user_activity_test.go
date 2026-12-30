@@ -289,7 +289,7 @@ func TestAnonymousPRSearchBackoff(t *testing.T) {
 				if tc.token != "" && lastSearchRateLimit.Load() != authQuota {
 					t.Fatal("anonymous search overwrote authenticated quota")
 				}
-				if validationPause.until.After(time.Now()) {
+				if githubClient.Paused() {
 					t.Fatal("anonymous search paused issue validation")
 				}
 				time.Sleep(tc.wait - time.Second)
