@@ -36,7 +36,7 @@ func TestQueueAndCleanup(t *testing.T) {
 		t.Fatal(err)
 	}
 	source := issues.Source{Platform: "github", Host: "github.com"}
-	ids, err := pending(t.Context(), source)
+	ids, err := pending(t.Context(), source, false)
 	if err != nil || len(ids) != 2 || ids[0] != 1 || ids[1] != 2 {
 		t.Fatalf("bad queue %v: %v", ids, err)
 	}

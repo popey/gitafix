@@ -526,3 +526,76 @@ func TestKnownRepositoryPartialPagesRespectTotalLimit(t *testing.T) {
 		}
 	})
 }
+
+func TestContributorThrottleDefersDiscovery(t *testing.T) {
+	for _, tc := range []struct {
+		status   int
+		lastPage bool
+	}{{403, false}, {429, true}} {
+		t.Run(strconv.Itoa(tc.status), func(t *testing.T) {
+			discoveryTest(t, func(t *testing.T) {
+				client := discoveryClient(t,
+					discoveryReply{target: searchTarget("Go", "good first issue", 30), body: results(hit(42, "demo", "Kept", ""))},
+					discoveryReply{target: "/repos/example/demo", body: `{"visibility":"public","id":23,"owner":{"id":8}}`},
+					discoveryReply{target: "/repos/example/demo/contributors?anon=true&per_page=1", status: tc.status,
+						header: http.Header{"Retry-After": {"120"}}, body: `{"message":"You have exceeded a secondary rate limit."}`},
+				)
+				job := languageJob(client, []string{"Go"})
+				if tc.lastPage {
+					job.Pages = job.Pages[:1]
+				}
+				start := time.Now()
+				result := job.Discover(t.Context())
+				if result.Added != 1 || !errors.Is(result.Err, sources.ErrBudget) || !client.Paused() {
+					t.Fatalf("expected committed hit and quota deferral, got %+v, paused=%t", result, client.Paused())
+				}
+				var title string
+				if err := database.DB.QueryRow("SELECT title FROM issues WHERE github_id=42 AND repo_contributors IS NULL").Scan(&title); err != nil || title != "Kept" {
+					t.Fatalf("valid issue missing: %q, %v", title, err)
+				}
+				time.Sleep(time.Until(start.Add(119 * time.Second)))
+				if !client.Paused() {
+					t.Fatal("retry delay ended early")
+				}
+				time.Sleep(time.Second)
+				if client.Paused() {
+					t.Fatal("cooldown did not recover")
+				}
+			})
+		})
+	}
+}
+
+func TestDiscoveryCoverageOfIndividualHits(t *testing.T) {
+	good := hit(42, "demo", "Public", "")
+	for _, tc := range []struct {
+		name, body string
+		added      int
+		want       error
+	}{
+		{"bad field type", `{"incomplete_results":false,"items":[{"number":"bad"}]}`, 0, issues.ErrIncomplete},
+		{"missing field with valid sibling", results(strings.Replace(hit(7, "broken", "Missing body", ""), `"body":null,`, "", 1), good), 1, issues.ErrIncomplete},
+		{"normal exclusions", results(good, good, hit(43, "private", "Private", ""), hit(44, "fork", "Fork", "")), 1, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			discoveryTest(t, func(t *testing.T) {
+				replies := []discoveryReply{{target: searchTarget("Go", "good first issue", 30), body: tc.body}}
+				if tc.added > 0 {
+					replies = append(replies,
+						discoveryReply{target: "/repos/example/demo", body: `{"visibility":"public","id":23,"owner":{"id":8}}`},
+						discoveryReply{target: "/repos/example/demo/contributors?anon=true&per_page=1", body: "[]"})
+				}
+				if tc.want == nil {
+					replies = append(replies,
+						discoveryReply{target: "/repos/example/private", body: `{"visibility":"private"}`},
+						discoveryReply{target: "/repos/example/fork", body: `{"visibility":"public","fork":true}`})
+				}
+				replies = append(replies, discoveryReply{target: searchTarget("Go", "help wanted", 20), body: results()})
+				result := languageJob(discoveryClient(t, replies...), []string{"Go"}).Discover(t.Context())
+				if result.Added != tc.added || !errors.Is(result.Err, tc.want) {
+					t.Fatalf("got %+v, want %d inserts and %v", result, tc.added, tc.want)
+				}
+			})
+		})
+	}
+}

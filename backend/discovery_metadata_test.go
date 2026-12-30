@@ -148,3 +148,78 @@ func TestDiscoveryMetadata(t *testing.T) {
 		}
 	}
 }
+
+// Omitting optional metadata during a lookup must not prevent a subsequent
+// discovery from clearing retired hints or explicitly empty project fields.
+func TestReimportMetadata(t *testing.T) {
+	if err := config.Load("../config.json"); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name                        string
+		oldProject, project         *string
+		hint, wantProject, wantHint string
+	}{
+		{"removed hint", nil, nil, "", "", ""},
+		{"unrecognized hint", nil, nil, "invalid-setting", "", ""},
+		{"project language cleared", new("Python"), new("  "), "Go", "", "Go"},
+		{"project language omitted", new("Python"), nil, "Go", "Python", "Go"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p, card := importMetadataCard(t, tc.oldProject)
+			p[0].LanguageHint, p[0].ProjectLanguage = "", nil
+			if changed, err := issues.RefreshCard(t.Context(), p, &card); err != nil || changed {
+				t.Fatalf("partial lookup changed=%t, err=%v", changed, err)
+			}
+			p[0].ProjectLanguage, p[0].LanguageHint = tc.project, tc.hint
+			if n, err := issues.Import(t.Context(), p, 1); n != 0 || err != nil {
+				t.Fatalf("reimported %d: %v", n, err)
+			}
+			var project, hint, language string
+			if err := database.DB.QueryRow("SELECT repo_language,language_hint,language FROM issues WHERE id=?", card.ID).Scan(&project, &hint, &language); err != nil {
+				t.Fatal(err)
+			}
+			wantLanguage := tc.wantProject
+			if wantLanguage == "" {
+				wantLanguage = tc.wantHint
+			}
+			if project != tc.wantProject || hint != tc.wantHint || language != wantLanguage {
+				t.Fatalf("project=%q hint=%q language=%q, want %q %q %q", project, hint, language, tc.wantProject, tc.wantHint, wantLanguage)
+			}
+		})
+	}
+}
+
+func TestRefreshCardAliasOnly(t *testing.T) {
+	p, card := importMetadataCard(t, nil)
+	p[0].LabelAliases = map[string]string{"test label": "good first issue"}
+	for _, want := range []bool{true, false} {
+		if changed, err := issues.RefreshCard(t.Context(), p, &card); err != nil || changed != want {
+			t.Fatalf("alias-only change: changed=%t want=%t, err=%v", changed, want, err)
+		}
+	}
+	p[0].LabelAliases = nil
+	if changed, err := issues.RefreshCard(t.Context(), p, &card); err != nil || !changed {
+		t.Fatalf("alias removed: changed=%t, err=%v", changed, err)
+	}
+}
+
+func importMetadataCard(t *testing.T, language *string) (metadataFixture, models.Issue) {
+	t.Helper()
+	h := testAPI(t)
+	user := call(t, h, nil, "POST", "session", "{}", 204).Result().Cookies()[0]
+	p := make(metadataFixture, 1)
+	p[0] = issues.Issue{
+		Reference: issues.Reference{Source: p.Source(), ExternalID: "1", LookupKey: "1", URL: "https://gitlab.com/example/project/-/issues/1", Project: issues.Project{ID: "2", Name: "example/project"}},
+		State:     issues.Open, CreatedAt: time.Now().UTC(), Title: "Example", Body: "Update the documentation page.", Tags: []string{"test label"},
+		ProjectLanguage: language, LanguageHint: "golang",
+	}
+	if n, err := issues.Import(t.Context(), p, 1); n != 1 || err != nil {
+		t.Fatalf("imported %d: %v", n, err)
+	}
+	cards := decodeResponse[models.IssuesResponse](t, call(t, h, user, "GET", "issues", "", 200)).Issues
+	if len(cards) != 1 {
+		t.Fatalf("got %d cards", len(cards))
+	}
+	return p, cards[0]
+}

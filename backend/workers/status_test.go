@@ -95,6 +95,65 @@ func (p *statusProvider) Lookup(_ context.Context, ref issues.Reference) (issues
 	return issues.Issue{Reference: ref, State: issues.Open, Title: "Issue"}, p.err
 }
 
+func TestImportRecordsAdditionBeforeScheduledReport(t *testing.T) {
+	statusDB(t)
+	ctx := t.Context()
+	github := &fake{source: issues.Source{Platform: "github", Host: "github.com"}}
+	github.discover = func(context.Context, issues.Discovery) ([]issues.Issue, error) {
+		item := github.item("1")
+		item.GitHubID = new(int64(1))
+		return []issues.Issue{item}, nil
+	}
+	jobs := New(github.job(), Job{Provider: &statusProvider{}}).jobs
+	if err := register(ctx, jobs); err != nil {
+		t.Fatal(err)
+	}
+	// Imports from known repositories never submit a scheduler report.
+	n, err := issues.Import(ctx, github, 1)
+	if err != nil || n != 1 {
+		t.Fatalf("imported %d: %v", n, err)
+	}
+	const fresh = `last_addition IS NOT NULL AND added=0 AND discovery_success IS NULL
+		AND discovery_attempt IS NULL FROM source_worker_status WHERE platform='github'`
+	expectStatus(t, fresh)
+	expectStatus(t, "last_addition IS NULL FROM source_worker_status WHERE platform='gitlab'")
+
+	// A scheduled page can also commit before shutdown interrupts reporting.
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	record(cancelled, github.source, "discovery", Result{Added: n})
+	if err := register(ctx, jobs); err != nil {
+		t.Fatal(err)
+	}
+	expectStatus(t, fresh)
+
+	// Reporting an old result must not move the timestamp to the end of a long poll.
+	if _, err := database.DB.Exec("UPDATE source_worker_status SET last_addition='2001-01-01' WHERE platform='github'"); err != nil {
+		t.Fatal(err)
+	}
+	record(ctx, github.source, "discovery", Result{Added: n})
+	expectStatus(t, `last_addition='2001-01-01' AND added=1 AND discovery_success IS NOT NULL
+		FROM source_worker_status WHERE platform='github'`)
+}
+
+func TestAdditionStatusAndInsertRollbackTogether(t *testing.T) {
+	statusDB(t)
+	ctx := t.Context()
+	p := &fake{source: issues.Source{Platform: "gitlab", Host: "gitlab.com"}}
+	if err := register(ctx, New(p.job()).jobs); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.DB.Exec(`CREATE TRIGGER reject_addition BEFORE UPDATE OF last_addition
+		ON source_worker_status BEGIN SELECT RAISE(ABORT,'status unavailable'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := issues.Import(ctx, p, 2); n != 0 || err == nil {
+		t.Fatalf("expected failed import, got %d: %v", n, err)
+	}
+	expectStatus(t, "COUNT(*)=0 FROM issues")
+	expectStatus(t, "last_addition IS NULL FROM source_worker_status")
+}
+
 func TestDiscoveryStatus(t *testing.T) {
 	statusDB(t)
 	ctx := t.Context()

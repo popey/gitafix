@@ -49,11 +49,13 @@ func (items *searchItems) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &raw); err != nil || raw == nil {
 		return issues.ErrIncomplete
 	}
-	*items = make(searchItems, 0, len(raw))
-	for _, entry := range raw {
+	// Leave a zero value for malformed hits. publicHits reports the gap
+	// without trusting a partially decoded record or losing valid siblings.
+	*items = make(searchItems, len(raw))
+	for i, entry := range raw {
 		var hit SearchIssue
 		if json.Unmarshal(entry, &hit) == nil {
-			*items = append(*items, hit)
+			(*items)[i] = hit
 		}
 	}
 	return nil
@@ -203,8 +205,8 @@ func fetchRepoGoodFirstIssues(ctx context.Context, client *sources.Client, repo 
 	return hits, nil
 }
 
-// Only a confirmed limit should stop a search for the other label.
-func searchRateLimited(resp *http.Response) bool {
+// Distinguish throttling from a denial for just one resource.
+func rateLimited(resp *http.Response) bool {
 	if resp.StatusCode == http.StatusForbidden {
 		_, err := forbiddenReason(resp)
 		return err == ErrRateLimited
@@ -222,7 +224,7 @@ func searchPage(ctx context.Context, client *sources.Client, searchURL string) (
 	// Track search API rate limit
 	updateRateLimit(resp, "search")
 
-	if searchRateLimited(resp) {
+	if rateLimited(resp) {
 		client.Pause(resp.Header)
 		return SearchResult{}, ErrRateLimited
 	}
@@ -304,17 +306,25 @@ func fetchRepoInfo(ctx context.Context, client *sources.Client, repo string) (Re
 // A failed or skipped lookup must not overwrite a known count. The
 // contributors endpoint uses one item per page, so the last page is the
 // count. Without pagination only an actual empty list confirms zero.
-func fetchContributorCount(ctx context.Context, client *sources.Client, repo string) *int {
+func fetchContributorCount(ctx context.Context, client *sources.Client, repo string) (*int, error) {
 	raw := fmt.Sprintf("https://api.github.com/repos/%s/contributors?per_page=1&anon=true", repo)
 	resp, err := request(ctx, client, raw)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	defer resp.Body.Close()
 	updateRateLimit(resp, "core")
-	if resp.StatusCode != http.StatusOK {
-		return nil
+	if rateLimited(resp) {
+		client.Pause(resp.Header)
+		return nil, ErrRateLimited
 	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, nil
+	}
+	return contributorCount(resp), nil
+}
+
+func contributorCount(resp *http.Response) *int {
 	var contributors []*struct{}
 	if decodeResponse(resp.Body, &contributors) != nil || contributors == nil || len(contributors) > 1 ||
 		(len(contributors) == 1 && contributors[0] == nil) {
@@ -399,9 +409,13 @@ func (p provider) publicHits(ctx context.Context, q issues.Discovery, hits []Sea
 		}
 		parts := parseIssueURL(hit.HTMLURL)
 		body, complete := hit.content()
-		if hit.ID <= 0 || seen[hit.ID] || parts == nil || parts[1] != extractRepoName(hit.RepositoryURL) ||
+		if hit.ID <= 0 || parts == nil || parts[1] != extractRepoName(hit.RepositoryURL) ||
 			strconv.Itoa(hit.Number) != parts[2] || hit.CreatedAt.IsZero() || hit.State != issues.Open ||
 			!complete || (p.repo != "" && !strings.EqualFold(parts[1], p.repo)) {
+			q.Partial(issues.ErrIncomplete)
+			continue
+		}
+		if seen[hit.ID] {
 			continue
 		}
 		seen[hit.ID] = true
@@ -444,7 +458,13 @@ func (p provider) publicHits(ctx context.Context, q issues.Discovery, hits []Sea
 				info.details(&item)
 				// Share both successful and failed lookups across this batch.
 				if _, tried := contributors[repo]; !tried && ctx.Err() == nil && !lowBudget(lastCoreRateLimit.Load()) {
-					contributors[repo] = fetchContributorCount(ctx, p.client, repo)
+					contributors[repo], err = fetchContributorCount(ctx, p.client, repo)
+					// Contributor data is optional. Even a throttle on the
+					// last hit must defer this run and keep verified issues.
+					if err == ErrRateLimited {
+						q.Partial(err)
+						return append(batch, item), nil
+					}
 					if err := waitForDiscovery(ctx, 100*time.Millisecond); err != nil {
 						return nil, err
 					}
