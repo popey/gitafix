@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -29,6 +30,7 @@ type Client struct {
 	settings  settings
 	http      http.Client
 	anonymous http.RoundTripper
+	pause     *cooldown
 }
 
 func (c *Client) Authenticated() bool             { return c != nil && c.anonymous != nil }
@@ -123,7 +125,7 @@ func newClient(cfg settings, token string, limit int, timeout time.Duration, tra
 		}
 	}
 	b := budget{times: make([]time.Time, limit)}
-	client := &Client{settings: cfg}
+	client := &Client{settings: cfg, pause: new(cooldown)}
 	client.http = http.Client{
 		Timeout: timeout,
 		CheckRedirect: func(r *http.Request, via []*http.Request) error {
@@ -180,12 +182,55 @@ func (c *Client) Get(ctx context.Context, raw string) (*http.Response, error) {
 // GetAnonymous is for public endpoints whose results lack visibility
 // metadata. This shares the source's request budget and redirect policy.
 func (c *Client) GetAnonymous(ctx context.Context, raw string) (*http.Response, error) {
-	if !c.Authenticated() {
-		return c.Get(ctx, raw)
+	if c == nil {
+		return nil, ErrDisabled
 	}
+	// Anonymous PR searches manage their own retry delay while sharing
+	// the configured request budget with issue checks.
 	anon := *c
-	anon.http.Transport, anon.anonymous = c.anonymous, nil
+	anon.pause = nil
+	if c.Authenticated() {
+		anon.http.Transport, anon.anonymous = c.anonymous, nil
+	}
 	return anon.Get(ctx, raw)
+}
+
+type cooldown struct {
+	sync.Mutex
+	until time.Time
+}
+
+func (c *Client) Paused() bool {
+	if c.pause == nil {
+		return false
+	}
+	c.pause.Lock()
+	defer c.pause.Unlock()
+	return time.Now().Before(c.pause.until)
+}
+
+// Pause also handles provider-specific throttling responses such as a
+// GitHub secondary limit. Cap untrusted retry hints before conversion.
+func (c *Client) Pause(header http.Header) {
+	now := time.Now()
+	delay := time.Minute
+	raw := header.Get("Retry-After")
+	if seconds, err := strconv.ParseUint(raw, 10, 64); err == nil && seconds > 0 {
+		delay = time.Duration(min(seconds, 3600)) * time.Second
+	} else if retry, err := http.ParseTime(raw); err == nil && retry.After(now) {
+		delay = retry.Sub(now)
+	}
+	if header.Get("X-RateLimit-Remaining") == "0" {
+		if reset, err := strconv.ParseInt(header.Get("X-RateLimit-Reset"), 10, 64); err == nil {
+			delay = max(delay, time.Unix(reset, 0).Sub(now))
+		}
+	}
+	until := now.Add(min(delay, time.Hour))
+	c.pause.Lock()
+	defer c.pause.Unlock()
+	if until.After(c.pause.until) {
+		c.pause.until = until
+	}
 }
 
 func (c *Client) Query(ctx context.Context, query []byte) (*http.Response, error) {
@@ -209,7 +254,15 @@ func (c *Client) do(ctx context.Context, method, raw string, body io.Reader) (*h
 	if method == http.MethodPost {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	if c.Paused() {
+		return nil, ErrBudget
+	}
 	resp, err := c.http.Do(req)
+	if err == nil && resp.StatusCode == http.StatusTooManyRequests && c.pause != nil {
+		c.Pause(resp.Header)
+		resp.Body.Close()
+		return nil, ErrBudget
+	}
 	if err == nil {
 		return resp, nil
 	}

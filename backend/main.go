@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"log"
@@ -17,6 +18,7 @@ import (
 	appmiddleware "gitafix/middleware"
 	"gitafix/reports"
 	"gitafix/sources"
+	"gitafix/workers"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
@@ -26,15 +28,11 @@ func main() {
 	// CLI flags
 	generateReport := flag.Bool("report", false, "Generate stats report and exit")
 	serveOnly := flag.Bool("serve-only", false, "Disable scheduled jobs and external issue fetching")
-	recheck := flag.String("recheck", "", "Revalidate a cached GitHub issue URL and exit")
+	recheck := flag.String("recheck", "", "Revalidate a cached open issue URL and exit")
 	flag.Parse()
 	clients, err := sources.Load(os.Getenv, nil)
 	if err != nil {
 		log.Fatal(err)
-	}
-	// Rehearsals must also suppress interactive profile and activity requests.
-	if !*serveOnly {
-		github.SetClient(clients["github"])
 	}
 	// Load configuration
 	configPath := os.Getenv("CONFIG_PATH")
@@ -63,8 +61,9 @@ func main() {
 		log.Fatalf("Failed to run migrations: %v", err)
 	}
 
+	jobs := issueWorkers(clients, *serveOnly)
 	if *recheck != "" {
-		if err := github.RecheckURL(*recheck); err != nil {
+		if err := jobs.RecheckURL(context.Background(), *recheck); err != nil {
 			log.Fatal(err)
 		}
 		return
@@ -84,18 +83,8 @@ func main() {
 		return
 	}
 
-	if !*serveOnly && clients["github"] != nil {
-		// Seed issues in background if database is empty (non-blocking so server starts immediately)
-		go func() {
-			if err := handlers.SeedIssuesIfEmpty(); err != nil {
-				log.Printf("Warning: Failed to seed issues: %v", err)
-			}
-		}()
-
-		// Start background issue validation worker (every 10 minutes)
-		github.StartWorkers(10*time.Minute, 6*time.Hour)
-	}
 	if !*serveOnly {
+		go jobs.Run(context.Background(), 10*time.Minute, 6*time.Hour)
 		// Start hourly stats report generator
 		dataDir := filepath.Dir(dbPath)
 		reports.StartReportScheduler(dataDir)
@@ -122,14 +111,27 @@ func main() {
 	if port == "" {
 		port = "5010"
 	}
-	server := &http.Server{Addr: ":" + port, Handler: newRouter(deadline, proxy),
+	server := &http.Server{Addr: ":" + port, Handler: newRouter(deadline, proxy, jobs),
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second,
 		WriteTimeout: 60 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32 << 10}
 	log.Printf("Starting gitafix server on port %s", port)
 	log.Fatal(server.ListenAndServe())
 }
 
-func newRouter(deadline time.Time, proxy netip.Addr) http.Handler {
+func issueWorkers(clients map[string]*sources.Client, serveOnly bool) *workers.Workers {
+	// Rehearsals must also suppress interactive profile and activity requests.
+	if serveOnly {
+		clients = nil
+	}
+	github.SetClient(clients["github"])
+	var jobs []workers.Job
+	if client := clients["github"]; client != nil {
+		jobs = append(jobs, github.Job(client))
+	}
+	return workers.New(jobs...)
+}
+
+func newRouter(deadline time.Time, proxy netip.Addr, jobs *workers.Workers) http.Handler {
 	r := chi.NewRouter()
 	r.Use(middleware.Recoverer)
 	r.Get("/api/health", handlers.HealthCheck)
@@ -142,7 +144,7 @@ func newRouter(deadline time.Time, proxy netip.Addr) http.Handler {
 			r.Group(func(r chi.Router) {
 				r.Use(handlers.RequireSession)
 				r.Get("/session", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) })
-				r.Get("/issues", handlers.GetIssues)
+				r.Get("/issues", handlers.Feed{Workers: jobs}.GetIssues)
 				r.Post("/swipe", handlers.RecordSwipe)
 				r.Post("/swipe/undo", handlers.UndoSwipe)
 				r.Post("/saved", handlers.SaveIssue)
