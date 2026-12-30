@@ -150,16 +150,17 @@ func TestLegacyDiscoveryPreservesKnownLanguage(t *testing.T) {
 }
 
 func TestTransferWithoutProjectLanguage(t *testing.T) {
-	for _, tc := range []struct{ name, body, want string }{
-		{"retain issue language", "", "Python"},
-		{"new task takes precedence", webTask, "TypeScript"},
+	for _, tc := range []struct{ name, body, repo, hint, want string }{
+		{"retain issue language", "", "Go", "", "Python"},
+		{"new task takes precedence", webTask, "Go", "", "TypeScript"},
+		{"discard old seed hint", "", "", "Python", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			discoveryTest(t, func(t *testing.T) {
-				_, err := database.DB.Exec(`INSERT INTO issues(github_id,project_id,repo,title,url,language,repo_language,
+				_, err := database.DB.Exec(`INSERT INTO issues(github_id,project_id,repo,title,url,language,repo_language,language_hint,
                     repo_contributors,repo_stars,repo_forks,repo_description,created_at)
                     VALUES(42,'101','example/old','Original','https://github.com/example/old/issues/7',
-                    'Python','Go',250,10,12,'Old project',CURRENT_TIMESTAMP)`)
+                    'Python',?,NULLIF(?,''),250,10,12,'Old project',CURRENT_TIMESTAMP)`, tc.repo, tc.hint)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -174,7 +175,7 @@ func TestTransferWithoutProjectLanguage(t *testing.T) {
 					var language, repo string
 					var cleared bool
 					err := database.DB.QueryRow(`SELECT language,COALESCE(repo_language,''),
-                        repo_contributors IS NULL AND repo_stars IS NULL AND repo_forks IS NULL AND repo_description IS NULL
+                        COALESCE(language_hint,'')='' AND repo_contributors IS NULL AND repo_stars IS NULL AND repo_forks IS NULL AND repo_description IS NULL
                         FROM issues WHERE github_id=42 AND project_id='202' AND repo='example/new'`).Scan(&language, &repo, &cleared)
 					if err != nil || language != tc.want || repo != "" || !cleared {
 						t.Errorf("%s: language %q, project language %q, cleared %t, err %v", stage, language, repo, cleared, err)
