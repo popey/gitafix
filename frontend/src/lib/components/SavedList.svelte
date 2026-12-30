@@ -1,4 +1,5 @@
 <script>
+  import ProjectMetrics from './ProjectMetrics.svelte';
   import { onMount } from 'svelte';
   import { savedIssues, savedLoading, savedError, fetchSavedIssues, removeSavedIssue } from '../stores/saved.js';
   import { t } from '../i18n/index.js';
@@ -17,13 +18,6 @@
       day: 'numeric',
       year: 'numeric'
     });
-  }
-
-  function formatNumber(count) {
-    if (!count || count === 0) return '0';
-    if (count >= 1000000) return `${(count / 1000000).toFixed(1)}M`;
-    if (count >= 1000) return `${(count / 1000).toFixed(1)}k`;
-    return String(count);
   }
 
   function getLanguageColor(lang) {
@@ -160,11 +154,7 @@
                   <span class="repo-separator">/</span>
                   <span class="repo-name">{repoParts.repo}</span>
                 </div>
-                <div class="stats-inline">
-                  <span class="stat"><i class="fa-solid fa-star"></i> {formatNumber(saved.issue.repo_stars)}</span>
-                  <span class="stat"><i class="fa-solid fa-code-fork"></i> {formatNumber(saved.issue.repo_forks)}</span>
-                  <span class="stat"><i class="fa-solid fa-users"></i> {formatNumber(saved.issue.repo_contributors)}</span>
-                </div>
+                <ProjectMetrics issue={saved.issue} size="saved" />
               </div>
 
               <!-- Title -->
@@ -370,23 +360,6 @@
     color: var(--text-primary);
     font-size: 14px;
     font-weight: 600;
-  }
-
-  .stats-inline {
-    display: flex;
-    gap: 10px;
-  }
-
-  .stat {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    color: var(--text-tertiary);
-    font-size: 12px;
-  }
-
-  .stat i {
-    font-size: 11px;
   }
 
   .item-title {

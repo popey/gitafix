@@ -1,6 +1,7 @@
 <script>
   import { createEventDispatcher, onMount } from 'svelte';
   import { getPreferences, updatePreferences, getStats, getConfig, deleteAccount } from '../api/client.js';
+  import { languageOptions, selectedLanguageIds } from '../languages.js';
   import { userPreferences } from '../stores/user.js';
   import { resetIssues } from '../stores/issues.js';
   import { favorites, blocks, targetLabel } from '../stores/favorites.js';
@@ -24,27 +25,9 @@
   let validFrameworks = []; // Known frameworks from config (flat list)
   let humanLanguages = ['en'];
   let availableHumanLanguages = [];
-  let validLanguages = []; // Known languages from config
+  let validLanguages = new Map();
   let minRepoStars = 0;
   let issueAgePreference = 0;
-
-  // Filter options
-  const vibrancyOptions = [
-    { value: 0, label: 'Any' },
-    { value: 1, label: '1+ stars' },
-    { value: 10, label: '10+ stars' },
-    { value: 100, label: '100+ stars' },
-    { value: 1000, label: '1,000+ stars' },
-    { value: 10000, label: '10,000+ stars' },
-  ];
-
-  const freshnessOptions = [
-    { value: 0, label: 'Any age' },
-    { value: 7, label: 'This week' },
-    { value: 30, label: 'This month' },
-    { value: 90, label: 'This quarter' },
-    { value: 365, label: 'This year' },
-  ];
 
   function handleShowIssueList(type) {
     dispatch('showIssueList', { type });
@@ -92,7 +75,8 @@
       ]);
       preferences = prefsResult;
       stats = statsResult;
-      languages = preferences.languages || [];
+      validLanguages = languageOptions(configResult.languages || []);
+      languages = selectedLanguageIds(preferences.languages || [], validLanguages);
       frameworks = preferences.frameworks || [];
       humanLanguages = preferences.human_languages || ['en'];
       minRepoStars = preferences.min_repo_stars || 0;
@@ -103,14 +87,6 @@
         { id: 'fr', label: 'French' },
         { id: 'de', label: 'German' },
       ];
-      // Build list of valid language names (github_name and github_names)
-      validLanguages = (configResult.languages || []).flatMap(lang => {
-        const names = [];
-        if (lang.github_name) names.push(lang.github_name.toLowerCase());
-        if (lang.github_names) names.push(...lang.github_names.map(n => n.toLowerCase()));
-        if (lang.label) names.push(lang.label.toLowerCase());
-        return names;
-      });
       // Build flat list of valid framework IDs from all languages
       const frameworksConfig = configResult.frameworks || {};
       validFrameworks = Object.values(frameworksConfig).flat().map(fw => fw.id.toLowerCase());
@@ -135,13 +111,13 @@
 
     // Find matching language (case-insensitive)
     const inputLower = input.toLowerCase();
-    const isValid = validLanguages.includes(inputLower);
+    const isValid = validLanguages.has(inputLower);
 
-    if (!isValid && validLanguages.length > 0) {
+    if (!isValid && validLanguages.size > 0) {
       // Try to find a close match for helpful error message
-      const closeMatch = validLanguages.find(v => v.startsWith(inputLower) || inputLower.startsWith(v));
+      const closeMatch = [...validLanguages.keys()].find(v => v.startsWith(inputLower) || inputLower.startsWith(v));
       if (closeMatch) {
-        const suggestion = closeMatch.charAt(0).toUpperCase() + closeMatch.slice(1);
+        const suggestion = validLanguages.get(closeMatch).label;
         languageError = $t('profile.validation.unknownLanguageDidYouMean', { input, suggestion });
       } else {
         languageError = $t('profile.validation.unknownLanguage', { input });
@@ -149,11 +125,9 @@
       return;
     }
 
-    // Use proper casing from GitHub
-    const properName = input.charAt(0).toUpperCase() + input.slice(1);
-
-    if (!languages.some(l => l.toLowerCase() === inputLower)) {
-      languages = [...languages, properName];
+    const updated = selectedLanguageIds([...languages, input], validLanguages);
+    if (updated.length > languages.length) {
+      languages = updated;
       languageInput = '';
       await savePreferences();
     } else {
@@ -390,7 +364,7 @@
       <div class="tags">
         {#each languages as lang}
           <span class="tag">
-            {lang}
+            {validLanguages.get(lang.toLowerCase())?.label ?? lang}
             <button class="remove" on:click={() => removeLanguage(lang)}>✕</button>
           </span>
         {/each}
@@ -437,8 +411,8 @@
       <p class="hint">{$t('profile.issueFiltersHint')}</p>
       <div class="filter-grid">
         <div class="filter-item">
-          <label for="vibrancy">{$t('profile.githubStars')}</label>
-          <select id="vibrancy" bind:value={minRepoStars} on:change={handleVibrancyChange}>
+          <label for="vibrancy">{$t('profile.projectStars')}</label>
+          <select id="vibrancy" aria-describedby="star-hint" bind:value={minRepoStars} on:change={handleVibrancyChange}>
             <option value={0}>{$t('profile.vibrancy.any')}</option>
             <option value={1}>{$t('profile.vibrancy.1')}</option>
             <option value={10}>{$t('profile.vibrancy.10')}</option>
@@ -458,6 +432,7 @@
           </select>
         </div>
       </div>
+      <p class="hint" id="star-hint">{$t('profile.starHint')}</p>
     </section>
 
     <section class="section">

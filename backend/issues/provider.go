@@ -49,6 +49,12 @@ type Issue struct {
 	CreatedAt   time.Time
 	ClosedAt    *time.Time
 
+	// Adapters supply the seed hint and source-specific aliases separately
+	// from the provider's display labels. Discovery supplies the current
+	// hint (empty removes it). A lookup can omit it by leaving it empty.
+	LanguageHint string
+	LabelAliases map[string]string
+
 	// Nil fields were not returned by this request. Preserve known
 	// metadata on refresh, including the distinction between zero and null.
 	ProjectLanguage, ProjectDescription  *string
@@ -167,7 +173,7 @@ func Refresh(ctx context.Context, p Provider, cached Cached) (bool, error) {
 	if !item.valid() {
 		return false, ErrIncomplete
 	}
-	changes := []change{{cached: cached, item: item}}
+	changes := []change{{cached: cached, item: item, lookup: true}}
 	if _, err := save(ctx, changes); err != nil {
 		return false, err
 	}
@@ -175,8 +181,14 @@ func Refresh(ctx context.Context, p Provider, cached Cached) (bool, error) {
 	card := cached.Card
 	edited := card != nil && (card.Language != result.language || card.Title != item.Title || card.Description != item.Body ||
 		(item.Tags != nil && !slices.Equal(card.Tags, item.Tags)) ||
-		(item.Comments != nil && (card.CommentCount == nil || *card.CommentCount != *item.Comments)))
+		(result.score != nil && (!cached.score.Valid || cached.score.V != *result.score)) ||
+		metricChanged(card.CommentCount, item.Comments) || metricChanged(card.RepoStars, item.Stars) ||
+		metricChanged(card.RepoContributors, item.Contributors) || metricChanged(card.RepoForks, item.Forks))
 	return !result.written || item.State != Open || cached.Reference != item.Reference || edited, nil
+}
+
+func metricChanged(previous, current *int) bool {
+	return current != nil && (previous == nil || *previous != *current)
 }
 
 // Only GitHub used path-based IDs before native project and owner IDs

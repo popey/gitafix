@@ -1,4 +1,5 @@
 <script>
+  import ProjectMetrics from './ProjectMetrics.svelte';
   import { createEventDispatcher } from 'svelte';
   import { renderMarkdown } from '../markdown.js';
   import { t } from '../i18n/index.js';
@@ -135,13 +136,6 @@
     return mapping[lang] || null;
   }
 
-  function formatNumber(count) {
-    if (!count || count === 0) return '0';
-    if (count >= 1000000) return `${(count / 1000000).toFixed(1)}M`;
-    if (count >= 1000) return `${(count / 1000).toFixed(1)}k`;
-    return String(count);
-  }
-
   function formatAge(dateStr, translate) {
     if (!dateStr) return '';
     const date = new Date(dateStr);
@@ -275,11 +269,7 @@
               {/if}
               <span class="repo-name">{prefix ? issue.repo.slice(prefix.length + 1) : issue.repo}</span>
             </div>
-            <div class="stats-inline">
-              <span class="stat"><i class="fa-solid fa-star"></i> {formatNumber(issue.repo_stars)}</span>
-              <span class="stat"><i class="fa-solid fa-code-fork"></i> {formatNumber(issue.repo_forks)}</span>
-              <span class="stat"><i class="fa-solid fa-users"></i> {formatNumber(issue.repo_contributors)}</span>
-            </div>
+            <ProjectMetrics {issue} size="detail" />
           </div>
           {#if issue.repo_description}
             <p class="repo-description">{issue.repo_description}</p>
@@ -347,7 +337,7 @@
           {#if issueAge}
             <span class="age">{issueAge}</span>
           {/if}
-          {#if issue.comment_count > 0}
+          {#if issue.comment_count != null}
             <span class="comments"><i class="fa-solid fa-comment"></i> {issue.comment_count}</span>
           {/if}
         </div>
@@ -559,23 +549,6 @@
     color: var(--text-primary);
     font-size: 16px;
     font-weight: 600;
-  }
-
-  .stats-inline {
-    display: flex;
-    gap: 14px;
-  }
-
-  .stat {
-    display: flex;
-    align-items: center;
-    gap: 5px;
-    color: var(--text-tertiary);
-    font-size: 14px;
-  }
-
-  .stat i {
-    font-size: 13px;
   }
 
   .header-actions {

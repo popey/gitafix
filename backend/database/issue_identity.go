@@ -72,6 +72,19 @@ func migrateIssues(tx *sql.Tx) error {
 		}
 	}
 
+	// Additive upgrade for existing catalogues. Leave scores null until
+	// the next import so startup never needs to parse every stored label.
+	var hasMetadata bool
+	if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('issues') WHERE name='beginner_score')`).Scan(&hasMetadata); err != nil {
+		return err
+	}
+	if !hasMetadata {
+		if _, err := tx.Exec(`ALTER TABLE issues ADD COLUMN beginner_score INTEGER;
+            ALTER TABLE issues ADD COLUMN language_hint TEXT`); err != nil {
+			return err
+		}
+	}
+
 	_, err := tx.Exec(`
         CREATE UNIQUE INDEX IF NOT EXISTS idx_issue_source ON issues(platform,host,external_id);
         CREATE UNIQUE INDEX IF NOT EXISTS idx_issue_github ON issues(github_id) WHERE github_id IS NOT NULL;

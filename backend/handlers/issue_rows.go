@@ -8,15 +8,11 @@ import (
 )
 
 // Keep source and project metadata consistent across the feed, saved
-// issues and library. Preserve the historical GitHub zero defaults in
-// JSON while leaving missing metrics on other trackers as null.
+// issues and library. Missing counts must reach JSON as null.
 const issueSummary = `i.id,i.github_id,i.platform,i.host,i.external_id,i.project_id,
     i.namespace_id,i.namespace,i.project_url,i.lookup_key,i.title,i.repo,COALESCE(i.language,''),
     i.url,i.created_at,COALESCE(i.state,'open'),
-    COALESCE(i.comment_count,CASE WHEN i.github_id IS NOT NULL THEN 0 END),
-    COALESCE(i.repo_stars,CASE WHEN i.github_id IS NOT NULL THEN 0 END),
-    COALESCE(i.repo_contributors,CASE WHEN i.github_id IS NOT NULL THEN 0 END),
-    COALESCE(i.repo_forks,CASE WHEN i.github_id IS NOT NULL THEN 0 END)`
+    i.comment_count,i.repo_stars,i.repo_contributors,i.repo_forks`
 
 func summaryDest(i *models.Issue) []any {
 	return []any{&i.ID, &i.GitHubID, &i.Platform, &i.Host, &i.ExternalID, &i.ProjectID,
