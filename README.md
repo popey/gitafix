@@ -420,14 +420,20 @@ these conditions.
   Failed, partial and quota-deferred runs leave the last success unchanged.
 - **GitHub** has gone 13 hours without an actual insertion. Each import
   updates `last_addition` when it commits new rows, including imports from
-  known repositories and pages saved before a poll was interrupted. The
-  `added` count covers the last reported scheduled poll only. Updates to
-  existing rows never count. Quiet trackers have no minimum volume.
+  known repositories and pages saved before a poll was interrupted. Updates
+  to existing rows never count. Quiet trackers have no minimum volume.
 - **Validation** has made no progress for 45 minutes and open issues were
   last checked or fetched over 24 hours ago. The monitor checks the live
   queue because the last batch's `pending` count can go stale. A successful
   check in a mixed batch counts as progress. A complete idle pass also
   resets the timer, giving newly due rows time to be checked.
+
+`discovery_result` describes a sweep of all configured pages. The `added`
+count covers the most recently reported part of that sweep and resets on
+each resume. For example, the first of two pages might add one issue before
+a budget pause. If the second page returns no issues after the pause, the
+final report shows `complete` and `added=0`. The `last_addition` timestamp
+still records when the first page inserted the issue.
 
 Upgrade the backend first, then replace the cron script. The backend keeps
 the previous GitHub validation heartbeat. The new monitor uses the old
