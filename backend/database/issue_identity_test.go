@@ -90,12 +90,51 @@ func TestIssueIdentityUpgrade(t *testing.T) {
 	}
 }
 
+func TestRestartWithExistingOrphan(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "restart.db")
+	prepareUpgrade(t, path)
+	db := openFixture(t, path)
+	// This broken reference to users is unrelated to the issues rebuild,
+	// even though the same table also references issues.
+	if _, err := db.Exec(`PRAGMA foreign_keys=OFF;
+        UPDATE saved_issues SET user_id='missing' WHERE id=13;
+        PRAGMA foreign_keys=ON`); err != nil {
+		t.Fatal(err)
+	}
+	before := dataRows(t, db)
+	if err := database.RunMigrations(); err != nil {
+		t.Fatal(err)
+	}
+	compare(t, before, dataRows(t, db), false)
+	// Model a write from an external SQLite client with enforcement disabled.
+	if _, err := db.Exec(`PRAGMA foreign_keys=OFF;
+        UPDATE saved_issues SET issue_id=999 WHERE id=11;
+        PRAGMA foreign_keys=ON`); err != nil {
+		t.Fatal(err)
+	}
+	before = dataRows(t, db)
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db = openFixture(t, path)
+	db.SetMaxOpenConns(1)
+	if err := database.RunMigrations(); err != nil {
+		t.Fatalf("restart with an existing orphan: %v", err)
+	}
+	compare(t, before, dataRows(t, db), false)
+	_, err := db.Exec("UPDATE saved_issues SET issue_id=998 WHERE id=11")
+	var constraint sqlite3.Error
+	if !errors.As(err, &constraint) || constraint.ExtendedCode != sqlite3.ErrConstraintForeignKey {
+		t.Fatalf("expected foreign key enforcement after restart, got %v", err)
+	}
+}
+
 func TestIssueUpgradeRollback(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "rollback.db")
 	old := prepareUpgrade(t, path)
 	db := openFixture(t, path)
 	// Simulate an inconsistent old backup. Detect the orphan after the
-	// replacement table has been copied, renamed and indexed.
+	// replacement table has been copied and renamed.
 	db.SetMaxOpenConns(1)
 	if _, err := db.Exec(`PRAGMA foreign_keys=OFF;
         UPDATE saved_issues SET issue_id=999 WHERE id=11;
@@ -103,7 +142,7 @@ func TestIssueUpgradeRollback(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := dataRows(t, db)
-	if err := database.RunMigrations(); err == nil || !strings.Contains(err.Error(), "broken foreign keys") {
+	if err := database.RunMigrations(); err == nil || !strings.Contains(err.Error(), "saved_issues at rowid 11 referencing issues") {
 		t.Fatalf("expected rollback on foreign key check, got %v", err)
 	}
 	compare(t, old.schema, schemaRows(t, db), false)

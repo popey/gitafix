@@ -278,10 +278,10 @@ func TestDiscoveryQuota(t *testing.T) {
 					t.Fatalf("exhausted quotas: core %t, search %t", core, search)
 				}
 				if test.core {
-					var contributors int
+					var contributors *int
 					err := database.DB.QueryRow("SELECT repo_contributors FROM issues WHERE github_id=1").Scan(&contributors)
-					if err != nil || contributors != 0 {
-						t.Fatalf("first issue should be stored with zero contributors, got %d, err %v", contributors, err)
+					if err != nil || contributors != nil {
+						t.Fatalf("skipped contributor lookup should leave a null count, got %v, err %v", contributors, err)
 					}
 				}
 			})
