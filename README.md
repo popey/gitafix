@@ -176,7 +176,9 @@ independently for each active adapter.
 
 At low request budgets, GitHub discovery waits for local capacity between
 metadata calls. Each search page has a 30-minute deadline. Between pages,
-the worker resumes after the local budget resets, with a small random delay.
+the worker checks the local budget and GitHub search reserve before advancing.
+It resumes the untouched page after the reset with a small random delay.
+The search reserve does not pause validation.
 If a retry makes no progress it waits for the normal discovery interval.
 An upstream throttle ends the current batch. The next scheduled run continues
 with the remaining pages, and the interrupted sweep stays marked deferred.
