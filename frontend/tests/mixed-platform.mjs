@@ -62,7 +62,14 @@ async function checkDiscovery(page, mobile) {
   await details(hub + '2');
   await page.keyboard.press('Escape');
   await page.keyboard.press('ArrowRight');
+  // The two remaining cards can appear in either order. Verify that undo
+  // restores the original card in memory before checking persistence.
+  const source = card.locator('.source-host');
+  await source.filter({ hasText: /^(gitlab\.com|todo\.sr\.ht)$/ }).waitFor();
   await Promise.all([page.waitForResponse('**/api/swipe/undo'), page.locator('.toast-undo').click()]);
+  await source.filter({ hasText: 'github.com' }).waitFor();
+  await details(hub + '2');
+  await page.keyboard.press('Escape');
   await page.reload();
   await details(hub + '2');
   await page.keyboard.press('Escape');
