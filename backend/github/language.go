@@ -8,9 +8,11 @@ import (
 
 // Rows from before repo_language was added have the repository language in
 // language. Keep that fallback so an edit can remove an earlier override.
+// A transfer can leave repo_language empty. Retain the issue language
+// until the task or repository supplies a replacement.
 const refreshContent = `title=?, description=?, detected_language=?, language_confidence=?,
     repo_language=COALESCE(repo_language,language,''),
-    language=COALESCE(NULLIF(?,''),repo_language,language,'')`
+    language=COALESCE(NULLIF(?,''),NULLIF(repo_language,''),language,'')`
 
 // A bare filename may just name sample input. Require a repository-relative
 // source path, optionally followed by a line number or range.

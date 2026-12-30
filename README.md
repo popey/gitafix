@@ -116,6 +116,11 @@ indexes, SQLite journal and snapshots. Check the migration time before
 scheduling downtime. The database file can retain reusable free space.
 Stop writes and take a verified snapshot before upgrading.
 
+Each table rebuild checks its incoming and outgoing foreign keys. A broken
+reference rolls back the upgrade and identifies the table and row ID.
+Ordinary restarts leave existing orphaned rows untouched. Run
+`PRAGMA foreign_key_check` on a private copy to investigate them.
+
 **Rollback requires the pre-upgrade snapshot.** Older binaries assume
 every issue has a GitHub ID. If rollback is necessary, stop both services
 and preserve the entire migrated data directory for reconciling newer

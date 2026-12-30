@@ -200,11 +200,14 @@ func revalidate(ctx context.Context, client *sources.Client, item cachedIssue) (
 	defer tx.Rollback()
 	// A transfer keeps the issue ID but changes the repository that
 	// supplies language and ranking metadata. Set the new fallback before
-	// inferring the task language. No contributor count was fetched.
+	// inferring the task language. A legacy path can also be a rename,
+	// so retain its known contributor count until a transfer is confirmed.
 	if p.id != "" && p.id != item.projectID && (canonical[1] != item.repo || !strings.HasPrefix(item.projectID, "path:")) {
-		_, err := tx.ExecContext(ctx, `UPDATE issues SET repo_language=?, repo_stars=?, repo_forks=?,
-            repo_description=?, repo_contributors=NULL WHERE `+checkedIssue,
-			item.args(target.Language, target.StargazersCount, target.ForksCount, target.Description)...)
+		_, err := tx.ExecContext(ctx, `UPDATE issues SET
+            repo_language=COALESCE(NULLIF(?,''),CASE WHEN project_id='path:'||lower(repo) THEN COALESCE(repo_language,language) END,''),
+            repo_stars=?,repo_forks=?,repo_description=?,
+            repo_contributors=CASE WHEN project_id='path:'||lower(repo) THEN repo_contributors END WHERE `+checkedIssue,
+			item.args(strings.TrimSpace(target.Language), target.StargazersCount, target.ForksCount, target.Description)...)
 		if err != nil {
 			return false, err
 		}
@@ -259,6 +262,15 @@ var feedChecks struct {
 	used    int
 }
 
+// Only a matching provisional path may become a native GitHub ID in place.
+func unchangedOrPromoted(previous, current, name string) bool {
+	if previous == current {
+		return true
+	}
+	id, err := strconv.ParseInt(current, 10, 64)
+	return name != "" && previous == "path:"+strings.ToLower(name) && err == nil && id > 0
+}
+
 func RefreshStale(ctx context.Context, batch []models.Issue, stale map[int64]bool) bool {
 	if !feedChecks.TryLock() {
 		return false
@@ -281,9 +293,29 @@ func RefreshStale(ctx context.Context, batch []models.Issue, stale map[int64]boo
 		if ctx.Err() != nil || feedChecks.used >= 16 || lowBudget(lastCoreRateLimit.Load()) {
 			break
 		}
+		// An earlier check can promote every issue in this repository.
+		// Use the resolved IDs only while the card still identifies the same
+		// open issue at the original location.
+		var projectID, namespaceID, namespace string
+		err := database.DB.QueryRowContext(ctx, "SELECT project_id,namespace_id,namespace FROM issues WHERE "+githubSource+`
+            AND id=? AND github_id=? AND repo=? AND lookup_key=? AND url=? AND state='open'`,
+			i.ID, *i.GitHubID, i.Repo, i.LookupKey, i.URL).Scan(&projectID, &namespaceID, &namespace)
+		if err == sql.ErrNoRows {
+			changed = true
+			continue
+		}
+		if err != nil {
+			break
+		}
+		if projectID != i.ProjectID || namespaceID != i.NamespaceID {
+			changed = true
+			if !unchangedOrPromoted(i.ProjectID, projectID, i.Repo) || !unchangedOrPromoted(i.NamespaceID, namespaceID, namespace) {
+				continue
+			}
+		}
 		feedChecks.used++
 		refresh, err := revalidate(ctx, githubClient, cachedIssue{
-			id: i.ID, githubID: *i.GitHubID, repo: i.Repo, url: i.URL, projectID: i.ProjectID, lookupKey: i.LookupKey, card: &i,
+			id: i.ID, githubID: *i.GitHubID, repo: i.Repo, url: i.URL, projectID: projectID, lookupKey: i.LookupKey, card: &i,
 		})
 		if err != nil {
 			if err == ErrRateLimited {
