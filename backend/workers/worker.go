@@ -115,6 +115,7 @@ func wait(ctx context.Context, duration time.Duration) error {
 type Result struct {
 	Added, Checked int
 	Err            error
+	completedPages int
 }
 
 func (j Job) limited() bool {
@@ -131,8 +132,9 @@ func (j Job) Discover(ctx context.Context) Result {
 // One sweep covers each configured page once. Count additions per fragment,
 // but carry failed or partially processed pages through to the final result.
 type discoverySweep struct {
-	next    int
-	failure error
+	next           int
+	failure        error
+	completedPages int
 }
 
 func (j Job) discover(ctx context.Context, sweep *discoverySweep) (Result, time.Duration) {
@@ -168,7 +170,10 @@ func (j Job) discover(ctx context.Context, sweep *discoverySweep) (Result, time.
 		added, err := issues.Import(pageCtx, page.Provider, page.Limit)
 		cancel()
 		r.Added += added
-		if err != nil {
+		if err == nil {
+			// Even an empty page or a refresh-only page advances this sweep.
+			sweep.completedPages++
+		} else {
 			if !errors.Is(sweep.failure, sources.ErrBudget) {
 				sweep.failure = err
 			}
@@ -182,6 +187,7 @@ func (j Job) discover(ctx context.Context, sweep *discoverySweep) (Result, time.
 		}
 	}
 	r.Err = sweep.failure
+	r.completedPages = sweep.completedPages
 	if sweep.next == len(j.Pages) {
 		*sweep = discoverySweep{}
 	}
