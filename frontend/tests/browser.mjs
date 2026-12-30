@@ -156,11 +156,11 @@ try {
   execFileSync(binary, ['-report'], { env });
   sql(`INSERT INTO users (id) VALUES ('${legacy}');
        INSERT INTO user_preferences (user_id,languages) VALUES ('${legacy}','["Go"]');
+       INSERT INTO issues (github_id,title,repo,url,state,created_at) VALUES
+       (6,'Completed task','example/archive','https://github.com/example/archive/issues/1','closed',CURRENT_TIMESTAMP),
+       (7,'Missing project','example/removed','https://github.com/example/removed/issues/1','unavailable',CURRENT_TIMESTAMP);
        INSERT INTO issues (github_id,title,repo,language,description,repo_stars,tags,url,created_at)
        VALUES (1,'A friendly issue','example/demo','Go','Helpful **formatting** and ![image](https://example.org/image.png) [ok](https://example.org/docs) [no](http://example.org/)',20,'[]','https://github.com/example/demo/issues/1',CURRENT_TIMESTAMP);`);
-  sql(`INSERT INTO issues (github_id,title,repo,url,state,created_at) VALUES
-       (6,'Completed task','example/archive','https://github.com/example/archive/issues/1','closed',CURRENT_TIMESTAMP),
-       (7,'Missing project','example/removed','https://github.com/example/removed/issues/1','unavailable',CURRENT_TIMESTAMP)`);
   await startApi();
   server = await preview({ preview: { host: '127.0.0.1', port: 18088, strictPort: true,
     proxy: { '/api': { target: 'http://127.0.0.1:15010' } } } });
