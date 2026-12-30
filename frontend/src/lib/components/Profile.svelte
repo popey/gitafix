@@ -319,11 +319,6 @@
           rel="noopener noreferrer"
           class="account-card"
         >
-          <img
-            src="https://github.com/{$userPreferences.githubUsername}.png?size=80"
-            alt="{$userPreferences.githubUsername}'s avatar"
-            class="account-avatar"
-          />
           <div class="account-info">
             <span class="account-platform">GitHub</span>
             <span class="account-username">@{$userPreferences.githubUsername}</span>
@@ -781,13 +776,6 @@
   }
 
   .account-card:hover {
-    background: var(--bg-tertiary);
-  }
-
-  .account-avatar {
-    width: 40px;
-    height: 40px;
-    border-radius: 50%;
     background: var(--bg-tertiary);
   }
 

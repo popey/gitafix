@@ -42,7 +42,7 @@
   "onboarding": {
     "aboutYou": "Sobre ti",
     "selectLanguages": "Selecciona los idiomas que puedes leer para filtrarlos",
-    "connectAccounts": "Conectar cuentas (opcional)",
+    "connectAccounts": "Perfil de GitHub (opcional)",
     "whatEnjoy": "¿Qué te gusta hacer?",
     "selectContributions": "Selecciona qué tipos de contribuciones prefieres",
     "languagesKnow": "¿Lenguajes que conoces?",
@@ -53,9 +53,8 @@
     "otherLanguage": "Otro idioma...",
     "saveFailed": "No se han podido guardar tus preferencias. Inténtalo de nuevo.",
     "letsGo": "¡Allá vamos!",
-    "comingSoon": "Próximamente:",
-    "comingSoonPlatforms": "GitLab, Forgejo, Sourcehut",
     "github": {
+      "optional": "Puedes omitir la búsqueda de tu perfil de GitHub y explorar incidencias de todas las fuentes habilitadas.",
       "placeholder": "Usuario de GitHub",
       "lookUp": "Buscar",
       "foundLanguages": "Encontramos {count} lenguajes en tus repos",
@@ -101,7 +100,7 @@
     "headers": {
       "id": "ID",
       "language": "Lenguaje",
-      "repo": "Repo",
+      "repo": "Proyecto",
       "title": "Título",
       "created": "Creado",
       "link": "Enlace"
@@ -111,14 +110,13 @@
     "title": "Issues Guardados",
     "empty": "Aún no hay issues guardados",
     "emptyHint": "Desliza a la derecha en issues que te interesen",
-    "viewOnGitHub": "Ver en GitHub",
     "loading": "Cargando issues guardados...",
     "failedToLoad": "Error al cargar guardados",
     "groupBy": "Agrupar por:",
     "groupDate": "Fecha",
     "groupLanguage": "Lenguaje",
     "groupStatus": "Estado",
-    "groupRepo": "Repositorio",
+    "groupRepo": "Proyecto",
     "openIssues": "Issues Abiertos",
     "closedIssues": "Issues Cerrados",
     "closed": "Cerrado",
@@ -127,7 +125,7 @@
   },
   "detail": {
     "noDescription": "Sin descripción disponible",
-    "viewOnGitHub": "GitHub"
+    "viewOnSource": "Ver en {source}"
   },
   "profile": {
     "title": "Perfil",
@@ -243,7 +241,7 @@
     "dataGithub": "Solo si eliges añadirlo",
     "dataNote": "Restablecer la cuenta elimina tus datos del servidor. Pueden quedar datos en copias de seguridad y registros.",
     "credits": "Hecho con Svelte + Go.",
-    "creditsSource": "Issues vía API de GitHub."
+    "creditsSource": "Cada tarjeta indica de qué gestor público de incidencias procede."
   },
   "time": {
     "today": "hoy",

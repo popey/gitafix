@@ -42,7 +42,7 @@
   "onboarding": {
     "aboutYou": "당신에 대해",
     "selectLanguages": "읽을 수 있는 언어를 선택하세요 (나머지는 필터링됩니다)",
-    "connectAccounts": "계정 연결 (선택)",
+    "connectAccounts": "GitHub 프로필 (선택 사항)",
     "whatEnjoy": "어떤 작업을 좋아하시나요?",
     "selectContributions": "원하는 기여 유형을 모두 선택하세요",
     "languagesKnow": "사용하는 언어?",
@@ -53,9 +53,8 @@
     "otherLanguage": "다른 언어...",
     "saveFailed": "설정을 저장하지 못했습니다. 다시 시도해 주세요.",
     "letsGo": "가보자고!",
-    "comingSoon": "지원 예정:",
-    "comingSoonPlatforms": "GitLab, Forgejo, Sourcehut",
     "github": {
+      "optional": "GitHub 프로필 조회를 건너뛰어도 활성화된 모든 서비스의 이슈를 살펴볼 수 있습니다.",
       "placeholder": "GitHub 사용자명",
       "lookUp": "검색",
       "foundLanguages": "{count}개의 언어를 찾았습니다",
@@ -101,7 +100,7 @@
     "headers": {
       "id": "ID",
       "language": "언어",
-      "repo": "저장소",
+      "repo": "프로젝트",
       "title": "제목",
       "created": "생성일",
       "link": "링크"
@@ -111,14 +110,13 @@
     "title": "저장한 Issue",
     "empty": "저장한 Issue가 없습니다",
     "emptyHint": "관심 있는 Issue를 오른쪽 스와이프로 저장하세요",
-    "viewOnGitHub": "GitHub에서 보기",
     "loading": "로딩 중...",
     "failedToLoad": "로딩 실패",
     "groupBy": "그룹화:",
     "groupDate": "날짜",
     "groupLanguage": "언어",
     "groupStatus": "상태",
-    "groupRepo": "저장소",
+    "groupRepo": "프로젝트",
     "openIssues": "열린 Issue",
     "closedIssues": "닫힌 Issue",
     "closed": "닫힘",
@@ -127,7 +125,7 @@
   },
   "detail": {
     "noDescription": "설명이 없습니다",
-    "viewOnGitHub": "GitHub"
+    "viewOnSource": "{source}에서 보기"
   },
   "profile": {
     "title": "프로필",
@@ -243,7 +241,7 @@
     "dataGithub": "연결 시에만 사용",
     "dataNote": "초기화하면 서버에서 계정 데이터가 삭제됩니다. 백업과 로그에는 데이터가 남을 수 있습니다.",
     "credits": "Svelte + Go로 제작.",
-    "creditsSource": "GitHub 공개 API 연동."
+    "creditsSource": "각 카드에는 이슈가 등록된 공개 이슈 추적기가 표시됩니다."
   },
   "time": {
     "today": "오늘",

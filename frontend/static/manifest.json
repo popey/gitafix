@@ -1,5 +1,5 @@
 {
-  "name": "gitafix - Tinder for GitHub Issues",
+  "name": "gitafix - Find an open source issue",
   "short_name": "gitafix",
   "description": "Swipe through beginner-friendly open source issues and find your next contribution",
   "start_url": "/",

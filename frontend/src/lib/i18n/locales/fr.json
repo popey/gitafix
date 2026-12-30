@@ -42,7 +42,7 @@
   "onboarding": {
     "aboutYou": "À propos de vous",
     "selectLanguages": "Sélectionnez les langues que vous lisez pour filtrer les autres",
-    "connectAccounts": "Comptes (optionnel)",
+    "connectAccounts": "Profil GitHub (facultatif)",
     "whatEnjoy": "Qu'aimez-vous faire ?",
     "selectContributions": "Quels types de contributions recherchez-vous ?",
     "languagesKnow": "Langages maîtrisés ?",
@@ -53,9 +53,8 @@
     "otherLanguage": "Autre langage...",
     "saveFailed": "Impossible d’enregistrer vos préférences. Veuillez réessayer.",
     "letsGo": "C'est parti !",
-    "comingSoon": "Bientôt :",
-    "comingSoonPlatforms": "GitLab, Forgejo, Sourcehut",
     "github": {
+      "optional": "Vous pouvez ignorer la recherche de votre profil GitHub et parcourir les tickets de toutes les sources activées.",
       "placeholder": "Nom d'utilisateur GitHub",
       "lookUp": "Rechercher",
       "foundLanguages": "{count} langages trouvés dans vos dépôts",
@@ -101,7 +100,7 @@
     "headers": {
       "id": "ID",
       "language": "Langage",
-      "repo": "Dépôt",
+      "repo": "Projet",
       "title": "Titre",
       "created": "Créé",
       "link": "Lien"
@@ -111,14 +110,13 @@
     "title": "Issues Sauvegardées",
     "empty": "Aucune issue sauvegardée",
     "emptyHint": "Swipez à droite sur les issues qui vous intéressent",
-    "viewOnGitHub": "Voir sur GitHub",
     "loading": "Chargement des sauvegardes...",
     "failedToLoad": "Échec du chargement",
     "groupBy": "Grouper par :",
     "groupDate": "Date",
     "groupLanguage": "Langage",
     "groupStatus": "Statut",
-    "groupRepo": "Dépôt",
+    "groupRepo": "Projet",
     "openIssues": "Issues Ouvertes",
     "closedIssues": "Issues Fermées",
     "closed": "Fermée",
@@ -127,7 +125,7 @@
   },
   "detail": {
     "noDescription": "Aucune description",
-    "viewOnGitHub": "GitHub"
+    "viewOnSource": "Voir sur {source}"
   },
   "profile": {
     "title": "Profil",
@@ -243,7 +241,7 @@
     "dataGithub": "Seulement si vous l'ajoutez",
     "dataNote": "La réinitialisation supprime les données du compte sur le serveur. Des données peuvent subsister dans les sauvegardes et les journaux.",
     "credits": "Svelte + Go.",
-    "creditsSource": "Issues via l'API GitHub."
+    "creditsSource": "Chaque carte indique la plateforme publique de suivi des tickets dont elle provient."
   },
   "time": {
     "today": "aujourd'hui",

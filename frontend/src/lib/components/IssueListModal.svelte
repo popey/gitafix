@@ -1,4 +1,8 @@
 <script>
+  import { openDialog } from '../dialog.js';
+  import { projectInfo } from '../project.js';
+  import ProjectName from './ProjectName.svelte';
+  import IssueLink from './IssueLink.svelte';
   import { createEventDispatcher } from 'svelte';
   import { t } from '../i18n/index.js';
 
@@ -19,11 +23,6 @@
     return new Date(dateStr).toLocaleDateString();
   }
 
-  function truncate(str, len = 50) {
-    if (!str) return '';
-    return str.length > len ? str.slice(0, len) + '...' : str;
-  }
-
   function handleKeydown(event) {
     if (event.key === 'Escape' && isOpen) {
       close();
@@ -34,7 +33,7 @@
 <svelte:window on:keydown={handleKeydown} />
 
 {#if isOpen}
-  <div class="modal-container">
+  <dialog use:openDialog class="modal-container" aria-label="{title}">
     <div class="modal-header">
       <h3>{title} ({issues.length})</h3>
       <button class="close-btn" on:click={close}>{$t('common.close')}</button>
@@ -58,13 +57,14 @@
           </thead>
           <tbody>
             {#each issues as issue}
+              {@const project = projectInfo(issue)}
               <tr>
                 <td>{issue.id}</td>
                 <td>{issue.language || '-'}</td>
-                <td>{issue.repo}</td>
-                <td>{truncate(issue.title, 40)}</td>
+                <td><ProjectName {project} /></td>
+                <td>{issue.title}</td>
                 <td>{formatDate(issue.created_at)}</td>
-                <td><a href={issue.url} target="_blank" rel="noopener">{$t('common.open')}</a></td>
+                <td><IssueLink {project} title={issue.title} /></td>
               </tr>
             {/each}
           </tbody>
@@ -78,13 +78,21 @@
         {/if}
       {/if}
     </div>
-  </div>
+  </dialog>
 {/if}
 
 <style>
   .pagination { display: flex; justify-content: space-between; align-items: center; padding: 1rem; }
   .pagination button:disabled { opacity: 0.45; }
   .modal-container {
+    width: 100%;
+    height: 100%;
+    max-width: none;
+    max-height: none;
+    margin: 0;
+    padding: 0;
+    color: inherit;
+    border: 0;
     position: fixed;
     inset: 0;
     z-index: 100;
@@ -131,6 +139,8 @@
   }
 
   .issues-table {
+    overflow-wrap: anywhere;
+    table-layout: fixed;
     width: 100%;
     border-collapse: collapse;
     font-size: 13px;
@@ -153,7 +163,43 @@
     top: 0;
   }
 
-  .issues-table a {
+  .issues-table :global(.issue-link) {
     color: var(--color-link);
+  }
+
+  @media (min-width: 700px) {
+    th:first-child { width: 10%; }
+    th:nth-child(3), th:nth-child(4) { width: 25%; }
+  }
+
+  @media (max-width: 699px) {
+    thead {
+      position: absolute;
+      clip-path: inset(50%);
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+    }
+
+    .issues-table tbody tr {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      border-bottom: 1px solid var(--border-color);
+      padding: 8px 0;
+    }
+
+    .issues-table td {
+      min-width: 0;
+      border: 0;
+      padding: 4px 8px;
+    }
+
+    td:nth-child(3), td:nth-child(4), td:last-child {
+      grid-column: 1 / -1;
+    }
+
+    td:nth-child(5) {
+      grid-area: 1 / 3;
+    }
   }
 </style>

@@ -27,26 +27,49 @@ async function selectLanguage(page, language) {
   await next.click();
 }
 
+async function checkProjectLink(page, source, url) {
+  const link = page.locator('.modal .issue-link');
+  assert.equal(await link.innerText(), `View on ${source}`);
+  assert.equal(await link.getAttribute('href'), url);
+  assert.equal(await link.getAttribute('rel'), 'noopener noreferrer');
+  assert.ok(await page.locator('.modal').evaluate(el => el.scrollWidth <= el.clientWidth));
+  await page.locator('.modal .skip').press('Tab');
+  assert.ok(await link.evaluate(el => el === document.activeElement));
+}
+
 async function checkSourceActions(page) {
+  const path = 'ubuntu/+source/' + 'long-package-name-'.repeat(6) + 'demo';
+  const url = `https://bugs.launchpad.net/${path}/+bug/1`;
+  const description = '**Plain** <img src="https://example.org/unsafe">';
   await page.locator('.card-stack .empty').waitFor();
   sql(`INSERT INTO issues (platform,host,external_id,project_id,namespace_id,namespace,repo,
         title,language,description,repo_stars,tags,url,created_at) VALUES
     ('gitlab','gitlab.com','1','47','6','org/sub','org/sub/api','Nested project','Go',
      'This issue can be blocked by namespace',20,'["beginner"]','https://gitlab.com/org/sub/api/-/issues/1',CURRENT_TIMESTAMP),
-    ('tracker','tracker.test','1','47','','','org/sub/api','Independent tracker','Go',
-     'A tracker without an owner',20,'[]','https://tracker.test/1',CURRENT_TIMESTAMP);`);
+    ('launchpad','launchpad.net','1','47','','','${path}','Independent tracker','Go',
+     '${description}',NULL,'[]','${url}',CURRENT_TIMESTAMP);`);
   sql("UPDATE issues SET project_url='https://gitlab.com/org/sub/api' WHERE platform='gitlab'");
   await page.locator('.card-stack .empty button').click();
   await page.locator('.card').filter({ hasText: 'Nested project' }).waitFor();
   await page.keyboard.press('ArrowUp');
   assert.equal(await page.locator('.modal .org-name').innerText(), 'org/sub');
   assert.equal(await page.locator('.modal .source-host').innerText(), 'gitlab.com');
+  await checkProjectLink(page, 'GitLab', 'https://gitlab.com/org/sub/api/-/issues/1');
   await page.locator('.header-actions > .header-action-btn').click();
   await page.locator('.header-actions > .active').waitFor();
   await page.locator('.menu-container > button').click();
   await page.locator('.menu-dropdown .danger').nth(1).click();
-  await page.locator('.card').filter({ hasText: 'Independent tracker' }).waitFor();
-  await page.keyboard.press('ArrowUp');
+  const card = page.locator('.card').filter({ hasText: 'Independent tracker' });
+  await card.waitFor();
+  assert.ok((await card.getAttribute('aria-label')).includes(path));
+  assert.equal(await card.locator('.description').innerText(), description);
+  assert.equal(await card.locator('.stats-inline, .org-name, img, strong').count(), 0);
+  assert.ok(await card.evaluate(el => el.scrollWidth <= el.clientWidth));
+  await card.press('Enter');
+  await checkProjectLink(page, 'Launchpad', url);
+  assert.ok((await page.locator('.modal .issue-link').getAttribute('aria-label')).includes(path));
+  assert.equal(await page.locator('.modal .description').innerText(), description);
+  assert.equal(await page.locator('.modal .stats-inline, .modal img, .modal strong').count(), 0);
   await page.locator('.menu-container > button').click();
   await page.locator('.menu-dropdown').waitFor();
   assert.equal(await page.locator('.header-actions > .active').count(), 0);
@@ -89,7 +112,7 @@ try {
   sql(`INSERT INTO users (id) VALUES ('${legacy}');
        INSERT INTO user_preferences (user_id,languages) VALUES ('${legacy}','["Go"]');
        INSERT INTO issues (github_id,title,repo,language,description,repo_stars,tags,url,created_at)
-       VALUES (1,'A friendly issue','example/demo','Go','Helpful **formatting** and ![image](https://example.org/image.png)',20,'[]','https://github.com/example/demo/issues/1',CURRENT_TIMESTAMP);`);
+       VALUES (1,'A friendly issue','example/demo','Go','Helpful **formatting** and ![image](https://example.org/image.png) [ok](https://example.org/docs) [no](http://example.org/)',20,'[]','https://github.com/example/demo/issues/1',CURRENT_TIMESTAMP);`);
   await startApi();
   server = await preview({ preview: { host: '127.0.0.1', port: 18088, strictPort: true,
     proxy: { '/api': { target: 'http://127.0.0.1:15010' } } } });
@@ -122,7 +145,16 @@ try {
         await page.locator('.btn-next').click();
       }
       await page.locator('.card strong').filter({ hasText: 'formatting' }).first().waitFor();
-      assert.equal(await page.locator('.card img[src*="example.org"]').count(), 0);
+      await page.locator('.card').press('Space');
+      await checkProjectLink(page, 'GitHub', 'https://github.com/example/demo/issues/1');
+      for (const view of ['.card', '.modal']) {
+        const body = page.locator(view + ' .description');
+        assert.equal(await body.locator('strong').innerText(), 'formatting');
+        assert.equal(await body.locator('img, iframe').count(), 0);
+        assert.equal(await body.locator('a[href]').getAttribute('href'), 'https://example.org/docs');
+      }
+      await page.keyboard.press('Escape');
+      await page.locator('.card:focus').waitFor();
       assert.equal(await page.evaluate(() => localStorage.getItem('gitafix_device_id')), null);
       const cookie = (await context.cookies()).find(c => c.name === '__Host-gitafix');
       assert.ok(cookie?.secure && cookie.httpOnly && cookie.sameSite === 'Strict');
@@ -164,6 +196,12 @@ try {
       await page.locator('nav [aria-label="Saved issues"]').click();
       await page.getByText('A friendly issue').first().waitFor();
       await page.locator('nav [aria-label="Profile"]').click();
+      await page.locator('.stat-clickable').filter({ hasText: 'Total in backend database' }).click();
+      const row = page.locator('.issues-table tr').filter({ hasText: 'Independent tracker' });
+      assert.equal(await row.locator('.source-host').innerText(), 'launchpad.net');
+      assert.equal(await row.locator('.issue-link').innerText(), 'View on Launchpad');
+      assert.ok(await page.locator('.modal-container .modal-scroll').evaluate(el => el.scrollWidth <= el.clientWidth));
+      await page.keyboard.press('Escape');
       await checkSiteStats(page);
       await page.locator('.tabs .tab').last().click();
       for (const name of ['org/sub/api', 'org/sub']) {
@@ -171,7 +209,7 @@ try {
         await item.locator('button').click();
         await item.waitFor({ state: 'detached' });
       }
-      sql("DELETE FROM issues WHERE platform IN ('gitlab','tracker')");
+      sql("DELETE FROM issues WHERE platform IN ('gitlab','launchpad')");
       await page.locator('.delete-btn').click();
       await page.locator('.confirm-delete-btn').click();
       await page.locator('.btn-next').waitFor();

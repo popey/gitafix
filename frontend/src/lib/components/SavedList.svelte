@@ -1,4 +1,6 @@
 <script>
+  import { projectInfo } from '../project.js';
+  import ProjectName from './ProjectName.svelte';
   import ProjectMetrics from './ProjectMetrics.svelte';
   import { onMount } from 'svelte';
   import { savedIssues, savedLoading, savedError, fetchSavedIssues, removeSavedIssue } from '../stores/saved.js';
@@ -45,15 +47,6 @@
     return colors[lang] || '#6b7280';
   }
 
-  // Extract org and repo from "org/repo" format
-  function parseRepo(repoName) {
-    const parts = (repoName || '').split('/');
-    return {
-      org: parts[0] || '',
-      repo: parts[1] || repoName
-    };
-  }
-
   // Group issues based on sort mode
   function groupIssues(issues, mode, translate) {
     if (mode === 'date') {
@@ -61,42 +54,29 @@
     }
 
     const unknownLabel = translate('savedList.unknown');
-    const groups = {};
+    const groups = new Map();
     for (const saved of issues) {
-      let key;
+      const { issue } = saved;
+      let key, label;
       if (mode === 'language') {
-        key = saved.issue.language || unknownLabel;
+        key = label = issue.language || unknownLabel;
       } else if (mode === 'status') {
-        key = saved.issue.state === 'closed' ? 'closed' : 'open';
-      } else if (mode === 'repo') {
-        key = saved.issue.repo || unknownLabel;
+        key = issue.state === 'closed' ? 'closed' : 'open';
+        label = translate(key === 'open' ? 'savedList.openIssues' : 'savedList.closedIssues');
+      } else {
+        ({ key, label } = projectInfo(issue));
       }
 
-      if (!groups[key]) {
-        groups[key] = [];
-      }
-      groups[key].push(saved);
+      if (!groups.has(key)) groups.set(key, { key, label, items: [] });
+      groups.get(key).items.push(saved);
     }
 
-    // Sort groups
-    let sortedKeys = Object.keys(groups);
-    if (mode === 'status') {
-      // Open first, then closed
-      sortedKeys = ['open', 'closed'].filter(k => groups[k]);
-    } else {
-      sortedKeys.sort((a, b) => {
-        // Unknown at the end
-        if (a === unknownLabel) return 1;
-        if (b === unknownLabel) return -1;
-        return a.localeCompare(b);
-      });
-    }
-
-    return sortedKeys.map(key => ({
-      key,
-      label: mode === 'status' ? (key === 'open' ? translate('savedList.openIssues') : translate('savedList.closedIssues')) : key,
-      items: groups[key]
-    }));
+    return [...groups.values()].sort((a, b) => {
+      if (mode === 'status') return a.key === 'open' ? -1 : 1;
+      if (a.label === unknownLabel) return 1;
+      if (b.label === unknownLabel) return -1;
+      return a.label.localeCompare(b.label);
+    });
   }
 
   $: groupedIssues = groupIssues($savedIssues, sortBy, $t);
@@ -144,16 +124,12 @@
           </div>
         {/if}
         {#each group.items as saved (saved.id)}
-          {@const repoParts = parseRepo(saved.issue.repo)}
+          {@const project = projectInfo(saved.issue)}
           <div class="saved-item" class:closed={saved.issue.state === 'closed'}>
-            <button class="item-content" on:click={() => handleItemClick(saved)}>
+            <button class="item-content" aria-label="{project.label} · {saved.issue.title}" on:click={() => handleItemClick(saved)}>
               <!-- Header: repo + stats -->
               <div class="item-header">
-                <div class="repo-info">
-                  <span class="org-name">{repoParts.org}</span>
-                  <span class="repo-separator">/</span>
-                  <span class="repo-name">{repoParts.repo}</span>
-                </div>
+                <ProjectName {project} />
                 <ProjectMetrics issue={saved.issue} size="saved" />
               </div>
 
@@ -220,6 +196,7 @@
   }
 
   .sort-control {
+    flex-wrap: wrap;
     display: flex;
     align-items: center;
     gap: 8px;
@@ -289,7 +266,7 @@
     font-size: 15px;
     font-weight: 600;
     color: var(--text-secondary);
-    text-transform: capitalize;
+    overflow-wrap: anywhere;
   }
 
   .group-count {
@@ -318,6 +295,8 @@
   }
 
   .item-content {
+    min-width: 0;
+    overflow-wrap: anywhere;
     flex: 1;
     padding: 16px;
     cursor: pointer;
@@ -332,34 +311,12 @@
   }
 
   .item-header {
+    font-size: 14px;
     display: flex;
     justify-content: space-between;
     align-items: center;
     flex-wrap: wrap;
     gap: 8px;
-  }
-
-  .repo-info {
-    display: flex;
-    align-items: baseline;
-    gap: 2px;
-  }
-
-  .org-name {
-    color: var(--text-secondary);
-    font-size: 14px;
-    font-weight: 500;
-  }
-
-  .repo-separator {
-    color: var(--text-muted);
-    font-size: 14px;
-  }
-
-  .repo-name {
-    color: var(--text-primary);
-    font-size: 14px;
-    font-weight: 600;
   }
 
   .item-title {
