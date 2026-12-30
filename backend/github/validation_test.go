@@ -33,7 +33,7 @@ func TestRevalidate(t *testing.T) {
 		{"quota", 429, 0, "", "open", "open", true},
 		{"repo check inconclusive", 404, 503, "", "open", "open", true},
 		{"incomplete", 200, 0, "{}", "open", "open", true},
-		{"closed", 200, 0, `{"id":1,"title":"test","state":"closed","html_url":"https://github.com/example/demo/issues/12","closed_at":"2026-01-01T00:00:00Z"}`, "closed", "open", false},
+		{"closed", 200, 200, `{"id":1,"title":"test","state":"closed","html_url":"https://github.com/example/demo/issues/12","closed_at":"2026-01-01T00:00:00Z"}`, "closed", "open", false},
 		{"reused path", 200, 0, `{"id":123,"state":"open","html_url":"https://github.com/example/demo/issues/12"}`, "unavailable", "open", false},
 		{"redirect", 301, 0, `{"id":1,"title":"test","state":"open","html_url":"https://github.com/example/moved/issues/65"}`, "open", "open", false},
 	} {
@@ -68,18 +68,20 @@ func TestRevalidate(t *testing.T) {
 				case "/repos/example/moved/issues/65":
 					status = 200
 				case "/repos/example/moved":
-					status, body = 200, `{"visibility":"public"}`
+					status, body = 200, `{"visibility":"public","id":10,"owner":{"id":8}}`
 				case "/repos/example/demo":
 					status = test.repoStatus
 					if status == 200 {
-						body = `{"visibility":"public"}`
+						body = `{"visibility":"public","id":9,"owner":{"id":8}}`
 					}
 				default:
 					return nil, fmt.Errorf("unexpected request")
 				}
 				return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body)), Header: header}, nil
 			})}
-			changed, err := revalidate(context.Background(), client, "", cachedIssue{1, 1, "example/demo", url, nil})
+			changed, err := revalidate(context.Background(), client, "", cachedIssue{
+				id: 1, githubID: 1, repo: "example/demo", url: url, projectID: "path:example/demo", lookupKey: "12",
+			})
 			if (err != nil) != test.fail || changed == test.fail {
 				t.Fatalf("changed %t, err %v", changed, err)
 			}

@@ -639,13 +639,13 @@ func TestZeroStarRepoFiltering(t *testing.T) {
 	if len(response.Issues) != 2 {
 		t.Errorf("Expected 2 issues (1-star and 100-star), got %d", len(response.Issues))
 		for _, issue := range response.Issues {
-			t.Logf("  - %s (stars: %d)", issue.Title, issue.RepoStars)
+			t.Logf("  - %s", issue.Title)
 		}
 	}
 
 	// Verify zero-star issue is not included
 	for _, issue := range response.Issues {
-		if issue.RepoStars == 0 {
+		if issue.RepoStars == nil || *issue.RepoStars == 0 {
 			t.Errorf("Zero-star issue should have been filtered out: %s", issue.Title)
 		}
 	}

@@ -20,10 +20,39 @@ import (
 
 var issuePath = regexp.MustCompile(`^https://github\.com/([A-Za-z0-9-]+/[A-Za-z0-9_.-]+)/issues/([1-9][0-9]*)$`)
 
+const cachedColumns = `id,github_id,repo,url,project_id,lookup_key`
+
 type cachedIssue struct {
-	id, githubID int64
-	repo, url    string
-	card         *models.Issue // Only set when checking a card about to be shown.
+	id, githubID                    int64
+	repo, url, projectID, lookupKey string
+	card                            *models.Issue // Only set when checking a card about to be shown.
+}
+
+func (i *cachedIssue) dest() []any {
+	return []any{&i.id, &i.githubID, &i.repo, &i.url, &i.projectID, &i.lookupKey}
+}
+
+// Match the snapshot that was checked before going out to the network.
+// A search or another validation may have moved this row in the meantime.
+const checkedIssue = githubSource + ` AND id=? AND external_id=? AND project_id=?
+    AND repo=? AND lookup_key=? AND url=? AND state='open'`
+
+func (i cachedIssue) args(values ...any) []any {
+	return append(values, i.id, strconv.FormatInt(i.githubID, 10), i.projectID, i.repo, i.lookupKey, i.url)
+}
+
+func (i cachedIssue) unavailable(ctx context.Context, wholeProject bool) (bool, error) {
+	const update = `UPDATE issues SET state='unavailable',last_checked_at=CURRENT_TIMESTAMP WHERE `
+	if wholeProject {
+		// Limit this to the verified project at the checked path. Another
+		// row might already point to the project's new location.
+		_, err := database.DB.ExecContext(ctx, update+githubSource+`
+            AND state='open' AND repo=? COLLATE NOCASE
+            AND project_id=(SELECT project_id FROM issues WHERE `+checkedIssue+`)`, i.args(i.repo)...)
+		return true, err
+	}
+	_, err := database.DB.ExecContext(ctx, update+checkedIssue, i.args()...)
+	return true, err
 }
 
 // A 403 can describe a single blocked repository even with ample quota.
@@ -107,7 +136,7 @@ func fetchStatus(ctx context.Context, client *http.Client, token, path string, r
 // renamed, or a single issue transferred. Only trust the original GitHub ID.
 func revalidate(ctx context.Context, client *http.Client, token string, item cachedIssue) (bool, error) {
 	parts := issuePath.FindStringSubmatch(item.url)
-	if parts == nil || parts[1] != item.repo {
+	if parts == nil || parts[1] != item.repo || parts[2] != item.lookupKey {
 		return false, fmt.Errorf("invalid cached issue location")
 	}
 	var issue struct {
@@ -118,7 +147,7 @@ func revalidate(ctx context.Context, client *http.Client, token string, item cac
 		Body     string     `json:"body"`
 		ClosedAt *time.Time `json:"closed_at"`
 	}
-	missing, err := fetchStatus(ctx, client, token, item.repo+"/issues/"+parts[2], &issue)
+	missing, err := fetchStatus(ctx, client, token, item.repo+"/issues/"+item.lookupKey, &issue)
 	if err != nil {
 		return false, err
 	}
@@ -130,54 +159,87 @@ func revalidate(ctx context.Context, client *http.Client, token string, item cac
 			return false, err
 		}
 		if gone || repo.Visibility == "private" || repo.Visibility == "internal" {
-			_, err = database.DB.ExecContext(ctx, `UPDATE issues SET state='unavailable',last_checked_at=CURRENT_TIMESTAMP
-    WHERE repo=? COLLATE NOCASE AND state='open'`, item.repo)
-			return true, err
+			return item.unavailable(ctx, true)
+		}
+		if repo.Visibility != "public" {
+			return false, fmt.Errorf("incomplete GitHub repository response")
 		}
 	}
 	// A reused owner/repo and issue number may identify an unrelated issue.
 	if missing || (issue.ID != 0 && issue.ID != item.githubID) {
-		_, err = database.DB.ExecContext(ctx, `UPDATE issues SET state='unavailable',last_checked_at=CURRENT_TIMESTAMP
-   WHERE id=? AND url=? AND state='open'`, item.id, item.url)
-		return true, err
+		return item.unavailable(ctx, false)
 	}
 	canonical := issuePath.FindStringSubmatch(issue.URL)
-	if canonical == nil || issue.ID == 0 || (issue.State != "open" && issue.State != "closed") {
+	if canonical == nil || issue.ID == 0 || issue.Title == "" || (issue.State != "open" && issue.State != "closed") {
 		return false, fmt.Errorf("incomplete GitHub issue response")
 	}
-	if canonical[1] != item.repo {
-		var target RepoInfo
+	var p project
+	var target RepoInfo
+	if canonical[1] != item.repo || strings.HasPrefix(item.projectID, "path:") {
 		gone, err := fetchStatus(ctx, client, token, canonical[1], &target)
 		if err != nil {
 			return false, err
 		}
-		if gone || target.Visibility != "public" {
-			_, err = database.DB.ExecContext(ctx, "UPDATE issues SET state='unavailable',last_checked_at=CURRENT_TIMESTAMP WHERE id=? AND url=? AND state='open'", item.id, item.url)
-			return true, err
+		if gone || target.Visibility == "private" || target.Visibility == "internal" {
+			return item.unavailable(ctx, false)
+		}
+		var ok bool
+		p, ok = target.project(canonical[1])
+		if target.Visibility != "public" || !ok {
+			return false, fmt.Errorf("incomplete GitHub repository response")
 		}
 	}
-	if issue.Title == "" {
-		return false, fmt.Errorf("missing GitHub issue title")
-	}
 	human, confidence := detectHumanLanguage(issue.Title, issue.Body)
+	tx, err := database.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	// A transfer keeps the issue ID but changes the repository that
+	// supplies language and ranking metadata. Set the new fallback before
+	// inferring the task language. A legacy path can also be a rename,
+	// so retain its known contributor count until a transfer is confirmed.
+	if p.id != "" && p.id != item.projectID && (canonical[1] != item.repo || !strings.HasPrefix(item.projectID, "path:")) {
+		_, err := tx.ExecContext(ctx, `UPDATE issues SET
+            repo_language=COALESCE(NULLIF(?,''),CASE WHEN project_id='path:'||lower(repo) THEN COALESCE(repo_language,language) END,''),
+            repo_stars=?,repo_forks=?,repo_description=?,
+            repo_contributors=CASE WHEN project_id='path:'||lower(repo) THEN repo_contributors END WHERE `+checkedIssue,
+			item.args(strings.TrimSpace(target.Language), target.StargazersCount, target.ForksCount, target.Description)...)
+		if err != nil {
+			return false, err
+		}
+	}
 	var language string
-	err = database.DB.QueryRowContext(ctx, `UPDATE issues SET state=?,closed_at=?,repo=?,url=?,last_checked_at=CURRENT_TIMESTAMP,
-  `+refreshContent+` WHERE id=? AND url=? AND state='open' RETURNING language`,
-		issue.State, issue.ClosedAt, canonical[1], issue.URL,
-		issue.Title, issue.Body, human, confidence, issueLanguage(issue.Body), item.id, item.url).Scan(&language)
+	err = tx.QueryRowContext(ctx, `UPDATE issues SET state=?,closed_at=?,repo=?,url=?,lookup_key=?,
+        project_id=COALESCE(NULLIF(?,''),project_id),namespace_id=COALESCE(NULLIF(?,''),namespace_id),
+        namespace=COALESCE(NULLIF(?,''),namespace),project_url=COALESCE(NULLIF(?,''),project_url),
+        last_checked_at=CURRENT_TIMESTAMP,`+refreshContent+` WHERE `+checkedIssue+` RETURNING language`,
+		item.args(issue.State, issue.ClosedAt, canonical[1], issue.URL, canonical[2],
+			p.id, p.namespaceID, p.namespace, p.url, issue.Title, issue.Body, human, confidence, issueLanguage(issue.Body))...).Scan(&language)
 	if err == sql.ErrNoRows {
 		// A concurrent refresh moved or closed this card.
 		return true, nil
 	}
+	if err != nil {
+		return false, err
+	}
+	if p.id != "" {
+		if err := promoteProject(ctx, tx, canonical[1], p.id, p.namespaceID); err != nil {
+			return false, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
 	card := item.card
 	edited := card != nil && (card.Language != language || card.Title != issue.Title || card.Description != issue.Body)
-	return issue.State != "open" || issue.URL != item.url || edited, err
+	return issue.State != "open" || issue.URL != item.url || (p.id != "" && p.id != item.projectID) || edited, nil
 }
 
 // RecheckURL allows operators to investigate an exact cached link immediately.
 func RecheckURL(url string) error {
 	var i cachedIssue
-	err := database.DB.QueryRow("SELECT id,github_id,repo,url FROM issues WHERE url=? AND state='open'", url).Scan(&i.id, &i.githubID, &i.repo, &i.url)
+	err := database.DB.QueryRow("SELECT "+cachedColumns+" FROM issues WHERE "+githubSource+" AND url=? AND state='open'", url).Scan(i.dest()...)
 	if err != nil {
 		return err
 	}
@@ -192,6 +254,15 @@ var feedChecks struct {
 	token string
 	reset time.Time
 	used  int
+}
+
+// Only a matching provisional path may become a native GitHub ID in place.
+func unchangedOrPromoted(previous, current, name string) bool {
+	if previous == current {
+		return true
+	}
+	id, err := strconv.ParseInt(current, 10, 64)
+	return name != "" && previous == "path:"+strings.ToLower(name) && err == nil && id > 0
 }
 
 func RefreshStale(ctx context.Context, batch []models.Issue, stale map[int64]bool) bool {
@@ -210,14 +281,36 @@ func RefreshStale(ctx context.Context, batch []models.Issue, stale map[int64]boo
 	defer cancel()
 	changed := false
 	for _, i := range batch {
-		if !stale[i.ID] {
+		if i.Platform != "github" || i.Host != "github.com" || i.GitHubID == nil || !stale[i.ID] {
 			continue
 		}
 		if ctx.Err() != nil || feedChecks.used >= 16 || lowBudget(lastCoreRateLimit.Load()) {
 			break
 		}
+		// An earlier check can promote every issue in this repository.
+		// Use the resolved IDs only while the card still identifies the same
+		// open issue at the original location.
+		var projectID, namespaceID, namespace string
+		err := database.DB.QueryRowContext(ctx, "SELECT project_id,namespace_id,namespace FROM issues WHERE "+githubSource+`
+            AND id=? AND github_id=? AND repo=? AND lookup_key=? AND url=? AND state='open'`,
+			i.ID, *i.GitHubID, i.Repo, i.LookupKey, i.URL).Scan(&projectID, &namespaceID, &namespace)
+		if err == sql.ErrNoRows {
+			changed = true
+			continue
+		}
+		if err != nil {
+			break
+		}
+		if projectID != i.ProjectID || namespaceID != i.NamespaceID {
+			changed = true
+			if !unchangedOrPromoted(i.ProjectID, projectID, i.Repo) || !unchangedOrPromoted(i.NamespaceID, namespaceID, namespace) {
+				continue
+			}
+		}
 		feedChecks.used++
-		refresh, err := revalidate(ctx, http.DefaultClient, feedChecks.token, cachedIssue{i.ID, i.GitHubID, i.Repo, i.URL, &i})
+		refresh, err := revalidate(ctx, http.DefaultClient, feedChecks.token, cachedIssue{
+			id: i.ID, githubID: *i.GitHubID, repo: i.Repo, url: i.URL, projectID: projectID, lookupKey: i.LookupKey, card: &i,
+		})
 		if err != nil {
 			if err == ErrRateLimited {
 				feedChecks.used = 16

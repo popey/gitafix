@@ -1,9 +1,11 @@
 package github
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"net/url"
@@ -145,6 +147,10 @@ type Label struct {
 }
 
 type RepoInfo struct {
+	ID    int64 `json:"id"`
+	Owner struct {
+		ID int64 `json:"id"`
+	} `json:"owner"`
 	Visibility      string `json:"visibility"`
 	FullName        string `json:"full_name"`
 	Language        string `json:"language"`
@@ -153,7 +159,7 @@ type RepoInfo struct {
 	Description     string `json:"description"`
 	Fork            bool   `json:"fork"`
 	Archived        bool   `json:"archived"`
-	Contributors    int    // Fetched separately
+	Contributors    *int   `json:"-"` // Fetched separately
 }
 
 // FetchAndStoreIssues searches GitHub for beginner-friendly issues across all languages
@@ -211,8 +217,8 @@ func fetchIssuesForLanguages(ctx context.Context, client *http.Client, token str
 	}
 
 	var count int
-	database.DB.QueryRow("SELECT COUNT(*) FROM issues").Scan(&count)
-	log.Printf("Stored %d new issues. Database now contains %d total issues", totalStored, count)
+	database.DB.QueryRow("SELECT COUNT(*) FROM issues WHERE " + githubSource).Scan(&count)
+	log.Printf("Stored %d new issues. Database now contains %d GitHub issues", totalStored, count)
 
 	// Log rate limit status after bulk fetch
 	LogRateLimits("Issue Fetch")
@@ -281,28 +287,25 @@ func storeSearchResults(ctx context.Context, client *http.Client, token string, 
 		if ctx.Err() != nil || lowBudget(lastCoreRateLimit.Load()) {
 			break
 		}
-		// An open search hit refreshes existing entries without two more API calls.
 		location := issuePath.FindStringSubmatch(issue.HTMLURL)
-		if location == nil || location[1] != extractRepoName(issue.RepositoryURL) {
+		if issue.ID <= 0 || location == nil || location[1] != extractRepoName(issue.RepositoryURL) {
 			continue
 		}
+		repo, number := location[1], location[2]
 		taskLanguage := issueLanguage(issue.Body)
 		detectedLang, langConfidence := detectHumanLanguage(issue.Title, issue.Body)
+		// Repeated hits at a known location need no extra API calls. A new
+		// path or a legacy key needs verification through the repository API.
 		result, err := database.DB.ExecContext(ctx, `UPDATE issues SET last_checked_at=CURRENT_TIMESTAMP,
-        `+refreshContent+`,
-        repo=?,url=?,state='open',closed_at=NULL WHERE github_id=?`,
-			issue.Title, issue.Body, detectedLang, langConfidence, taskLanguage, location[1], issue.HTMLURL, issue.ID)
+            `+refreshContent+`,url=?,lookup_key=?,state='open',closed_at=NULL
+            WHERE `+githubSource+` AND external_id=? AND repo=? AND project_id NOT LIKE 'path:%'`,
+			issue.Title, issue.Body, detectedLang, langConfidence, taskLanguage, issue.HTMLURL,
+			number, strconv.FormatInt(issue.ID, 10), repo)
 		if err != nil {
-			log.Printf("Could not refresh issue timestamp: %v", err)
+			log.Printf("Could not refresh issue: %v", err)
 			continue
 		}
 		if n, _ := result.RowsAffected(); n > 0 {
-			continue
-		}
-		// Extract repo name from repository_url
-		// Format: https://api.github.com/repos/owner/repo
-		repo := extractRepoName(issue.RepositoryURL)
-		if repo == "" {
 			continue
 		}
 
@@ -323,39 +326,22 @@ func storeSearchResults(ctx context.Context, client *http.Client, token string, 
 			continue
 		}
 
+		project, ok := repoInfo.project(repo)
+		if !ok {
+			continue
+		}
+
 		// Only spend a second core request on an eligible repository.
 		if ctx.Err() == nil && !lowBudget(lastCoreRateLimit.Load()) {
 			repoInfo.Contributors = fetchContributorCount(ctx, client, token, repo)
 		}
 
-		repoLanguage := repoInfo.Language
-		if repoLanguage == "" {
-			repoLanguage = fallbackLang
-		}
-		if taskLanguage == "" {
-			taskLanguage = repoLanguage
-		}
-
-		// Build tags from labels
-		tags := make([]string, len(issue.Labels))
-		for i, label := range issue.Labels {
-			tags[i] = label.Name
-		}
-		tagsJSON, _ := json.Marshal(tags)
-
-		// Store issue with metadata including detected human language, contributor count, and forks
-		result, err = database.DB.ExecContext(ctx, `
-			INSERT OR IGNORE INTO issues (github_id, title, description, repo, repo_language, language, tags, url, created_at, comment_count, repo_stars, repo_description, detected_language, language_confidence, repo_contributors, repo_forks)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		`, issue.ID, issue.Title, issue.Body, repo, repoLanguage, taskLanguage, string(tagsJSON), issue.HTMLURL, issue.CreatedAt, issue.Comments, repoInfo.StargazersCount, repoInfo.Description, detectedLang, langConfidence, repoInfo.Contributors, repoInfo.ForksCount)
-
+		added, err := storeIssue(ctx, issue, repoInfo, project, repo, number, taskLanguage, fallbackLang, detectedLang, langConfidence)
 		if err != nil {
-			log.Printf("Error inserting issue %d: %v", issue.ID, err)
+			log.Printf("Error storing issue %d: %v", issue.ID, err)
 			continue
 		}
-
-		rowsAffected, _ := result.RowsAffected()
-		if rowsAffected > 0 {
+		if added {
 			stored++
 		}
 
@@ -370,6 +356,59 @@ func storeSearchResults(ctx context.Context, client *http.Client, token string, 
 	}
 
 	return stored
+}
+
+// Refresh the local row in place. REPLACE would break references from
+// saves, swipes and flags. Only a new row starts with no last_checked_at.
+func storeIssue(ctx context.Context, issue SearchIssue, info RepoInfo, p project, repo, number, taskLanguage, fallbackLang, human string, confidence float64) (bool, error) {
+	tags := make([]string, len(issue.Labels))
+	for i, label := range issue.Labels {
+		tags[i] = label.Name
+	}
+	tagsJSON, _ := json.Marshal(tags)
+	tx, err := database.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	// A path alone cannot distinguish a rename from a transfer. Only
+	// discard a known project metric when the native IDs disagree.
+	const sameProject = "(project_id=excluded.project_id OR project_id='path:'||lower(repo))"
+	// The search language is a hint for new issues. Never let it
+	// overwrite a known language if the repository lookup omits one.
+	info.Language = strings.TrimSpace(info.Language)
+	language := cmp.Or(taskLanguage, info.Language)
+	var inserted bool
+	err = tx.QueryRowContext(ctx, `
+        INSERT INTO issues (platform,host,external_id,github_id,project_id,namespace_id,namespace,project_url,
+            repo,lookup_key,url,title,description,repo_language,language,tags,created_at,comment_count,repo_stars,
+            repo_description,detected_language,language_confidence,repo_contributors,repo_forks)
+        VALUES ('github','github.com',?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        ON CONFLICT(platform,host,external_id) DO UPDATE SET
+            project_id=excluded.project_id,namespace_id=excluded.namespace_id,namespace=excluded.namespace,
+            project_url=excluded.project_url,repo=excluded.repo,lookup_key=excluded.lookup_key,url=excluded.url,
+            title=excluded.title,description=excluded.description,
+            repo_language=COALESCE(NULLIF(?,''),CASE WHEN `+sameProject+` THEN COALESCE(repo_language,language) END,''),
+            language=COALESCE(NULLIF(?,''),CASE WHEN `+sameProject+` THEN NULLIF(repo_language,'') END,language,''),
+            tags=excluded.tags,comment_count=excluded.comment_count,
+            repo_stars=excluded.repo_stars,repo_description=excluded.repo_description,
+            detected_language=excluded.detected_language,language_confidence=excluded.language_confidence,
+            repo_contributors=COALESCE(excluded.repo_contributors,CASE WHEN `+sameProject+` THEN repo_contributors END),
+            repo_forks=excluded.repo_forks,
+            last_checked_at=CURRENT_TIMESTAMP,state='open',closed_at=NULL
+        RETURNING last_checked_at IS NULL`,
+		strconv.FormatInt(issue.ID, 10), issue.ID, p.id, p.namespaceID, p.namespace, p.url,
+		repo, number, issue.HTMLURL, issue.Title, issue.Body,
+		cmp.Or(info.Language, fallbackLang), cmp.Or(language, fallbackLang), string(tagsJSON),
+		issue.CreatedAt, issue.Comments, info.StargazersCount, info.Description, human, confidence,
+		info.Contributors, info.ForksCount, info.Language, language).Scan(&inserted)
+	if err != nil {
+		return false, err
+	}
+	if err := promoteProject(ctx, tx, repo, p.id, p.namespaceID); err != nil {
+		return false, err
+	}
+	return inserted, tx.Commit()
 }
 
 // detectHumanLanguage detects the written language of issue text
@@ -441,14 +480,16 @@ func fetchRepoInfo(ctx context.Context, client *http.Client, token, repo string)
 	return info
 }
 
-// fetchContributorCount gets the number of contributors using pagination headers
-func fetchContributorCount(ctx context.Context, client *http.Client, token, repo string) int {
+// A failed or skipped lookup must not overwrite a known count. The
+// contributors endpoint uses one item per page, so the last page is the
+// count. Without pagination only an actual empty list confirms zero.
+func fetchContributorCount(ctx context.Context, client *http.Client, token, repo string) *int {
 	// Use per_page=1 and parse Link header to get total count
 	contributorsURL := fmt.Sprintf("https://api.github.com/repos/%s/contributors?per_page=1&anon=true", repo)
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, contributorsURL, nil)
 	if err != nil {
-		return 0
+		return nil
 	}
 	req.Header.Set("Accept", "application/vnd.github.v3+json")
 	if token != "" {
@@ -457,51 +498,50 @@ func fetchContributorCount(ctx context.Context, client *http.Client, token, repo
 
 	resp, err := client.Do(req)
 	if err != nil {
-		return 0
+		return nil
 	}
 	defer resp.Body.Close()
 
-	// Track core API rate limit
 	updateRateLimit(resp, "core")
-
-	if resp.StatusCode != 200 {
-		return 0
+	if resp.StatusCode != http.StatusOK {
+		return nil
 	}
-
-	// Parse Link header for last page number
-	// Format: <url>; rel="next", <url?page=N>; rel="last"
-	linkHeader := resp.Header.Get("Link")
-	if linkHeader == "" {
-		// No pagination = 1 or 0 contributors
-		// Check if response body has content
-		var contributors []struct{}
-		if err := json.NewDecoder(resp.Body).Decode(&contributors); err == nil {
-			return len(contributors)
+	var contributors []*struct{}
+	d := json.NewDecoder(resp.Body)
+	if d.Decode(&contributors) != nil || d.Decode(new(any)) != io.EOF ||
+		contributors == nil || len(contributors) > 1 ||
+		(len(contributors) == 1 && contributors[0] == nil) {
+		return nil
+	}
+	links := resp.Header.Get("Link")
+	if links == "" {
+		return new(len(contributors))
+	}
+	if len(contributors) == 0 {
+		return nil
+	}
+	for _, link := range strings.Split(links, ",") {
+		raw, relation, ok := strings.Cut(link, ";")
+		if !ok || strings.TrimSpace(relation) != `rel="last"` {
+			continue
 		}
-		return 1
-	}
-
-	// Extract last page number from Link header
-	for _, link := range strings.Split(linkHeader, ",") {
-		if strings.Contains(link, `rel="last"`) {
-			// Find page=N in the URL
-			start := strings.Index(link, "page=")
-			if start != -1 {
-				start += 5
-				end := start
-				for end < len(link) && link[end] >= '0' && link[end] <= '9' {
-					end++
-				}
-				if end > start {
-					var count int
-					fmt.Sscanf(link[start:end], "%d", &count)
-					return count
-				}
-			}
+		raw = strings.TrimSpace(raw)
+		if !strings.HasPrefix(raw, "<") || !strings.HasSuffix(raw, ">") {
+			return nil
 		}
+		raw = raw[1 : len(raw)-1]
+		last, err := url.Parse(raw)
+		if err != nil || last.Scheme != "https" || last.Host != "api.github.com" || last.User != nil {
+			return nil
+		}
+		q := last.Query()
+		count, err := strconv.Atoi(q.Get("page"))
+		if err != nil || count < 1 || q.Get("per_page") != "1" || !strings.HasSuffix(last.Path, "/contributors") {
+			return nil
+		}
+		return &count
 	}
-
-	return 1
+	return nil
 }
 
 // --- GitHub User Profile API ---

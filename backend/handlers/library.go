@@ -24,7 +24,7 @@ func Library(w http.ResponseWriter, r *http.Request) {
 		page = n
 	}
 	const size = 50
-	query := `SELECT i.id,i.title,i.repo,COALESCE(i.language,''),i.url,i.created_at FROM issues i `
+	query := `SELECT ` + issueSummary + ` FROM issues i `
 	order := "i.created_at"
 	var args []any
 	list := chi.URLParam(r, "list")
@@ -65,7 +65,7 @@ func Library(w http.ResponseWriter, r *http.Request) {
 	issues := make([]models.Issue, 0, size+1)
 	for rows.Next() {
 		var i models.Issue
-		if err := rows.Scan(&i.ID, &i.Title, &i.Repo, &i.Language, &i.URL, &i.CreatedAt); err != nil {
+		if err := rows.Scan(summaryDest(&i)...); err != nil {
 			http.Error(w, "Issue unavailable", 500)
 			return
 		}
