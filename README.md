@@ -170,6 +170,10 @@ A GitHub search, repository lookup and contributor count take three requests
 before any redirects. Keep room for validation and concurrent profile lookups.
 The timeout is 1 to 60 seconds (default 30).
 Existing GitHub quota reserves and shorter validation deadlines still apply.
+An HTTP 429 pauses issue requests to the affected service for the requested
+retry delay (one minute by default, capped at one hour). A source with no
+cached rows gets its own startup search. Discovery and validation run
+independently for each active adapter.
 Authenticated issue refreshes check repository visibility. PR activity searches
 use anonymous access because those results omit repository visibility.
 
@@ -327,11 +331,13 @@ updating a link. If an issue is missing, it checks the repository separately
 before hiding other issues from that repository. Saves and swipe history
 remain intact. Public search results can restore an issue that reappears.
 
-With a token, the server also checks older recommendations when serving
-a batch. These checks share a budget of 16 issues per minute and 1.5 seconds
-per request. A cached link may still be stale between checks or during API
-outages. To recheck a specific cached open link on demand, run the following
-command in the deployed Compose project.
+With a GitHub token, the server also checks older GitHub recommendations
+when serving a batch. Interactive checks across all sources share a budget
+of 16 issues per minute and 1.5 seconds per request. A cached link may still
+be stale between checks or during API outages. To recheck a specific cached
+open link on demand, run this command in the deployed Compose project.
+The link must match a single open issue from an enabled source. The CLI
+uses its stored platform and host.
 
 ```sh
 docker compose exec -T backend ./gitafix -recheck https://github.com/OWNER/REPO/issues/123
