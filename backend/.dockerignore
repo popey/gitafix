@@ -11,5 +11,6 @@
 !models/*.go
 !reports/*.go
 !sources/*.go
+!workers/*.go
 **/*_test.go
 *_test.go

@@ -287,3 +287,56 @@ func TestBudgetTimeoutAndCancellation(t *testing.T) {
 		}
 	})
 }
+
+func TestCooldownIsLocalAndBounded(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const api = "https://api.github.com/repos/example/demo"
+		requests := 0
+		clients := clientsFor(t, map[string]string{"ISSUE_SOURCES": `[{"platform":"github"},{"platform":"gitlab","seeds":[{"id":"1"}]}]`}, func(r *http.Request) (*http.Response, error) {
+			requests++
+			if requests == 1 {
+				resp := reply(429, "")
+				resp.Header.Set("Retry-After", time.Now().Add(5*time.Second).UTC().Format(http.TimeFormat))
+				return resp, nil
+			}
+			return reply(200, ""), nil
+		})
+		c := clients["github"]
+		for range 2 {
+			if _, err := c.Get(t.Context(), api); err != ErrBudget {
+				t.Fatalf("expected throttle, got %v", err)
+			}
+		}
+		resp, err := clients["gitlab"].Get(t.Context(), "https://gitlab.com/api/v4/projects/1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if requests != 2 {
+			t.Fatalf("throttled call reached transport: %d", requests)
+		}
+		time.Sleep(5 * time.Second)
+		if c.Paused() {
+			t.Fatal("HTTP date ignored")
+		}
+		c.Pause(http.Header{"Retry-After": {"3599"}})
+		time.Sleep(time.Hour - 2*time.Second)
+		if !c.Paused() {
+			t.Fatal("numeric retry expired early")
+		}
+		time.Sleep(time.Second)
+		if c.Paused() {
+			t.Fatal("numeric retry exceeded requested duration")
+		}
+		c.Pause(http.Header{"Retry-After": {"18446744073709551615"}})
+		c.Pause(http.Header{"Retry-After": {"1"}})
+		time.Sleep(time.Hour - time.Second)
+		if !c.Paused() {
+			t.Fatal("retry overflow or overlapping shorter pause")
+		}
+		time.Sleep(time.Second)
+		if c.Paused() {
+			t.Fatal("cooldown exceeded cap")
+		}
+	})
+}

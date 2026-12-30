@@ -12,7 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"gitafix/config"
 	"gitafix/issues"
 	"gitafix/sources"
 )
@@ -50,11 +49,13 @@ func (items *searchItems) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &raw); err != nil || raw == nil {
 		return issues.ErrIncomplete
 	}
-	*items = make(searchItems, 0, len(raw))
-	for _, entry := range raw {
+	// Leave a zero value for malformed hits. publicHits reports the gap
+	// without trusting a partially decoded record or losing valid siblings.
+	*items = make(searchItems, len(raw))
+	for i, entry := range raw {
 		var hit SearchIssue
 		if json.Unmarshal(entry, &hit) == nil {
-			*items = append(*items, hit)
+			(*items)[i] = hit
 		}
 	}
 	return nil
@@ -124,16 +125,6 @@ type RepoInfo struct {
 	Archived        bool      `json:"archived"`
 }
 
-// FetchAndStoreIssues searches GitHub for beginner-friendly issues across all languages
-func FetchAndStoreIssues() error {
-	// Use config if available, fall back to hardcoded defaults
-	languages := config.GetGitHubLanguages()
-	if len(languages) == 0 {
-		languages = defaultLanguages
-	}
-	return FetchIssuesForLanguages(languages)
-}
-
 // FetchIssuesForLanguages searches GitHub for beginner-friendly issues in specific languages
 func FetchIssuesForLanguages(languages []string) error {
 	return fetchIssuesForLanguages(context.Background(), githubClient, languages)
@@ -143,48 +134,7 @@ func fetchIssuesForLanguages(ctx context.Context, client *sources.Client, langua
 	if client == nil {
 		return sources.ErrDisabled
 	}
-	totalStored := 0
-	for _, lang := range languages {
-		log.Printf("Searching for %s issues with beginner-friendly labels...", lang)
-		for _, query := range []struct {
-			label string
-			limit int
-		}{{"good first issue", 30}, {"help wanted", 20}} {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			if lowBudget(lastSearchRateLimit.Load()) || lowBudget(lastCoreRateLimit.Load()) {
-				return fmt.Errorf("pausing issue fetch to preserve GitHub API quota: %w", ErrRateLimited)
-			}
-			added, err := issues.Import(ctx, provider{client: client, language: lang, label: query.label}, query.limit)
-			totalStored += added
-			if err != nil {
-				if ctx.Err() != nil {
-					return ctx.Err()
-				}
-				if err == ErrRateLimited || lowBudget(lastSearchRateLimit.Load()) {
-					return ErrRateLimited
-				}
-				log.Printf("Error searching %s issues with label %q: %v", lang, query.label, err)
-			}
-		}
-
-		if search := lastSearchRateLimit.Load(); search != nil {
-			log.Printf("  Search API: %d/%d remaining", search.Remaining, search.Limit)
-		}
-
-		// Rate limit protection (search API: 30 req/min authenticated, 10 unauthenticated)
-		if err := waitForDiscovery(ctx, 2*time.Second); err != nil {
-			return err
-		}
-	}
-
-	log.Printf("Stored %d new GitHub issues", totalStored)
-
-	// Log rate limit status after bulk fetch
-	LogRateLimits("Issue Fetch")
-
-	return nil
+	return languageJob(client, languages).Discover(ctx).Err
 }
 
 func waitForDiscovery(ctx context.Context, delay time.Duration) error {
@@ -197,7 +147,7 @@ func waitForDiscovery(ctx context.Context, delay time.Duration) error {
 }
 
 // searchIssues queries GitHub search API for issues
-func searchIssues(ctx context.Context, client *sources.Client, language, label string, limit int) ([]SearchIssue, error) {
+func searchIssues(ctx context.Context, client *sources.Client, language, label string, limit int) (SearchResult, error) {
 	// Build search query: language + label + open issues only
 	query := fmt.Sprintf("language:%s label:\"%s\" state:open is:public is:issue", language, label)
 
@@ -244,7 +194,7 @@ func fetchRepoGoodFirstIssues(ctx context.Context, client *sources.Client, repo 
 			failed = err
 			continue
 		}
-		hits = append(hits, page[:min(len(page), size)]...)
+		hits = append(hits, page.Items[:min(len(page.Items), size)]...)
 		if len(hits) >= limit {
 			break
 		}
@@ -255,8 +205,8 @@ func fetchRepoGoodFirstIssues(ctx context.Context, client *sources.Client, repo 
 	return hits, nil
 }
 
-// Only a confirmed limit should stop a search for the other label.
-func searchRateLimited(resp *http.Response) bool {
+// Distinguish throttling from a denial for just one resource.
+func rateLimited(resp *http.Response) bool {
 	if resp.StatusCode == http.StatusForbidden {
 		_, err := forbiddenReason(resp)
 		return err == ErrRateLimited
@@ -264,34 +214,35 @@ func searchRateLimited(resp *http.Response) bool {
 	return resp.StatusCode == http.StatusTooManyRequests
 }
 
-func searchPage(ctx context.Context, client *sources.Client, searchURL string) ([]SearchIssue, error) {
+func searchPage(ctx context.Context, client *sources.Client, searchURL string) (SearchResult, error) {
 	resp, err := request(ctx, client, searchURL)
 	if err != nil {
-		return nil, err
+		return SearchResult{}, err
 	}
 	defer resp.Body.Close()
 
 	// Track search API rate limit
 	updateRateLimit(resp, "search")
 
-	if searchRateLimited(resp) {
-		return nil, ErrRateLimited
+	if rateLimited(resp) {
+		client.Pause(resp.Header)
+		return SearchResult{}, ErrRateLimited
 	}
 	if resp.StatusCode != 200 {
-		return nil, fmt.Errorf("search API returned status %d", resp.StatusCode)
+		return SearchResult{}, fmt.Errorf("search API returned status %d", resp.StatusCode)
 	}
 
 	var result SearchResult
 	if err := decodeResponse(resp.Body, &result); err != nil {
-		return nil, err
+		return SearchResult{}, err
 	}
 
 	// incomplete_results describes search coverage. Returned hits still
 	// carry the usual issue data and pass through the same checks.
 	if result.Items == nil {
-		return nil, issues.ErrIncomplete
+		return SearchResult{}, issues.ErrIncomplete
 	}
-	return result.Items, nil
+	return result, nil
 }
 
 func (repo RepoInfo) public(expected string) bool {
@@ -312,47 +263,76 @@ func extractRepoName(repoURL string) string {
 }
 
 // fetchRepoInfo gets repository metadata
-func fetchRepoInfo(ctx context.Context, client *sources.Client, repo string) RepoInfo {
+func fetchRepoInfo(ctx context.Context, client *sources.Client, repo string) (RepoInfo, error) {
 	repoURL := fmt.Sprintf("https://api.github.com/repos/%s", repo)
 
 	resp, err := request(ctx, client, repoURL)
 	if err != nil {
-		return RepoInfo{}
+		return RepoInfo{}, err
 	}
 	defer resp.Body.Close()
 
 	// Track core API rate limit
 	updateRateLimit(resp, "core")
 
-	if resp.StatusCode != http.StatusOK {
-		log.Printf("Skipping %s: repository metadata returned HTTP %d", repo, resp.StatusCode)
-		return RepoInfo{}
+	switch resp.StatusCode {
+	case http.StatusOK:
+	case http.StatusNotFound, http.StatusGone, http.StatusUnavailableForLegalReasons:
+		return RepoInfo{}, nil
+	case http.StatusForbidden:
+		msg, err := forbiddenReason(resp)
+		if err == ErrRateLimited {
+			client.Pause(resp.Header)
+			return RepoInfo{}, err
+		}
+		if strings.Contains(msg, "repository access blocked") {
+			return RepoInfo{}, nil
+		}
+		return RepoInfo{}, issues.ErrIncomplete
+	default:
+		return RepoInfo{}, issues.ErrIncomplete
 	}
 	var info RepoInfo
 	if err := decodeResponse(resp.Body, &info); err != nil {
 		if ctx.Err() == nil {
 			log.Printf("Skipping %s: could not decode repository metadata: %v", repo, err)
 		}
-		return RepoInfo{}
+		return RepoInfo{}, issues.ErrIncomplete
 	}
 
-	return info
+	// Explicitly excluded projects need no further identity checks. A
+	// successful but incomplete lookup is not an empty search result.
+	if info.Private || info.Visibility == "private" || info.Visibility == "internal" || info.Fork || info.Archived {
+		return RepoInfo{}, nil
+	}
+	if _, ok := info.project(repo); !ok || !info.public(repo) {
+		return RepoInfo{}, issues.ErrIncomplete
+	}
+	return info, nil
 }
 
 // A failed or skipped lookup must not overwrite a known count. The
 // contributors endpoint uses one item per page, so the last page is the
 // count. Without pagination only an actual empty list confirms zero.
-func fetchContributorCount(ctx context.Context, client *sources.Client, repo string) *int {
+func fetchContributorCount(ctx context.Context, client *sources.Client, repo string) (*int, error) {
 	raw := fmt.Sprintf("https://api.github.com/repos/%s/contributors?per_page=1&anon=true", repo)
 	resp, err := request(ctx, client, raw)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	defer resp.Body.Close()
 	updateRateLimit(resp, "core")
-	if resp.StatusCode != http.StatusOK {
-		return nil
+	if rateLimited(resp) {
+		client.Pause(resp.Header)
+		return nil, ErrRateLimited
 	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, nil
+	}
+	return contributorCount(resp), nil
+}
+
+func contributorCount(resp *http.Response) *int {
 	var contributors []*struct{}
 	if decodeResponse(resp.Body, &contributors) != nil || contributors == nil || len(contributors) > 1 ||
 		(len(contributors) == 1 && contributors[0] == nil) {
@@ -406,12 +386,36 @@ func (p provider) Discover(ctx context.Context, q issues.Discovery) ([]issues.Is
 	if p.repo != "" {
 		hits, err = fetchRepoGoodFirstIssues(ctx, p.client, p.repo, q.Limit)
 	} else {
-		hits, err = searchIssues(ctx, p.client, p.language, p.label, q.Limit)
+		if lowBudget(lastSearchRateLimit.Load()) {
+			return nil, ErrRateLimited
+		}
+		var result SearchResult
+		result, err = searchIssues(ctx, p.client, p.language, p.label, q.Limit)
+		if result.Incomplete {
+			q.Partial(issues.ErrIncomplete)
+		}
+		hits = result.Items
 	}
 	if err != nil {
 		return nil, err
 	}
 	return p.publicHits(ctx, q, hits)
+}
+
+// Pace only scheduled discovery. Every actual request still passes the
+// rolling limiter, and upstream reserves may have changed during the wait.
+func (p provider) waitForMetadata(ctx context.Context) error {
+	if p.repo == "" {
+		if delay := p.client.BudgetDelay(); delay > 0 {
+			if err := waitForDiscovery(ctx, delay); err != nil {
+				return err
+			}
+		}
+	}
+	if lowBudget(lastCoreRateLimit.Load()) || p.client.Paused() {
+		return ErrRateLimited
+	}
+	return ctx.Err()
 }
 
 func (p provider) publicHits(ctx context.Context, q issues.Discovery, hits []SearchIssue) ([]issues.Issue, error) {
@@ -420,14 +424,22 @@ func (p provider) publicHits(ctx context.Context, q issues.Discovery, hits []Sea
 	contributors := make(map[string]*int)
 	seen := make(map[int64]bool)
 	for _, hit := range hits[:min(len(hits), q.Limit)] {
-		if ctx.Err() != nil || lowBudget(lastCoreRateLimit.Load()) {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if lowBudget(lastCoreRateLimit.Load()) || p.client.Paused() {
+			q.Partial(ErrRateLimited)
 			break
 		}
 		parts := parseIssueURL(hit.HTMLURL)
 		body, complete := hit.content()
-		if hit.ID <= 0 || seen[hit.ID] || parts == nil || parts[1] != extractRepoName(hit.RepositoryURL) ||
+		if hit.ID <= 0 || parts == nil || parts[1] != extractRepoName(hit.RepositoryURL) ||
 			strconv.Itoa(hit.Number) != parts[2] || hit.CreatedAt.IsZero() || hit.State != issues.Open ||
 			!complete || (p.repo != "" && !strings.EqualFold(parts[1], p.repo)) {
+			q.Partial(issues.ErrIncomplete)
+			continue
+		}
+		if seen[hit.ID] {
 			continue
 		}
 		seen[hit.ID] = true
@@ -449,7 +461,15 @@ func (p provider) publicHits(ctx context.Context, q issues.Discovery, hits []Sea
 		if !known || p.client.Authenticated() {
 			info, ok := metadata[repo]
 			if !ok {
-				info = fetchRepoInfo(ctx, p.client, repo)
+				if err = p.waitForMetadata(ctx); err == nil {
+					info, err = fetchRepoInfo(ctx, p.client, repo)
+				}
+				if err != nil {
+					q.Partial(err)
+					if err == ErrRateLimited {
+						break
+					}
+				}
 				metadata[repo] = info
 			}
 			project, ok := info.project(repo)
@@ -467,7 +487,15 @@ func (p provider) publicHits(ctx context.Context, q issues.Discovery, hits []Sea
 				info.details(&item)
 				// Share both successful and failed lookups across this batch.
 				if _, tried := contributors[repo]; !tried && ctx.Err() == nil && !lowBudget(lastCoreRateLimit.Load()) {
-					contributors[repo] = fetchContributorCount(ctx, p.client, repo)
+					if err = p.waitForMetadata(ctx); err == nil {
+						contributors[repo], err = fetchContributorCount(ctx, p.client, repo)
+					}
+					// Contributor data is optional. Even a throttle on the
+					// last hit must defer this run and keep verified issues.
+					if err == ErrRateLimited {
+						q.Partial(err)
+						return append(batch, item), nil
+					}
 					if err := waitForDiscovery(ctx, 100*time.Millisecond); err != nil {
 						return nil, err
 					}

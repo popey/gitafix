@@ -177,7 +177,7 @@ func (r *UserProfileResult) normalize() {
 var ErrUserNotFound = fmt.Errorf("github user not found")
 
 // ErrRateLimited indicates GitHub API rate limit exceeded
-var ErrRateLimited = fmt.Errorf("github api rate limited")
+var ErrRateLimited = fmt.Errorf("github api rate limited: %w", sources.ErrBudget)
 
 // languageMap maps GitHub language names to gitafix IDs
 var languageMap map[string]string

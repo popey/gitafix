@@ -77,8 +77,8 @@ func TestAuthenticatedIssueVisibility(t *testing.T) {
 					}
 				}
 				// A search hit must not bypass the visibility check on an existing row.
-				if _, err := issues.Import(t.Context(), provider{client: githubClient, language: "Go", label: "good first issue"}, 1); err != nil {
-					t.Fatal(err)
+				if _, err := issues.Import(t.Context(), provider{client: githubClient, language: "Go", label: "good first issue"}, 1); (err != nil) != tc.inconclusive {
+					t.Fatalf("unexpected discovery result: %v", err)
 				}
 				check("search", tc.title, "open", tc.title == "updated")
 				if _, err := database.DB.Exec(`UPDATE issues SET title='original',last_checked_at=NULL`); err != nil {
@@ -174,7 +174,10 @@ func TestContributorPagination(t *testing.T) {
 			header := http.Header{}
 			header.Set("Link", tc.link)
 			client := discoveryClient(t, discoveryReply{target: "/repos/example/demo/contributors?anon=true&per_page=1", header: header, body: tc.body})
-			got := fetchContributorCount(t.Context(), client, "example/demo")
+			got, err := fetchContributorCount(t.Context(), client, "example/demo")
+			if err != nil {
+				t.Fatal(err)
+			}
 			if tc.want == nil {
 				if got != nil {
 					t.Fatalf("expected unknown count, got %d", *got)

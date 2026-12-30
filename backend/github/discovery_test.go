@@ -16,6 +16,7 @@ import (
 	"gitafix/database"
 	"gitafix/issues"
 	"gitafix/sources"
+	"gitafix/workers"
 )
 
 // Run the real pacing timers on a virtual clock. Each run owns its SQLite
@@ -135,13 +136,13 @@ func TestDiscoveryRefresh(t *testing.T) {
 			discoveryReply{target: first, body: results()},
 			discoveryReply{target: second, body: results(hit(42, "mixed", "Update docs", "Document the loading state."))},
 		)
-		fetch := func() {
+		fetch := func(want error) {
 			t.Helper()
-			if err := fetchIssuesForLanguages(t.Context(), client, []string{"C++"}); err != nil {
+			if err := fetchIssuesForLanguages(t.Context(), client, []string{"C++"}); !errors.Is(err, want) {
 				t.Fatal(err)
 			}
 		}
-		fetch()
+		fetch(issues.ErrIncomplete)
 		var id int64
 		var title, body, taskLang, repoLang, tags string
 		var stars, contributors, comments int
@@ -167,7 +168,7 @@ func TestDiscoveryRefresh(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		fetch()
+		fetch(nil)
 		var savedID int64
 		var count int
 		var state string
@@ -208,8 +209,8 @@ func TestDiscoveryRepositoryFilters(t *testing.T) {
 		}
 		script[0].body = results(hits...)
 		script = append(script, discoveryReply{target: searchTarget("Go", "help wanted", 20), body: results()})
-		if err := fetchIssuesForLanguages(t.Context(), discoveryClient(t, script...), []string{"Go"}); err != nil {
-			t.Fatal(err)
+		if err := fetchIssuesForLanguages(t.Context(), discoveryClient(t, script...), []string{"Go"}); !errors.Is(err, issues.ErrIncomplete) {
+			t.Fatalf("metadata failure went unreported: %v", err)
 		}
 		var count int
 		if err := database.DB.QueryRow("SELECT COUNT(*) FROM issues").Scan(&count); err != nil || count != 0 {
@@ -242,8 +243,8 @@ func TestDiscoverySearchFailure(t *testing.T) {
 					discoveryReply{target: searchTarget("Go", "help wanted", 20), body: results()},
 				)
 				start := time.Now()
-				if err := fetchIssuesForLanguages(t.Context(), client, []string{"C#", "Go"}); err != nil {
-					t.Fatal(err)
+				if err := fetchIssuesForLanguages(t.Context(), client, []string{"C#", "Go"}); err == nil {
+					t.Fatal("missing partial search failure")
 				}
 				var title string
 				if err := database.DB.QueryRow("SELECT title FROM issues WHERE github_id=42").Scan(&title); err != nil || title != "Second label" {
@@ -283,11 +284,8 @@ func TestDiscoveryQuota(t *testing.T) {
 				}
 				script[len(script)-1].header = exhausted
 				err := fetchIssuesForLanguages(t.Context(), discoveryClient(t, script...), []string{"Go"})
-				if !errors.Is(err, ErrRateLimited) {
+				if !errors.Is(err, sources.ErrBudget) {
 					t.Fatalf("expected quota pause, got %v", err)
-				}
-				if paused := strings.Contains(err.Error(), "preserve GitHub API quota"); paused != (test.status == 200) {
-					t.Fatalf("unexpected reason for stopping after HTTP %d: %v", test.status, err)
 				}
 				core, search := lowBudget(lastCoreRateLimit.Load()), lowBudget(lastSearchRateLimit.Load())
 				if core != test.core || search == core {
@@ -424,8 +422,8 @@ func TestDiscoveryIncompleteResultsKeepValidPublicHits(t *testing.T) {
 				return ""
 			}
 		})
-		if err := FetchIssuesForLanguages([]string{"Go"}); err != nil {
-			t.Fatal(err)
+		if err := FetchIssuesForLanguages([]string{"Go"}); !errors.Is(err, issues.ErrIncomplete) {
+			t.Fatalf("expected incomplete search coverage: %v", err)
 		}
 		var count, public int
 		err := database.DB.QueryRow("SELECT count(*),count(*) FILTER (WHERE github_id=42 AND title='Public') FROM issues").Scan(&count, &public)
@@ -483,6 +481,10 @@ func TestSecondaryLimitStopsBothLabelSearches(t *testing.T) {
 					t.Errorf("language search: %d requests, error %v", requests, err)
 				}
 				requests = 0
+				if _, err := fetchRepoGoodFirstIssues(t.Context(), client, "example/demo", 20); !errors.Is(err, ErrRateLimited) || requests != 0 {
+					t.Fatal("known search ignored shared throttle")
+				}
+				time.Sleep(time.Minute)
 				if _, err := fetchRepoGoodFirstIssues(t.Context(), client, "example/demo", 20); !errors.Is(err, ErrRateLimited) || requests != 1 {
 					t.Errorf("known repository search: %d requests, error %v", requests, err)
 				}
@@ -522,6 +524,203 @@ func TestKnownRepositoryPartialPagesRespectTotalLimit(t *testing.T) {
 			discoveryReply{target: "/repos/example/demo/contributors?anon=true&per_page=1", body: "[]"})
 		if n, err := issues.Import(t.Context(), provider{client: client, repo: "example/demo"}, 2); err != nil || n != 1 {
 			t.Fatalf("imported %d, err %v", n, err)
+		}
+	})
+}
+
+func TestContributorThrottleDefersDiscovery(t *testing.T) {
+	for _, tc := range []struct {
+		status   int
+		lastPage bool
+	}{{403, false}, {429, true}} {
+		t.Run(strconv.Itoa(tc.status), func(t *testing.T) {
+			discoveryTest(t, func(t *testing.T) {
+				client := discoveryClient(t,
+					discoveryReply{target: searchTarget("Go", "good first issue", 30), body: results(hit(42, "demo", "Kept", ""))},
+					discoveryReply{target: "/repos/example/demo", body: `{"visibility":"public","id":23,"owner":{"id":8}}`},
+					discoveryReply{target: "/repos/example/demo/contributors?anon=true&per_page=1", status: tc.status,
+						header: http.Header{"Retry-After": {"120"}}, body: `{"message":"You have exceeded a secondary rate limit."}`},
+				)
+				job := languageJob(client, []string{"Go"})
+				if tc.lastPage {
+					job.Pages = job.Pages[:1]
+				}
+				start := time.Now()
+				result := job.Discover(t.Context())
+				if result.Added != 1 || !errors.Is(result.Err, sources.ErrBudget) || !client.Paused() {
+					t.Fatalf("expected committed hit and quota deferral, got %+v, paused=%t", result, client.Paused())
+				}
+				var title string
+				if err := database.DB.QueryRow("SELECT title FROM issues WHERE github_id=42 AND repo_contributors IS NULL").Scan(&title); err != nil || title != "Kept" {
+					t.Fatalf("valid issue missing: %q, %v", title, err)
+				}
+				time.Sleep(time.Until(start.Add(119 * time.Second)))
+				if !client.Paused() {
+					t.Fatal("retry delay ended early")
+				}
+				time.Sleep(time.Second)
+				if client.Paused() {
+					t.Fatal("cooldown did not recover")
+				}
+			})
+		})
+	}
+}
+
+func TestDiscoveryCoverageOfIndividualHits(t *testing.T) {
+	good := hit(42, "demo", "Public", "")
+	for _, tc := range []struct {
+		name, body string
+		added      int
+		want       error
+	}{
+		{"bad field type", `{"incomplete_results":false,"items":[{"number":"bad"}]}`, 0, issues.ErrIncomplete},
+		{"missing field with valid sibling", results(strings.Replace(hit(7, "broken", "Missing body", ""), `"body":null,`, "", 1), good), 1, issues.ErrIncomplete},
+		{"normal exclusions", results(good, good, hit(43, "private", "Private", ""), hit(44, "fork", "Fork", "")), 1, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			discoveryTest(t, func(t *testing.T) {
+				replies := []discoveryReply{{target: searchTarget("Go", "good first issue", 30), body: tc.body}}
+				if tc.added > 0 {
+					replies = append(replies,
+						discoveryReply{target: "/repos/example/demo", body: `{"visibility":"public","id":23,"owner":{"id":8}}`},
+						discoveryReply{target: "/repos/example/demo/contributors?anon=true&per_page=1", body: "[]"})
+				}
+				if tc.want == nil {
+					replies = append(replies,
+						discoveryReply{target: "/repos/example/private", body: `{"visibility":"private"}`},
+						discoveryReply{target: "/repos/example/fork", body: `{"visibility":"public","fork":true}`})
+				}
+				replies = append(replies, discoveryReply{target: searchTarget("Go", "help wanted", 20), body: results()})
+				result := languageJob(discoveryClient(t, replies...), []string{"Go"}).Discover(t.Context())
+				if result.Added != tc.added || !errors.Is(result.Err, tc.want) {
+					t.Fatalf("got %+v, want %d inserts and %v", result, tc.added, tc.want)
+				}
+			})
+		})
+	}
+}
+
+func TestRunResumesLowBudgetDiscovery(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		hits int
+	}{{"empty pages", 0}, {"metadata exceeds a window", 3}} {
+		t.Run(tc.name, func(t *testing.T) {
+			discoveryTest(t, func(t *testing.T) {
+				var searches []string
+				var sent []time.Time
+				clients, err := sources.Load(func(key string) string {
+					if key == "ISSUE_SOURCES" {
+						return `[{"platform":"github","requests_per_minute":3}]`
+					}
+					if key == "GITHUB_TOKEN" {
+						return "example"
+					}
+					return ""
+				}, transportFunc(func(r *http.Request) (*http.Response, error) {
+					sent = append(sent, time.Now())
+					var body string
+					switch {
+					case r.URL.Path == "/search/issues":
+						searches = append(searches, r.URL.Query().Get("q"))
+						var items []string
+						if len(searches) == 1 {
+							for i := range tc.hits {
+								items = append(items, hit(i+1, "demo"+strconv.Itoa(i), "Issue", ""))
+							}
+						}
+						body = results(items...)
+					case strings.HasSuffix(r.URL.Path, "/contributors"):
+						body = "[]"
+					default:
+						body = `{"visibility":"public","id":42,"owner":{"id":8}}`
+					}
+					return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+				}))
+				if err != nil {
+					t.Fatal(err)
+				}
+				languages := []string{"Go", "Python", "Rust"}
+				job := languageJob(clients["github"], languages)
+				ctx, cancel := context.WithTimeout(t.Context(), 10*time.Minute)
+				defer cancel()
+				workers.New(job).Run(ctx, time.Hour, 6*time.Hour)
+				if len(searches) != 6 {
+					t.Fatalf("got %d searches, want all six in one sweep: %v", len(searches), searches)
+				}
+				for i, s := range searches {
+					label := []string{"good first issue", "help wanted"}[i%2]
+					if !strings.Contains(s, fmt.Sprintf(`language:%s label:"%s"`, languages[i/2], label)) {
+						t.Fatalf("page %d: %s", i, s)
+					}
+				}
+				for i := 3; i < len(sent); i++ {
+					if sent[i].Sub(sent[i-3]) < time.Minute {
+						t.Fatal("exceeded rolling rate budget")
+					}
+				}
+				var count int
+				if err := database.DB.QueryRow("SELECT count(*) FROM issues").Scan(&count); err != nil || count != tc.hits {
+					t.Fatalf("imported %d of %d items: %v", count, tc.hits, err)
+				}
+			})
+		})
+	}
+}
+
+func TestDiscoveryRequiresPublicProjectMetadata(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		status     int
+		want       error
+	}{
+		{"empty", "{}", 200, issues.ErrIncomplete},
+		{"null", "null", 200, issues.ErrIncomplete},
+		{"missing visibility", `{"id":42,"owner":{"id":8}}`, 200, issues.ErrIncomplete},
+		{"missing owner", `{"id":42,"visibility":"public"}`, 200, issues.ErrIncomplete},
+		{"missing id", `{"owner":{"id":8},"visibility":"public"}`, 200, issues.ErrIncomplete},
+		{"missing repository", "", 404, nil},
+		{"private", `{"visibility":"private"}`, 200, nil},
+		{"internal", `{"visibility":"internal"}`, 200, nil},
+		{"fork", `{"visibility":"public","fork":true}`, 200, nil},
+		{"archive", `{"visibility":"public","archived":true}`, 200, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			discoveryTest(t, func(t *testing.T) {
+				client := discoveryClient(t,
+					discoveryReply{target: searchTarget("Go", "good first issue", 30), body: results(hit(42, "demo", "Issue", ""))},
+					discoveryReply{target: "/repos/example/demo", status: tc.status, body: tc.body},
+					discoveryReply{target: searchTarget("Go", "help wanted", 20), body: results()})
+				result := languageJob(client, []string{"Go"}).Discover(t.Context())
+				if result.Added != 0 || !errors.Is(result.Err, tc.want) {
+					t.Fatalf("discovery result %+v, want %v", result, tc.want)
+				}
+			})
+		})
+	}
+}
+
+func TestDiscoveryResumesUntouchedLabelAfterSearchReset(t *testing.T) {
+	discoveryTest(t, func(t *testing.T) {
+		start := time.Now()
+		var queries []string
+		var sent []time.Duration
+		client := testClient(t, "", func(r *http.Request) (*http.Response, error) {
+			queries = append(queries, r.URL.Query().Get("q"))
+			sent = append(sent, time.Since(start))
+			header := http.Header{}
+			header.Set("X-RateLimit-Limit", "30")
+			header.Set("X-RateLimit-Remaining", "3")
+			header.Set("X-RateLimit-Reset", strconv.FormatInt(time.Now().Add(time.Minute).Unix(), 10))
+			return &http.Response{StatusCode: 200, Header: header, Body: io.NopCloser(strings.NewReader(results()))}, nil
+		})
+		job := languageJob(client, []string{"Go"})
+		ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
+		defer cancel()
+		workers.New(job).Run(ctx, time.Hour, 6*time.Hour)
+		if len(queries) != 2 || !strings.Contains(queries[0], "good first issue") || !strings.Contains(queries[1], "help wanted") || sent[1]-sent[0] < time.Minute {
+			t.Fatalf("searches %v at %v, want both labels separated by a quota reset", queries, sent)
 		}
 	})
 }

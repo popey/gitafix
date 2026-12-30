@@ -237,7 +237,7 @@ func fetchContributedRepos(client *sources.Client, username string) ([]string, e
 	if !client.Authenticated() {
 		updateRateLimit(resp, "search")
 	}
-	if searchRateLimited(resp) {
+	if rateLimited(resp) {
 		return nil, pauseActivity(resp.Header)
 	}
 

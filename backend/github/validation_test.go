@@ -8,10 +8,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"gitafix/database"
 	"gitafix/issues"
+	"gitafix/workers"
 )
 
 type transportFunc func(*http.Request) (*http.Response, error)
@@ -27,6 +27,7 @@ func TestRevalidate(t *testing.T) {
 	}{
 		{"blocked repo", 403, 403, `{"message":"Repository access blocked"}`, "unavailable", "unavailable", false},
 		{"missing credentials", 401, 0, "", "open", "open", true},
+		{"empty 403", 403, 0, "", "open", "open", true},
 		{"permission denied", 403, 0, `{"message":"Resource not accessible by personal access token"}`, "open", "open", true},
 		{"secondary limit", 403, 0, `{"message":"You have exceeded a secondary rate limit"}`, "open", "open", true},
 		{"removed repo", 404, 404, "", "unavailable", "unavailable", false},
@@ -43,7 +44,7 @@ func TestRevalidate(t *testing.T) {
 		{"redirect", 301, 0, `{"id":1,"title":"test","state":"open","body":null,"html_url":"https://github.com/example/moved/issues/65"}`, "open", "open", false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			t.Cleanup(func() { validationPause.until = time.Time{} })
+
 			if err := database.Initialize(filepath.Join(t.TempDir(), "issues.db")); err != nil {
 				t.Fatal(err)
 			}
@@ -88,10 +89,15 @@ func TestRevalidate(t *testing.T) {
 			if (err != nil) != test.fail || changed == test.fail {
 				t.Fatalf("changed %t, err %v", changed, err)
 			}
-			if want := test.name == "quota" || test.name == "secondary limit"; want != validationPause.until.After(time.Now()) {
-				t.Fatal("unexpected global rate-limit state")
+			if test.name == "empty 403" && err != issues.ErrIncomplete {
+				t.Errorf("expected incomplete response, got %v", err)
 			}
-			deleteOldClosedIssues()
+			if want := test.name == "quota" || test.name == "secondary limit"; want != client.Paused() {
+				t.Fatal("unexpected source rate-limit state")
+			}
+			if err := workers.Cleanup(t.Context(), provider{}.Source()); err != nil {
+				t.Fatal(err)
+			}
 			var state, sibling, other, repo, link string
 			var saves, swipes, checked int
 			err = database.DB.QueryRow(`SELECT state,repo,url,last_checked_at IS NOT NULL,
