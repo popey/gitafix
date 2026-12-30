@@ -1,17 +1,20 @@
 package github
 
 import (
+	"encoding/json"
+	"net/http"
 	"testing"
 	"time"
 
 	"gitafix/database"
+	"gitafix/issues"
 	"gitafix/models"
 )
 
-func readCachedIssue(t *testing.T, githubID int64) cachedIssue {
+func readCachedIssue(t *testing.T, githubID int64) issues.Cached {
 	t.Helper()
-	var item cachedIssue
-	err := database.DB.QueryRow("SELECT "+cachedColumns+" FROM issues WHERE github_id=?", githubID).Scan(item.dest()...)
+	var item issues.Cached
+	err := database.DB.QueryRow("SELECT "+issues.CachedColumns+" FROM issues WHERE github_id=?", githubID).Scan(item.Dest()...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -26,24 +29,29 @@ func TestGitHubRenameAndTransfer(t *testing.T) {
 			t.Fatal(err)
 		}
 		const repo = `{"visibility":"public","id":101,"owner":{"id":8},"language":"Go","stargazers_count":100,"forks_count":24,"description":"old project"}`
-		issue := SearchIssue{ID: 42, Title: "Update examples", Number: 1, CreatedAt: time.Now()}
+		issue := SearchIssue{ID: 42, State: "open", Title: "Update examples", Number: 1, CreatedAt: time.Now()}
 		search := func(path, metadata string, added int) {
 			t.Helper()
 			issue.RepositoryURL = "https://api.github.com/repos/" + path
 			issue.HTMLURL = "https://github.com/" + path + "/issues/1"
-			var replies []discoveryReply
+			body, err := json.Marshal(SearchResult{Items: []SearchIssue{issue}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			replies := []discoveryReply{{target: searchTarget("Go", "good first issue", 1), body: string(body)}}
 			if metadata != "" {
 				replies = append(replies, discoveryReply{target: "/repos/" + path, body: metadata})
 				if metadata == repo {
 					replies = append(replies, discoveryReply{target: "/repos/" + path + "/contributors?anon=true&per_page=1", body: "[]"})
 				}
 			}
-			if got := storeSearchResults(t.Context(), discoveryClient(t, replies...), []SearchIssue{issue}, "Go"); got != added {
-				t.Fatalf("%s: added %d, want %d", path, got, added)
+			adapter := provider{client: discoveryClient(t, replies...), language: "Go", label: "good first issue"}
+			if got, err := issues.Import(t.Context(), adapter, 1); err != nil || got != added {
+				t.Fatalf("%s: added %d, want %d, err %v", path, got, added, err)
 			}
 		}
 		search("sample/old", repo, 1)
-		id := readCachedIssue(t, 42).id
+		id := readCachedIssue(t, 42).ID
 		search("sample/old", "", 0)
 		_, err := database.DB.Exec(`INSERT INTO users(id) VALUES('reader');
             INSERT INTO saved_issues(user_id,issue_id) VALUES('reader',?);
@@ -89,10 +97,10 @@ func TestGitHubRenameAndTransfer(t *testing.T) {
 			t.Fatal(err)
 		}
 		client := discoveryClient(t,
-			discoveryReply{target: "/repos/sample/new/issues/1", body: `{"id":42,"title":"Transferred","state":"open","html_url":"https://github.com/other/destination/issues/77"}`},
+			discoveryReply{target: "/repos/sample/new/issues/1", body: `{"id":42,"title":"Transferred","state":"open","body":null,"html_url":"https://github.com/other/destination/issues/77"}`},
 			discoveryReply{target: "/repos/other/destination", body: `{"visibility":"public","id":202,"owner":{"id":9},"language":"Python","stargazers_count":0,"forks_count":2,"description":"new project"}`},
 		)
-		changed, err := revalidate(t.Context(), client, readCachedIssue(t, 42))
+		changed, err := issues.Refresh(t.Context(), provider{client: client}, readCachedIssue(t, 42))
 		if err != nil || !changed {
 			t.Fatalf("transfer changed=%t, err %v", changed, err)
 		}
@@ -104,7 +112,7 @@ func TestGitHubRenameAndTransfer(t *testing.T) {
 		if err != nil || moved != 1 {
 			t.Fatalf("transfer did not replace project metadata: count %d, err %v", moved, err)
 		}
-		if sibling := readCachedIssue(t, 43); sibling.repo != "sample/new" || sibling.projectID != "101" {
+		if sibling := readCachedIssue(t, 43); sibling.Project.Name != "sample/new" || sibling.Project.ID != "101" {
 			t.Fatalf("transferred sibling: %+v", sibling)
 		}
 	})
@@ -125,10 +133,10 @@ func TestGitHubProjectScope(t *testing.T) {
 		}
 		stale := readCachedIssue(t, 1)
 		client := discoveryClient(t,
-			discoveryReply{target: "/repos/example/demo/issues/1", body: `{"id":1,"title":"Reported","state":"open","html_url":"https://github.com/example/demo/issues/1"}`},
+			discoveryReply{target: "/repos/example/demo/issues/1", body: `{"id":1,"title":"Reported","state":"open","body":null,"html_url":"https://github.com/example/demo/issues/1"}`},
 			discoveryReply{target: "/repos/example/demo", body: `{"visibility":"public","id":42,"owner":{"id":8}}`},
 		)
-		if changed, err := revalidate(t.Context(), client, stale); err != nil || !changed {
+		if changed, err := issues.Refresh(t.Context(), provider{client: client}, stale); err != nil || !changed {
 			t.Fatalf("promotion changed=%t, err %v", changed, err)
 		}
 
@@ -151,12 +159,12 @@ func TestGitHubProjectScope(t *testing.T) {
 		check(false)
 		// A queued check from before the promotion must not hide the
 		// newly identified project, even though its URL stayed the same.
-		for n, item := range []cachedIssue{stale, readCachedIssue(t, 1)} {
+		for n, item := range []issues.Cached{stale, readCachedIssue(t, 1)} {
 			client := discoveryClient(t,
 				discoveryReply{target: "/repos/example/demo/issues/1", status: 404},
 				discoveryReply{target: "/repos/example/demo", status: 404},
 			)
-			if changed, err := revalidate(t.Context(), client, item); err != nil || !changed {
+			if changed, err := issues.Refresh(t.Context(), provider{client: client}, item); err != nil || !changed {
 				t.Fatalf("unavailable changed=%t, err %v", changed, err)
 			}
 			check(n == 1)
@@ -164,13 +172,18 @@ func TestGitHubProjectScope(t *testing.T) {
 	})
 }
 
+func enableFeedChecks(t *testing.T) {
+	t.Helper()
+	enabled, reset, used := feedChecks.enabled, feedChecks.reset, feedChecks.used
+	t.Cleanup(func() { feedChecks.enabled, feedChecks.reset, feedChecks.used = enabled, reset, used })
+	feedChecks.enabled, feedChecks.reset, feedChecks.used = true, time.Now().Add(time.Minute), 0
+}
+
 func TestRefreshStaleSkipsOtherSources(t *testing.T) {
 	discoveryTest(t, func(t *testing.T) {
 		// No outbound request is expected, even for a lookalike URL.
 		scriptActivity(t)
-		enabled, reset, used := feedChecks.enabled, feedChecks.reset, feedChecks.used
-		defer func() { feedChecks.enabled, feedChecks.reset, feedChecks.used = enabled, reset, used }()
-		feedChecks.enabled, feedChecks.reset, feedChecks.used = true, time.Now().Add(time.Minute), 0
+		enableFeedChecks(t)
 		id := int64(1)
 		const link = "https://github.com/example/demo/issues/1"
 		batch := []models.Issue{
@@ -202,16 +215,18 @@ func TestActivityBeforeNamespaceLookup(t *testing.T) {
 					t.Fatal(err)
 				}
 				item := readCachedIssue(t, 42)
-				if item.projectID != "101" || item.namespaceID != "path:example" {
-					t.Fatalf("unexpected activity keys %s, %s", item.projectID, item.namespaceID)
+				if item.Project.ID != "101" || item.Project.NamespaceID != "path:example" {
+					t.Fatalf("unexpected activity keys %s, %s", item.Project.ID, item.Project.NamespaceID)
 				}
 				metadata := discoveryReply{target: "/repos/" + repo, body: `{"id":101,"owner":{"id":8},"visibility":"public","full_name":"example/project"}`}
 				if via == "search" {
-					client := discoveryClient(t, metadata, discoveryReply{target: "/repos/" + repo + "/contributors?anon=true&per_page=1", body: "[]"})
-					storeSearchResults(t.Context(), client, []SearchIssue{{ID: 42, Title: "New", Number: 7, HTMLURL: link, RepositoryURL: "https://api.github.com/repos/" + repo, CreatedAt: time.Now()}}, "Go")
+					client := discoveryClient(t, discoveryReply{target: searchTarget("Go", "good first issue", 1), body: results(hit(42, "project", "New", ""))}, metadata, discoveryReply{target: "/repos/" + repo + "/contributors?anon=true&per_page=1", body: "[]"})
+					if _, err := issues.Import(t.Context(), provider{client: client, language: "Go", label: "good first issue"}, 1); err != nil {
+						t.Fatal(err)
+					}
 				} else {
-					client := discoveryClient(t, discoveryReply{target: "/repos/" + repo + "/issues/7", body: `{"id":42,"title":"New","state":"open","html_url":"https://github.com/example/project/issues/7"}`}, metadata)
-					if changed, err := revalidate(t.Context(), client, item); err != nil || !changed {
+					client := discoveryClient(t, discoveryReply{target: "/repos/" + repo + "/issues/7", body: `{"id":42,"title":"New","state":"open","body":null,"html_url":"https://github.com/example/project/issues/7"}`}, metadata)
+					if changed, err := issues.Refresh(t.Context(), provider{client: client}, item); err != nil || !changed {
 						t.Fatalf("namespace update: changed %t, err %v", changed, err)
 					}
 				}
@@ -222,4 +237,182 @@ func TestActivityBeforeNamespaceLookup(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestDiscoveryPromotesLegacySiblingsAfterRefreshingBatch(t *testing.T) {
+	discoveryTest(t, func(t *testing.T) {
+		_, err := database.DB.Exec(`INSERT INTO issues(github_id,repo,title,url,created_at) VALUES
+            (1,'example/demo','First','https://github.com/example/demo/issues/7',CURRENT_TIMESTAMP),
+            (2,'example/demo','Closed sibling','https://github.com/example/demo/issues/8',CURRENT_TIMESTAMP),
+            (3,'example/other','Unavailable','https://github.com/example/other/issues/7',CURRENT_TIMESTAMP),
+            (4,'example/other','Not in batch','https://github.com/example/other/issues/8',CURRENT_TIMESTAMP);
+            UPDATE issues SET state='closed',closed_at=CURRENT_TIMESTAMP WHERE github_id=2;
+            UPDATE issues SET state='unavailable' WHERE github_id=3`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		text, err := json.Marshal(webTask)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sibling := SearchIssue{ID: 2, Number: 8, State: "open", Title: "Updated sibling", Body: text, CreatedAt: time.Now(),
+			HTMLURL: "https://github.com/example/demo/issues/8", RepositoryURL: "https://api.github.com/repos/example/demo"}
+		encoded, err := json.Marshal(sibling)
+		if err != nil {
+			t.Fatal(err)
+		}
+		contributors := func(repo string) discoveryReply {
+			return discoveryReply{target: "/repos/example/" + repo + "/contributors?anon=true&per_page=1", body: "[]"}
+		}
+		client := discoveryClient(t,
+			discoveryReply{target: searchTarget("Go", "good first issue", 3), body: results(
+				hit(1, "demo", "Updated first", webTask), string(encoded), hit(3, "other", "Updated other", webTask))},
+			discoveryReply{target: "/repos/example/demo", body: `{"id":101,"owner":{"id":8},"visibility":"public"}`},
+			contributors("demo"),
+			discoveryReply{target: "/repos/example/other", body: `{"id":102,"owner":{"id":8},"visibility":"public"}`},
+			contributors("other"),
+		)
+		if n, err := issues.Import(t.Context(), provider{client: client, language: "Go", label: "good first issue"}, 3); n != 0 || err != nil {
+			t.Fatalf("inserted %d rows, error %v", n, err)
+		}
+		for i, want := range []struct {
+			title, project string
+			checked        bool
+		}{
+			{"Updated first", "101", true},
+			{"Updated sibling", "101", true},
+			{"Updated other", "102", true},
+			{"Not in batch", "102", false},
+		} {
+			var title, project, owner, state string
+			var checked, closed, inferred bool
+			err := database.DB.QueryRow(`SELECT title,project_id,namespace_id,state,last_checked_at IS NOT NULL,
+                closed_at IS NOT NULL,COALESCE(language='TypeScript',0) FROM issues WHERE github_id=?`, i+1).
+				Scan(&title, &project, &owner, &state, &checked, &closed, &inferred)
+			if err != nil || title != want.title || project != want.project || owner != "8" || state != "open" || closed || checked != want.checked || inferred != want.checked {
+				t.Errorf("issue %d: title %q, project %s, owner %s, state %s, checked %t, closed %t, inferred %t, err %v",
+					i+1, title, project, owner, state, checked, closed, inferred, err)
+			}
+		}
+	})
+}
+
+func feedCard(t *testing.T, id int64) models.Issue {
+	t.Helper()
+	c := readCachedIssue(t, id)
+	return models.Issue{ID: c.ID, GitHubID: &id, Platform: c.Platform, Host: c.Host, ExternalID: c.ExternalID,
+		Repo: c.Project.Name, ProjectID: c.Project.ID, ProjectURL: c.Project.URL,
+		Namespace: c.Project.Namespace, NamespaceID: c.Project.NamespaceID,
+		URL: c.URL, LookupKey: c.LookupKey, State: string(c.State), Title: "Original"}
+}
+
+func TestRefreshStaleChecksPromotedSiblings(t *testing.T) {
+	discoveryTest(t, func(t *testing.T) {
+		_, err := database.DB.Exec(`INSERT INTO issues(github_id,repo,title,url,created_at) VALUES
+            (1,'example/demo','Original','https://github.com/example/demo/issues/1',CURRENT_TIMESTAMP),
+            (2,'example/demo','Original','https://github.com/example/demo/issues/2',CURRENT_TIMESTAMP),
+            (3,'example/other','Original','https://github.com/example/other/issues/1',CURRENT_TIMESTAMP),
+            (4,'example/demo','Original','https://github.com/example/demo/issues/3',CURRENT_TIMESTAMP);
+            UPDATE issues SET project_id='24' WHERE github_id=3`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		batch := []models.Issue{feedCard(t, 1), feedCard(t, 2), feedCard(t, 3), feedCard(t, 4)}
+		// The first lookup promotes the project and owner of issue 2 and
+		// just the owner of issue 3, after both cards have been selected.
+		useAuthenticatedGitHub(t, func(r *http.Request) string {
+			switch r.URL.Path {
+			case "/repos/example/demo/issues/1":
+				return `{"id":1,"title":"Original","state":"open","body":null,"html_url":"https://github.com/example/demo/issues/1"}`
+			case "/repos/example/demo/issues/2":
+				return `{"id":2,"title":"Closed","state":"closed","closed_at":"2026-01-01T00:00:00Z","body":null,"html_url":"https://github.com/example/demo/issues/2"}`
+			case "/repos/example/other/issues/1":
+				return `{"id":3,"title":"Closed","state":"closed","closed_at":"2026-01-01T00:00:00Z","body":null,"html_url":"https://github.com/example/other/issues/1"}`
+			case "/repos/example/demo/issues/3":
+				// A newer check finishes before this stale closure arrives.
+				if _, err := database.DB.Exec("UPDATE issues SET title='Newer',last_checked_at=CURRENT_TIMESTAMP WHERE github_id=4"); err != nil {
+					t.Fatal(err)
+				}
+				return `{"id":4,"title":"Stale","state":"closed","closed_at":"2026-01-01T00:00:00Z","body":null,"html_url":"https://github.com/example/demo/issues/3"}`
+			case "/repos/example/demo":
+				return `{"visibility":"public","id":23,"owner":{"id":8}}`
+			case "/repos/example/other":
+				return `{"visibility":"public","id":24,"owner":{"id":8}}`
+			default:
+				t.Fatalf("unexpected lookup %s", r.URL.Path)
+				return ""
+			}
+		})
+		enableFeedChecks(t)
+		if !RefreshStale(t.Context(), batch, map[int64]bool{1: true, 2: true, 3: true, 4: true}) {
+			t.Fatal("feed was not reselected")
+		}
+		var checked, closed, kept int
+		err = database.DB.QueryRow(`SELECT count(last_checked_at),count(*) FILTER (WHERE state='closed' AND github_id IN (2,3)),
+            count(*) FILTER (WHERE github_id=4 AND state='open' AND title='Newer')
+            FROM issues WHERE namespace_id='8'`).Scan(&checked, &closed, &kept)
+		if err != nil || checked != 4 || closed != 2 || kept != 1 {
+			t.Fatalf("checked %d, closed %d, preserved %d newer checks: %v", checked, closed, kept, err)
+		}
+	})
+}
+
+func TestRefreshCardOnlyRetriesMatchingPromotions(t *testing.T) {
+	discoveryTest(t, func(t *testing.T) {
+		_, err := database.DB.Exec(`INSERT INTO issues(github_id,repo,title,url,created_at)
+            VALUES(1,'example/demo','Original','https://github.com/example/demo/issues/1',CURRENT_TIMESTAMP)`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		old := feedCard(t, 1)
+		noRequests := provider{client: discoveryClient(t)}
+		for _, ids := range [][2]string{{"0", "8"}, {"-1", "8"}, {"023", "8"}, {"23", "owner"}, {"23", "path:other"}} {
+			if _, err := database.DB.Exec("UPDATE issues SET project_id=?,namespace_id=?", ids[0], ids[1]); err != nil {
+				t.Fatal(err)
+			}
+			if changed, err := issues.RefreshCard(t.Context(), noRequests, &old); !changed || err != nil {
+				t.Errorf("invalid promotion %v: reselect %t, err %v", ids, changed, err)
+			}
+		}
+		if _, err := database.DB.Exec("UPDATE issues SET project_id='23',namespace_id='8'"); err != nil {
+			t.Fatal(err)
+		}
+		for _, tc := range []struct {
+			name   string
+			change func(*models.Issue)
+		}{
+			{"local ID", func(c *models.Issue) { c.ID = 2 }},
+			{"external ID", func(c *models.Issue) { c.ExternalID = "2" }},
+			{"different project", func(c *models.Issue) { c.ProjectID = "77" }},
+			{"different owner", func(c *models.Issue) { c.NamespaceID = "55" }},
+			{"different path", func(c *models.Issue) { c.ProjectID = "path:example/other" }},
+			{"moved", func(c *models.Issue) { c.URL = "https://github.com/example/other/issues/1" }},
+			{"lookup key", func(c *models.Issue) { c.LookupKey = "2" }},
+			{"repository", func(c *models.Issue) { c.Repo = "example/other" }},
+			{"project URL", func(c *models.Issue) { c.ProjectURL = "https://github.com/example/other" }},
+			{"namespace", func(c *models.Issue) { c.Namespace = "other" }},
+		} {
+			card := old
+			tc.change(&card)
+			if changed, err := issues.RefreshCard(t.Context(), noRequests, &card); !changed || err != nil {
+				t.Errorf("%s: reselect %t, err %v", tc.name, changed, err)
+			}
+		}
+		// Filters must see the new IDs even when the check fails.
+		enableFeedChecks(t)
+		scriptActivity(t, discoveryReply{target: "/repos/example/demo/issues/1", status: http.StatusServiceUnavailable})
+		if !RefreshStale(t.Context(), []models.Issue{old}, map[int64]bool{old.ID: true}) {
+			t.Fatal("transient error hid a promotion")
+		}
+		// A promoted card needs reselecting even when the upstream content is unchanged.
+		client := discoveryClient(t, discoveryReply{target: "/repos/example/demo/issues/1",
+			body: `{"id":1,"title":"Original","body":null,"state":"open","html_url":"https://github.com/example/demo/issues/1"}`})
+		if changed, err := issues.RefreshCard(t.Context(), provider{client: client}, &old); !changed || err != nil {
+			t.Fatalf("reselect %t, err %v", changed, err)
+		}
+		var checked bool
+		if err := database.DB.QueryRow("SELECT last_checked_at IS NOT NULL FROM issues").Scan(&checked); err != nil || !checked {
+			t.Fatalf("promoted card checked %t, err %v", checked, err)
+		}
+	})
 }

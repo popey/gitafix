@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"gitafix/database"
+	"gitafix/issues"
 )
 
 type transportFunc func(*http.Request) (*http.Response, error)
@@ -25,6 +26,7 @@ func TestRevalidate(t *testing.T) {
 		fail                 bool
 	}{
 		{"blocked repo", 403, 403, `{"message":"Repository access blocked"}`, "unavailable", "unavailable", false},
+		{"missing credentials", 401, 0, "", "open", "open", true},
 		{"permission denied", 403, 0, `{"message":"Resource not accessible by personal access token"}`, "open", "open", true},
 		{"secondary limit", 403, 0, `{"message":"You have exceeded a secondary rate limit"}`, "open", "open", true},
 		{"removed repo", 404, 404, "", "unavailable", "unavailable", false},
@@ -32,10 +34,13 @@ func TestRevalidate(t *testing.T) {
 		{"temporary failure", 502, 0, "", "open", "open", true},
 		{"quota", 429, 0, "", "open", "open", true},
 		{"repo check inconclusive", 404, 503, "", "open", "open", true},
+		{"invalid state", 200, 0, `{"id":1,"title":"test","state":"unknown","body":null,"html_url":"https://github.com/example/demo/issues/12"}`, "open", "open", true},
+		{"missing close time", 200, 0, `{"id":1,"title":"test","state":"closed","body":null,"html_url":"https://github.com/example/demo/issues/12"}`, "open", "open", true},
+		{"truncated", 200, 0, `{"id":1,"title":"test","state":"open","body":null,"html_url":"https://github.com/example/demo/issues/12"}{`, "open", "open", true},
 		{"incomplete", 200, 0, "{}", "open", "open", true},
-		{"closed", 200, 200, `{"id":1,"title":"test","state":"closed","html_url":"https://github.com/example/demo/issues/12","closed_at":"2026-01-01T00:00:00Z"}`, "closed", "open", false},
-		{"reused path", 200, 0, `{"id":123,"state":"open","html_url":"https://github.com/example/demo/issues/12"}`, "unavailable", "open", false},
-		{"redirect", 301, 0, `{"id":1,"title":"test","state":"open","html_url":"https://github.com/example/moved/issues/65"}`, "open", "open", false},
+		{"closed", 200, 200, `{"id":1,"title":"test","state":"closed","body":null,"html_url":"https://github.com/example/demo/issues/12","closed_at":"2026-01-01T00:00:00Z"}`, "closed", "open", false},
+		{"reused path", 200, 0, `{"id":123,"title":"Another issue","state":"open","body":null,"html_url":"https://github.com/example/demo/issues/12"}`, "unavailable", "open", false},
+		{"redirect", 301, 0, `{"id":1,"title":"test","state":"open","body":null,"html_url":"https://github.com/example/moved/issues/65"}`, "open", "open", false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Cleanup(func() { validationPause.until = time.Time{} })
@@ -79,9 +84,7 @@ func TestRevalidate(t *testing.T) {
 				}
 				return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(body)), Header: header}, nil
 			})
-			changed, err := revalidate(context.Background(), client, cachedIssue{
-				id: 1, githubID: 1, repo: "example/demo", url: url, projectID: "path:example/demo", namespaceID: "path:example", lookupKey: "12",
-			})
+			changed, err := issues.Refresh(context.Background(), provider{client: client}, readCachedIssue(t, 1))
 			if (err != nil) != test.fail || changed == test.fail {
 				t.Fatalf("changed %t, err %v", changed, err)
 			}

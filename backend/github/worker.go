@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"gitafix/database"
+	"gitafix/issues"
 )
 
 // StartWorkers starts background goroutines for issue validation and fetching
@@ -135,8 +136,8 @@ func validateIssues() {
 			log.Println("Pausing validation to preserve GitHub quota")
 			break
 		}
-		var issue cachedIssue
-		err := database.DB.QueryRow("SELECT "+cachedColumns+" FROM issues WHERE id=? AND "+dueForValidation, id).Scan(issue.dest()...)
+		var issue issues.Cached
+		err := database.DB.QueryRow("SELECT "+issues.CachedColumns+" FROM issues WHERE id=? AND "+dueForValidation, id).Scan(issue.Dest()...)
 		if err == sql.ErrNoRows {
 			continue // Already checked, removed or no longer open.
 		}
@@ -144,14 +145,14 @@ func validateIssues() {
 			log.Printf("Error loading issue %d for validation: %v", id, err)
 			continue
 		}
-		changed, err := revalidate(context.Background(), client, issue)
+		changed, err := issues.Refresh(context.Background(), provider{client: client}, issue)
 		if err != nil {
 			if err == ErrRateLimited {
 				rateLimitHits++
 				log.Println("GitHub rate limited validation, ending this batch")
 				break
 			}
-			log.Printf("Error checking issue %d: %v", issue.id, err)
+			log.Printf("Error checking issue %d: %v", issue.ID, err)
 			// Avoid marking errors as fresh or spinning on a failed upstream.
 			time.Sleep(time.Second)
 			continue

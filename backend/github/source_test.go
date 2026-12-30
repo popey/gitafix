@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"gitafix/database"
+	"gitafix/issues"
 	"gitafix/sources"
 )
 
@@ -53,8 +54,10 @@ func TestAuthenticatedIssueVisibility(t *testing.T) {
 				}
 				useAuthenticatedGitHub(t, func(r *http.Request) string {
 					switch r.URL.Path {
+					case "/search/issues":
+						return results(hit(1, "demo", "updated", ""))
 					case "/repos/example/demo/issues/7":
-						return `{"id":1,"title":"updated","state":"open","html_url":"https://github.com/example/demo/issues/7"}`
+						return `{"id":1,"title":"updated","state":"open","body":null,"html_url":"https://github.com/example/demo/issues/7"}`
 					case "/repos/example/demo":
 						return tc.metadata
 					case "/repos/example/demo/contributors":
@@ -74,9 +77,9 @@ func TestAuthenticatedIssueVisibility(t *testing.T) {
 					}
 				}
 				// A search hit must not bypass the visibility check on an existing row.
-				storeSearchResults(t.Context(), githubClient, []SearchIssue{
-					{ID: 1, Number: 7, Title: "updated", HTMLURL: link, RepositoryURL: "https://api.github.com/repos/example/demo"},
-				}, "Go")
+				if _, err := issues.Import(t.Context(), provider{client: githubClient, language: "Go", label: "good first issue"}, 1); err != nil {
+					t.Fatal(err)
+				}
 				check("search", tc.title, "open", tc.title == "updated")
 				if _, err := database.DB.Exec(`UPDATE issues SET title='original',last_checked_at=NULL`); err != nil {
 					t.Fatal(err)
@@ -146,21 +149,39 @@ func TestDisabledGitHub(t *testing.T) {
 }
 
 func TestContributorPagination(t *testing.T) {
+	const last = `<https://api.github.com/repositories/42/contributors?per_page=1&page=72>; rel="last"`
 	for _, tc := range []struct {
-		link string
-		want *int
+		name, link, body string
+		want             *int
 	}{
-		{"https://api.github.com/repos/example/demo/contributors?per_page=1&page=72", new(72)},
-		{"https://example.org/repos/example/demo/contributors?per_page=1&page=72", nil},
-		{"https://api.github.com/repos/example/demo/contributors?per_page=1&page=72&token=example", nil},
-		{"https://api.github.com/repos/example/../demo/contributors?per_page=1&page=72", nil},
+		{"empty", "", "[]", new(0)},
+		{"single", "", "[{}]", new(1)},
+		{"paginated", last, "[{}]", new(72)},
+		{"named project", strings.Replace(last, "repositories/42", "repos/example/demo", 1), "[{}]", new(72)},
+		{"wrong host", strings.Replace(last, "api.github.com", "example.org", 1), "[{}]", nil},
+		{"credential in query", strings.Replace(last, "page=72", "page=72&token=example", 1), "[{}]", nil},
+		{"invalid path", strings.Replace(last, "repositories/42", "repos/example/../demo", 1), "[{}]", nil},
+		{"wrong page size", strings.Replace(last, "per_page=1", "per_page=50", 1), "[{}]", nil},
+		{"wrong endpoint", strings.Replace(last, "contributors", "issues", 1), "[{}]", nil},
+		{"no last page", strings.Replace(last, "last", "next", 1), "[{}]", nil},
+		{"inconsistent", last, "[]", nil},
+		{"missing body", last, "", nil},
+		{"partial", "", "[{}]{", nil},
+		{"null", "", "null", nil},
+		{"no contributor", "", "[null]", nil},
 	} {
-		header := http.Header{}
-		header.Set("Link", `<`+tc.link+`>; rel="last"`)
-		client := discoveryClient(t, discoveryReply{target: "/repos/example/demo/contributors?anon=true&per_page=1", header: header, body: "[{}]"})
-		got := fetchContributorCount(t.Context(), client, "example/demo")
-		if (got == nil) != (tc.want == nil) || (got != nil && *got != *tc.want) {
-			t.Errorf("unexpected contributor count for pagination link %q", tc.link)
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			header := http.Header{}
+			header.Set("Link", tc.link)
+			client := discoveryClient(t, discoveryReply{target: "/repos/example/demo/contributors?anon=true&per_page=1", header: header, body: tc.body})
+			got := fetchContributorCount(t.Context(), client, "example/demo")
+			if tc.want == nil {
+				if got != nil {
+					t.Fatalf("expected unknown count, got %d", *got)
+				}
+			} else if got == nil || *got != *tc.want {
+				t.Fatalf("expected %d contributors", *tc.want)
+			}
+		})
 	}
 }

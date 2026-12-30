@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"gitafix/database"
+	"gitafix/issues"
 	"gitafix/sources"
 )
 
@@ -106,7 +107,7 @@ func hit(id int, repo, title, body string) string {
 	if body != "" {
 		encodedBody = strconv.Quote(body)
 	}
-	return fmt.Sprintf(`{"id":%d,"number":7,"title":%q,"body":%s,"created_at":"2026-01-01T00:00:00Z",
+	return fmt.Sprintf(`{"id":%d,"number":7,"state":"open","title":%q,"body":%s,"created_at":"2026-01-01T00:00:00Z",
 		"html_url":"https://github.com/example/%s/issues/7","repository_url":"https://api.github.com/repos/example/%s",
 		"labels":[{"name":"good first issue"}],"comments":3}`, id, title, encodedBody, repo, repo)
 }
@@ -115,13 +116,17 @@ func results(hits ...string) string {
 	return `{"items":[` + strings.Join(hits, ",") + `]}`
 }
 
+func incompleteResults(hits ...string) string {
+	return `{"incomplete_results":true,"items":[` + strings.Join(hits, ",") + `]}`
+}
+
 func TestDiscoveryRefresh(t *testing.T) {
 	discoveryTest(t, func(t *testing.T) {
 		first := searchTarget("C++", "good first issue", 30)
 		second := searchTarget("C++", "help wanted", 20)
 		task := hit(42, "mixed", "Update page", webTask)
 		client := discoveryClient(t,
-			discoveryReply{target: first, body: results(task, hit(43, "empty", "No body", ""))},
+			discoveryReply{target: first, body: incompleteResults(task, hit(43, "empty", "No body", ""))},
 			discoveryReply{target: "/repos/example/mixed", body: `{"visibility":"public","id":101,"owner":{"id":8},"language":"Python","stargazers_count":20}`},
 			discoveryReply{target: "/repos/example/mixed/contributors?anon=true&per_page=1", body: "[{}]"},
 			discoveryReply{target: "/repos/example/empty", body: `{"visibility":"public","id":102,"owner":{"id":8},"language":null}`},
@@ -220,12 +225,19 @@ func TestDiscoverySearchFailure(t *testing.T) {
 		body   string
 	}{
 		{"malformed", 200, `{"items":[`},
+		{"missing items", 200, `{"incomplete_results":true}`},
+		{"malformed items", 200, `{"items":{}}`},
+		{"missing credentials", 401, results(hit(99, "ignored", "Unavailable", ""))},
+		{"permission denied", 403, `{"message":"Resource not accessible by personal access token"}`},
 		{"transient", 503, results(hit(99, "ignored", "Unavailable", ""))},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			discoveryTest(t, func(t *testing.T) {
 				client := discoveryClient(t,
 					discoveryReply{target: searchTarget("C#", "good first issue", 30), status: test.status, body: test.body},
+					discoveryReply{target: searchTarget("C#", "help wanted", 20), body: results(hit(42, "demo", "Second label", ""))},
+					discoveryReply{target: "/repos/example/demo", body: `{"visibility":"public","id":101,"owner":{"id":8}}`},
+					discoveryReply{target: "/repos/example/demo/contributors?anon=true&per_page=1", body: "[]"},
 					discoveryReply{target: searchTarget("Go", "good first issue", 30), body: results()},
 					discoveryReply{target: searchTarget("Go", "help wanted", 20), body: results()},
 				)
@@ -233,9 +245,13 @@ func TestDiscoverySearchFailure(t *testing.T) {
 				if err := fetchIssuesForLanguages(t.Context(), client, []string{"C#", "Go"}); err != nil {
 					t.Fatal(err)
 				}
-				// Both the failed C# search and the successful Go search incur a delay.
-				if elapsed := time.Since(start); elapsed != 4*time.Second {
-					t.Fatalf("elapsed %v, want 4s", elapsed)
+				var title string
+				if err := database.DB.QueryRow("SELECT title FROM issues WHERE github_id=42").Scan(&title); err != nil || title != "Second label" {
+					t.Fatalf("second label returned %q, err %v", title, err)
+				}
+				// Both languages incur a delay, plus one contributor lookup.
+				if elapsed := time.Since(start); elapsed != 4*time.Second+100*time.Millisecond {
+					t.Fatalf("elapsed %v, want 4.1s", elapsed)
 				}
 			})
 		})
@@ -289,6 +305,49 @@ func TestDiscoveryQuota(t *testing.T) {
 	}
 }
 
+func TestLegacyContributorRefresh(t *testing.T) {
+	for _, tc := range []struct {
+		name, body   string
+		status, want int
+	}{
+		{"quota exhausted", "", 0, 250},
+		{"failed", "", 502, 250},
+		{"malformed", "null", 200, 250},
+		{"confirmed zero", "[]", 200, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			discoveryTest(t, func(t *testing.T) {
+				if _, err := database.DB.Exec(`INSERT INTO issues(github_id,repo,title,url,repo_contributors,created_at)
+                    VALUES(42,'example/demo','Original','https://github.com/example/demo/issues/7',250,CURRENT_TIMESTAMP)`); err != nil {
+					t.Fatal(err)
+				}
+				replies := []discoveryReply{
+					{target: knownSearchTarget("good-first-issue", 1), body: results(hit(42, "demo", "Updated", ""))},
+					{target: "/repos/example/demo", body: `{"visibility":"public","id":23,"owner":{"id":8}}`},
+				}
+				if tc.status == 0 {
+					h := http.Header{}
+					h.Set("X-RateLimit-Limit", "60")
+					h.Set("X-RateLimit-Remaining", "0")
+					h.Set("X-RateLimit-Reset", strconv.FormatInt(time.Now().Add(time.Hour).Unix(), 10))
+					replies[1].header = h
+				} else {
+					replies = append(replies, discoveryReply{target: "/repos/example/demo/contributors?anon=true&per_page=1", status: tc.status, body: tc.body})
+				}
+				p := provider{client: discoveryClient(t, replies...), repo: "example/demo"}
+				if n, err := issues.Import(t.Context(), p, 1); err != nil || n != 0 {
+					t.Fatalf("inserted %d, err %v", n, err)
+				}
+				var count int
+				err := database.DB.QueryRow("SELECT repo_contributors FROM issues WHERE github_id=42 AND project_id='23' AND title='Updated'").Scan(&count)
+				if err != nil || count != tc.want {
+					t.Fatalf("got %d contributors, want %d, err %v", count, tc.want, err)
+				}
+			})
+		})
+	}
+}
+
 func TestDiscoveryCanceledBeforeSearch(t *testing.T) {
 	discoveryTest(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
@@ -331,6 +390,138 @@ func TestDiscoveryCancelDuringRequest(t *testing.T) {
 		})
 		if err := fetchIssuesForLanguages(ctx, client, []string{"Go", "Rust"}); !errors.Is(err, context.Canceled) {
 			t.Fatalf("expected cancellation, got %v", err)
+		}
+	})
+}
+
+func TestDiscoveryIncompleteResultsKeepValidPublicHits(t *testing.T) {
+	discoveryTest(t, func(t *testing.T) {
+		bad := hit(7, "broken", "Incomplete", "")
+		partial := incompleteResults(
+			strings.Replace(bad, `"body":null,`, "", 1),
+			strings.Replace(bad, `"state":"open",`, "", 1),
+			strings.Replace(bad, `"state":"open",`, `"state":"open","closed_at":"2026-01-01T00:00:00Z",`, 1),
+			strings.Replace(bad, `"number":7`, `"number":"invalid"`, 1),
+			hit(42, "demo", "Public", ""), hit(43, "private", "Private", ""),
+		)
+		var searches int
+		useAuthenticatedGitHub(t, func(r *http.Request) string {
+			switch r.URL.Path {
+			case "/search/issues":
+				searches++
+				if strings.Contains(r.URL.Query().Get("q"), `label:"good first issue"`) {
+					return partial
+				}
+				return results()
+			case "/repos/example/demo":
+				return `{"visibility":"public","id":101,"owner":{"id":8}}`
+			case "/repos/example/demo/contributors":
+				return "[]"
+			case "/repos/example/private":
+				return `{"visibility":"private","id":102,"owner":{"id":8}}`
+			default:
+				t.Fatalf("unexpected metadata lookup %s", r.URL.Path)
+				return ""
+			}
+		})
+		if err := FetchIssuesForLanguages([]string{"Go"}); err != nil {
+			t.Fatal(err)
+		}
+		var count, public int
+		err := database.DB.QueryRow("SELECT count(*),count(*) FILTER (WHERE github_id=42 AND title='Public') FROM issues").Scan(&count, &public)
+		if err != nil || searches != 2 || count != 1 || public != 1 {
+			t.Fatalf("%d searches, %d stored, %d public hits, err %v", searches, count, public, err)
+		}
+	})
+}
+
+func knownSearchTarget(label string, limit int) string {
+	return "/search/issues?per_page=" + strconv.Itoa(limit) + "&q=" + url.QueryEscape("repo:example/demo is:public is:issue is:open label:"+label)
+}
+
+func TestKnownRepositorySearchFailure(t *testing.T) {
+	for failed, name := range []string{"dashed", "spaced"} {
+		t.Run(name, func(t *testing.T) {
+			discoveryTest(t, func(t *testing.T) {
+				good := hit(42, "demo", "Kept", "")
+				pages := []discoveryReply{
+					{target: knownSearchTarget("good-first-issue", 10), body: results(good, good)},
+					{target: knownSearchTarget(`"good first issue"`, 10), body: results(good, good)},
+				}
+				pages[failed].status = http.StatusBadGateway
+				pages[failed].body = results(hit(99, "demo", "Bad gateway", ""))
+				client := discoveryClient(t, pages[0], pages[1],
+					discoveryReply{target: "/repos/example/demo", body: `{"visibility":"public","id":101,"owner":{"id":8}}`},
+					discoveryReply{target: "/repos/example/demo/contributors?anon=true&per_page=1", body: "[]"})
+				p := provider{client: client, repo: "example/demo"}
+				if n, err := issues.Import(t.Context(), p, 20); err != nil || n != 1 {
+					t.Fatalf("imported %d, err %v", n, err)
+				}
+				var title string
+				if err := database.DB.QueryRow("SELECT title FROM issues WHERE github_id=42 AND last_checked_at IS NULL").Scan(&title); err != nil || title != "Kept" {
+					t.Fatalf("remaining search result %q, err %v", title, err)
+				}
+			})
+		})
+	}
+}
+
+func TestSecondaryLimitStopsBothLabelSearches(t *testing.T) {
+	for _, message := range []string{"You have exceeded a secondary rate limit.", "Abuse detection mechanism triggered."} {
+		t.Run(message, func(t *testing.T) {
+			discoveryTest(t, func(t *testing.T) {
+				// A secondary limit can apply while the primary quota is healthy.
+				header := http.Header{}
+				header.Set("X-RateLimit-Remaining", "28")
+				requests := 0
+				client := testClient(t, "", func(*http.Request) (*http.Response, error) {
+					requests++
+					body := strings.NewReader(fmt.Sprintf(`{"message":%q}`, message))
+					return &http.Response{StatusCode: http.StatusForbidden, Header: header, Body: io.NopCloser(body)}, nil
+				})
+				if err := fetchIssuesForLanguages(t.Context(), client, []string{"Go", "Rust"}); !errors.Is(err, ErrRateLimited) || requests != 1 {
+					t.Errorf("language search: %d requests, error %v", requests, err)
+				}
+				requests = 0
+				if _, err := fetchRepoGoodFirstIssues(t.Context(), client, "example/demo", 20); !errors.Is(err, ErrRateLimited) || requests != 1 {
+					t.Errorf("known repository search: %d requests, error %v", requests, err)
+				}
+			})
+		})
+	}
+}
+
+func TestKnownRepositoryFallbackRespectsCancellationAndQuota(t *testing.T) {
+	discoveryTest(t, func(t *testing.T) {
+		first := knownSearchTarget("good-first-issue", 10)
+		for _, reply := range []discoveryReply{
+			{target: first, status: http.StatusTooManyRequests},
+			{target: first, status: http.StatusForbidden, header: http.Header{"Retry-After": {"20"}}},
+		} {
+			if _, err := fetchRepoGoodFirstIssues(t.Context(), discoveryClient(t, reply), "example/demo", 20); !errors.Is(err, ErrRateLimited) {
+				t.Fatalf("HTTP %d: got %v", reply.status, err)
+			}
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		client := discoveryClient(t, discoveryReply{target: first, status: http.StatusBadGateway})
+		if _, err := fetchRepoGoodFirstIssues(ctx, client, "example/demo", 20); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("expected cancellation between label searches, got %v", err)
+		}
+	})
+}
+
+func TestKnownRepositoryPartialPagesRespectTotalLimit(t *testing.T) {
+	discoveryTest(t, func(t *testing.T) {
+		good := hit(42, "demo", "Kept", "")
+		client := discoveryClient(t,
+			discoveryReply{target: knownSearchTarget("good-first-issue", 2), body: incompleteResults(good)},
+			// The remaining slot is a duplicate. Ignore any excess hits.
+			discoveryReply{target: knownSearchTarget(`"good first issue"`, 1), body: results(good, hit(99, "demo", "Overflow", ""))},
+			discoveryReply{target: "/repos/example/demo", body: `{"visibility":"public","id":101,"owner":{"id":8}}`},
+			discoveryReply{target: "/repos/example/demo/contributors?anon=true&per_page=1", body: "[]"})
+		if n, err := issues.Import(t.Context(), provider{client: client, repo: "example/demo"}, 2); err != nil || n != 1 {
+			t.Fatalf("imported %d, err %v", n, err)
 		}
 	})
 }

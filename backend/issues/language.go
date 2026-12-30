@@ -1,18 +1,12 @@
-package github
+package issues
 
 import (
 	"path"
 	"regexp"
 	"strings"
-)
 
-// Rows from before repo_language was added have the repository language in
-// language. Keep that fallback so an edit can remove an earlier override.
-// A transfer can leave repo_language empty. Retain the issue language
-// until the task or repository supplies a replacement.
-const refreshContent = `title=?, description=?, detected_language=?, language_confidence=?,
-    repo_language=COALESCE(repo_language,language,''),
-    language=COALESCE(NULLIF(?,''),NULLIF(repo_language,''),language,'')`
+	"github.com/abadojack/whatlanggo"
+)
 
 // A bare filename may just name sample input. Require a repository-relative
 // source path, optionally followed by a line number or range.
@@ -95,4 +89,26 @@ func issueLanguage(body string) string {
 		return ""
 	}
 	return file
+}
+
+// detectHumanLanguage detects the written language of issue text
+// Returns ISO 639-1 code (e.g., "en", "fr", "de") and confidence (0.0-1.0)
+func detectHumanLanguage(title, body string) (lang string, confidence float64) {
+	// Combine title and body for better detection
+	text := title + " " + body
+
+	// Skip if too short (likely code-only)
+	if len(strings.TrimSpace(text)) < 50 {
+		return "en", 0.0 // Default to English with 0 confidence
+	}
+
+	info := whatlanggo.Detect(text)
+
+	// Get ISO 639-1 code
+	langCode := info.Lang.Iso6391()
+	if langCode == "" {
+		return "en", 0.0 // Unknown language defaults to English
+	}
+
+	return langCode, info.Confidence
 }
