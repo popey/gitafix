@@ -94,11 +94,111 @@ unprivileged account with access to `DATA_DIR` (defaults to ./data).
   start the previous configuration, images and original database together.
   Preserve and reconcile any newer writes before switching back.
 
+### Upgrading issue storage
+
+The catalogue identifies an issue by `(platform, host, external_id)` and a
+project by `(platform, host, project_id)`. Treat these IDs as opaque strings.
+A tracker with local ticket numbers can encode its tracker ID and ticket
+number together, for example `["tracker:a",1]`. The display path (`repo`),
+namespace, web links and lookup coordinates can change independently.
+Saves, swipes and flags still reference the local integer `id`.
+
+Existing rows become GitHub.com issues. Their numeric `github_id` is also
+returned as a string in `external_id`. Other sources omit `github_id`.
+Older databases lack repository and owner IDs. Gitafix gives those rows
+provisional, case-insensitive `path:` keys and resolves matching keys
+when GitHub supplies verified repository metadata. GitHub remains the
+only active source in this release.
+
+The first startup rebuilds the issues table and indexes in a transaction.
+Rehearse on a private restore and allow space for the old and new tables,
+indexes, SQLite journal and snapshots. Check the migration time before
+scheduling downtime. The database file can retain reusable free space.
+Stop writes and take a verified snapshot before upgrading.
+
+Each table rebuild checks its incoming and outgoing foreign keys. A broken
+reference rolls back the upgrade and identifies the table and row ID.
+Ordinary restarts leave existing orphaned rows untouched. Run
+`PRAGMA foreign_key_check` on a private copy to investigate them.
+
+**Rollback requires the pre-upgrade snapshot.** Older binaries assume
+every issue has a GitHub ID. If rollback is necessary, stop both services
+and preserve the entire migrated data directory for reconciling newer
+writes. Restore the final pre-upgrade snapshot into a new private directory.
+
+```sh
+set -eu
+umask 077
+rollback=$(mktemp -d /private/path/to/rollback.XXXXXX)
+sqlite3 -bail "$rollback/gitafix.db" ".restore /private/path/to/pre-upgrade.db"
+sqlite3 -readonly "$rollback/gitafix.db" 'PRAGMA integrity_check; PRAGMA foreign_key_check;
+  SELECT count(*) FROM users; SELECT count(*) FROM issues;
+  SELECT count(*) FROM saved_issues; SELECT count(*) FROM swipe_history;
+  SELECT count(*) FROM issue_flags;'
+```
+
+Expect `ok`, no foreign key errors and the same five counts as at cutover.
+Give the backend user access to the restored directory. Restore the previous
+Compose configuration and image tags, set `DATA_DIR` to this directory and
+verify the old stack privately before resuming traffic. Reconcile any writes
+since the snapshot before reopening the site.
+
 ### GitHub access
 
 A token is optional. For higher rate limits, export GITHUB_TOKEN for the
 Go process or copy .env.example to .env for Compose. Use an expiring
 read-only token limited to public data. Never grant private repository access.
+
+### Private issue source settings
+
+GitHub is the only active importer. Leave `ISSUE_SOURCES` unset or empty for
+GitHub alone. An explicit JSON array replaces the default. Use `[]` to stop
+all outbound source requests, including profile lookups, without deleting
+cached issues or saves. `-serve-only` also suppresses these requests.
+
+Set this in the backend environment or a private Compose `.env`. Keep all
+operator settings out of the public `config.json` and `/api/config`.
+
+```dotenv
+ISSUE_SOURCES='[{"platform":"github","requests_per_minute":300,"timeout_seconds":20}]'
+```
+
+Each source gets a separate rolling one-minute budget, including redirects.
+The default is 600 requests for GitHub and 60 for other services. Choose
+3 to 1,200 requests per minute for GitHub, or 1 to 1,200 for other services.
+A GitHub search, repository lookup and contributor count take three requests
+before any redirects. Keep room for validation and concurrent profile lookups.
+The timeout is 1 to 60 seconds (default 30).
+Existing GitHub quota reserves and shorter validation deadlines still apply.
+Authenticated issue refreshes check repository visibility. PR activity searches
+use anonymous access because those results omit repository visibility.
+
+The backend validates settings for future importers at startup. Including
+one of these entries prepares a client but makes no requests until its
+adapter is available. Use one entry per platform with 1 to 100 distinct
+operator-approved seeds. GitHub retains its built-in label and language
+searches and accepts only the two budget settings.
+
+| Platform | Service | Example seed ID | Credential policy |
+| --- | --- | --- | --- |
+| `gitlab` | [GitLab.com](https://docs.gitlab.com/api/projects/) | `123` (numeric project ID as a string) | `GITLAB_TOKEN` |
+| `codeberg` | [Codeberg](https://forgejo.org/docs/latest/user/api/usage/) | `example/tools` | `CODEBERG_TOKEN` |
+| `launchpad` | [Launchpad](https://api.launchpad.net/devel/) | `example` or `ubuntu/+source/example` | Anonymous only |
+| `sourcehut` | [todo.sr.ht](https://docs.sourcehut.org/todo.sr.ht/) | Tracker resource ID | This configuration requires `SOURCEHUT_TOKEN` |
+
+For example, to validate a GitLab project, a language hint and a local
+beginner label alongside the default GitHub client, use the following value.
+
+```dotenv
+ISSUE_SOURCES='[{"platform":"github"},{"platform":"gitlab","seeds":[{"id":"123","language_hint":"Go"}],"label_aliases":{"easy":"beginner"}}]'
+```
+
+Language hints are optional per seed. Up to 50 label aliases may map to
+`good first issue`, `beginner` or `help wanted`. Service hosts are fixed.
+Clients check HTTPS destinations for API calls, pagination and redirects.
+Use anonymous access wherever possible and a distinct read-only credential
+for each service that needs one. Leave credentials out of URLs and the
+JSON settings. A credential never makes a private project eligible.
 
 ## Usage
 
@@ -136,7 +236,27 @@ While viewing an issue's details:
 - Tap the **❤️ heart** to favorite the repo (issues from favorited repos/orgs get boosted)
 - Tap the **⋮ menu** to favorite the org, or block the repo/org entirely
 
-Blocked repos and orgs will never appear in your swipe feed again. Manage your lists from the Profile page.
+Blocking a project or group refreshes discovery immediately. Manage your
+lists from Profile. Your saves and history remain available.
+
+Each action applies to one project or group on one service and host. A group
+action covers projects whose direct parent has that group ID. For a nested
+path such as `team/subgroup/api`, it affects `team/subgroup` projects and
+leaves sibling and child groups alone. Trackers without an explicit parent
+offer only project actions. GitHub profile activity only boosts GitHub projects.
+
+Clients changing `/api/favorites` or `/api/blocks` send `platform`, `host`,
+`item_type` and `target_id`. For `repo` use the issue's `project_id`. For
+`org` use its `namespace_id`. The server gets the display path from the
+catalogue, so long nested names are supported. A removal still works by ID
+after a rename or after the last cached issue disappears.
+
+Older requests with only `item_type` and `item_name` (up to 150 bytes) apply
+to GitHub.com. On upgrade, existing entries also belong to GitHub.com. Case
+variants of the same target and relationship for one account collapse into the
+earliest entry. Provisional GitHub keys use the case-insensitive path until
+a matching lookup supplies a native ID. A path change before the first
+verified lookup cannot always be distinguished from a transfer.
 
 ## Privacy
 
@@ -221,12 +341,19 @@ docker compose exec -T backend ./gitafix -recheck https://github.com/OWNER/REPO/
 
 ```sh
 go vet -C backend ./...
-go test -C backend -race -shuffle=on ./...
+go test -C backend -race -shuffle=on -coverpkg=./... -coverprofile=coverage.out ./...
+go tool -C backend cover -func=coverage.out
 npm --prefix frontend ci
 npm --prefix frontend test
 npm --prefix frontend run build
 (cd frontend && npx playwright install chromium && npm run test:browser)
 ```
+
+The Go commands measure statement coverage across all backend packages, including
+handler code exercised by the router tests. Browser and shell tests are excluded.
+The backend CI job reports the total and up to ten uncovered functions without
+a pass threshold. Download the `go-coverage` artifact and extract `coverage.out`
+into `backend/` at the tested commit to inspect it with the same `go tool` command.
 
 The frontend store tests run offline with simulated API responses.
 Browser tests need the sqlite3 CLI. They use a temporary database, the built frontend and a local API without scheduled workers. The Go handler tests use a disposable SQLite database. API routes are registered

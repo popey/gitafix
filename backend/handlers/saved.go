@@ -34,19 +34,24 @@ func SaveIssue(w http.ResponseWriter, r *http.Request) {
 }
 
 func GetSavedIssues(w http.ResponseWriter, r *http.Request) {
-	userID := accountID(r)
+	getSavedIssues(w, r, false)
+}
 
-	query := `
-		SELECT s.id, s.timestamp, i.id, i.github_id, i.title, COALESCE(i.description,''), i.repo, COALESCE(i.language,''), COALESCE(i.tags,'[]'), i.url, i.created_at,
-			COALESCE(i.comment_count, 0), COALESCE(i.repo_stars, 0), COALESCE(i.repo_description, ''),
-			COALESCE(i.repo_contributors, 0), COALESCE(i.repo_forks, 0), COALESCE(i.state, 'open')
-		FROM saved_issues s
-		JOIN issues i ON s.issue_id = i.id
-		WHERE s.user_id = ?
-		ORDER BY s.timestamp DESC
-	`
+func GetRankedSavedIssues(w http.ResponseWriter, r *http.Request) {
+	getSavedIssues(w, r, true)
+}
 
-	rows, err := database.DB.Query(query, userID)
+func getSavedIssues(w http.ResponseWriter, r *http.Request, ranked bool) {
+	score, order := "0", "s.timestamp DESC"
+	if ranked {
+		score, order = "COALESCE(s.preference_score,0)", "s.preference_score DESC, s.timestamp DESC"
+	}
+	rows, err := database.DB.QueryContext(r.Context(), `
+        SELECT `+issueColumns+`, s.id, s.timestamp, `+score+`
+        FROM saved_issues s
+        JOIN issues i ON s.issue_id = i.id
+        WHERE s.user_id = ?
+        ORDER BY `+order, accountID(r))
 	if err != nil {
 		http.Error(w, "Failed to fetch saved issues", http.StatusInternalServerError)
 		log.Printf("Error fetching saved issues: %v", err)
@@ -54,49 +59,23 @@ func GetSavedIssues(w http.ResponseWriter, r *http.Request) {
 	}
 	defer rows.Close()
 
-	var savedIssues []models.SavedIssue
+	savedIssues := []models.SavedIssue{}
 	for rows.Next() {
 		var si models.SavedIssue
-		var tagsJSON string
-
-		err := rows.Scan(
-			&si.ID,
-			&si.SavedAt,
-			&si.Issue.ID,
-			&si.Issue.GitHubID,
-			&si.Issue.Title,
-			&si.Issue.Description,
-			&si.Issue.Repo,
-			&si.Issue.Language,
-			&tagsJSON,
-			&si.Issue.URL,
-			&si.Issue.CreatedAt,
-			&si.Issue.CommentCount,
-			&si.Issue.RepoStars,
-			&si.Issue.RepoDescription,
-			&si.Issue.RepoContributors,
-			&si.Issue.RepoForks,
-			&si.Issue.State,
-		)
-		if err != nil {
+		if err := scanIssue(rows, &si.Issue, &si.ID, &si.SavedAt, &si.PreferenceScore); err != nil {
+			http.Error(w, "Failed to fetch saved issues", http.StatusInternalServerError)
 			log.Printf("Error scanning saved issue: %v", err)
-			continue
+			return
 		}
-
-		if tagsJSON != "" {
-			json.Unmarshal([]byte(tagsJSON), &si.Issue.Tags)
-		}
-
 		savedIssues = append(savedIssues, si)
 	}
-
-	response := models.SavedIssuesResponse{SavedIssues: savedIssues}
-	if response.SavedIssues == nil {
-		response.SavedIssues = []models.SavedIssue{}
+	if rows.Err() != nil {
+		http.Error(w, "Failed to fetch saved issues", http.StatusInternalServerError)
+		return
 	}
 
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(response)
+	json.NewEncoder(w).Encode(models.SavedIssuesResponse{SavedIssues: savedIssues})
 }
 
 func DeleteSavedIssue(w http.ResponseWriter, r *http.Request) {
@@ -121,71 +100,4 @@ func DeleteSavedIssue(w http.ResponseWriter, r *http.Request) {
 		"success": true,
 		"deleted": rowsAffected > 0,
 	})
-}
-
-func GetRankedSavedIssues(w http.ResponseWriter, r *http.Request) {
-	userID := accountID(r)
-
-	query := `
-		SELECT s.id, s.preference_score, s.timestamp, i.id, i.github_id, i.title, COALESCE(i.description,''), i.repo, COALESCE(i.language,''), COALESCE(i.tags,'[]'), i.url, i.created_at,
-			COALESCE(i.comment_count, 0), COALESCE(i.repo_stars, 0), COALESCE(i.repo_description, ''),
-			COALESCE(i.repo_contributors, 0), COALESCE(i.repo_forks, 0), COALESCE(i.state, 'open')
-		FROM saved_issues s
-		JOIN issues i ON s.issue_id = i.id
-		WHERE s.user_id = ?
-		ORDER BY s.preference_score DESC, s.timestamp DESC
-	`
-
-	rows, err := database.DB.Query(query, userID)
-	if err != nil {
-		http.Error(w, "Failed to fetch ranked saved issues", http.StatusInternalServerError)
-		log.Printf("Error fetching ranked saved issues: %v", err)
-		return
-	}
-	defer rows.Close()
-
-	var savedIssues []models.SavedIssue
-	for rows.Next() {
-		var si models.SavedIssue
-		var tagsJSON string
-
-		err := rows.Scan(
-			&si.ID,
-			&si.PreferenceScore,
-			&si.SavedAt,
-			&si.Issue.ID,
-			&si.Issue.GitHubID,
-			&si.Issue.Title,
-			&si.Issue.Description,
-			&si.Issue.Repo,
-			&si.Issue.Language,
-			&tagsJSON,
-			&si.Issue.URL,
-			&si.Issue.CreatedAt,
-			&si.Issue.CommentCount,
-			&si.Issue.RepoStars,
-			&si.Issue.RepoDescription,
-			&si.Issue.RepoContributors,
-			&si.Issue.RepoForks,
-			&si.Issue.State,
-		)
-		if err != nil {
-			log.Printf("Error scanning ranked saved issue: %v", err)
-			continue
-		}
-
-		if tagsJSON != "" {
-			json.Unmarshal([]byte(tagsJSON), &si.Issue.Tags)
-		}
-
-		savedIssues = append(savedIssues, si)
-	}
-
-	response := models.SavedIssuesResponse{SavedIssues: savedIssues}
-	if response.SavedIssues == nil {
-		response.SavedIssues = []models.SavedIssue{}
-	}
-
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(response)
 }

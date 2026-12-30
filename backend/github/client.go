@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"log"
 	"net/http"
-	"net/url"
-	"os"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -15,9 +15,22 @@ import (
 
 	"gitafix/config"
 	"gitafix/database"
-
-	"github.com/abadojack/whatlanggo"
+	"gitafix/sources"
 )
+
+var githubClient *sources.Client
+
+// SetClient runs once before starting the server. A nil client disables all
+// external GitHub calls without changing cached issues or saved links.
+func SetClient(client *sources.Client) { githubClient = client }
+
+func request(ctx context.Context, client *sources.Client, raw string) (*http.Response, error) {
+	resp, err := client.Get(ctx, raw)
+	if err == sources.ErrBudget {
+		return nil, ErrRateLimited
+	}
+	return resp, err
+}
 
 // RateLimitInfo holds GitHub API rate limit data from response headers
 type RateLimitInfo struct {
@@ -91,419 +104,6 @@ func LogRateLimits(context string) {
 	}
 }
 
-// Languages to search for when seeding
-// These match the onboarding options in the frontend
-var defaultLanguages = []string{
-	"Python",
-	"JavaScript",
-	"TypeScript",
-	"Rust",
-	"Go",
-	"Java",
-	"Ruby",
-	"C",   // "C / C++" in onboarding
-	"C++", // "C / C++" in onboarding
-	"C#",
-	"PHP",
-	"Swift",
-	"Kotlin",
-}
-
-// Beginner-friendly labels to search for (in priority order)
-var beginnerLabels = []string{
-	"good first issue",
-	"good-first-issue",
-	"first-timers-only",
-	"beginner-friendly",
-	"beginner",
-	"easy",
-	"starter",
-	"help wanted",
-}
-
-// SearchResult from GitHub search API
-type SearchResult struct {
-	TotalCount int           `json:"total_count"`
-	Items      []SearchIssue `json:"items"`
-}
-
-// SearchIssue represents an issue from search results
-type SearchIssue struct {
-	ID            int64     `json:"id"`
-	Number        int       `json:"number"`
-	Title         string    `json:"title"`
-	Body          string    `json:"body"`
-	HTMLURL       string    `json:"html_url"`
-	Labels        []Label   `json:"labels"`
-	Comments      int       `json:"comments"`
-	CreatedAt     time.Time `json:"created_at"`
-	RepositoryURL string    `json:"repository_url"`
-}
-
-type Label struct {
-	Name string `json:"name"`
-}
-
-type RepoInfo struct {
-	Visibility      string `json:"visibility"`
-	FullName        string `json:"full_name"`
-	Language        string `json:"language"`
-	StargazersCount int    `json:"stargazers_count"`
-	ForksCount      int    `json:"forks_count"`
-	Description     string `json:"description"`
-	Fork            bool   `json:"fork"`
-	Archived        bool   `json:"archived"`
-	Contributors    int    // Fetched separately
-}
-
-// FetchAndStoreIssues searches GitHub for beginner-friendly issues across all languages
-func FetchAndStoreIssues() error {
-	// Use config if available, fall back to hardcoded defaults
-	languages := config.GetGitHubLanguages()
-	if len(languages) == 0 {
-		languages = defaultLanguages
-	}
-	return FetchIssuesForLanguages(languages)
-}
-
-// FetchIssuesForLanguages searches GitHub for beginner-friendly issues in specific languages
-func FetchIssuesForLanguages(languages []string) error {
-	client := &http.Client{Timeout: 30 * time.Second}
-	return fetchIssuesForLanguages(context.Background(), client, os.Getenv("GITHUB_TOKEN"), languages)
-}
-
-func fetchIssuesForLanguages(ctx context.Context, client *http.Client, token string, languages []string) error {
-	totalStored := 0
-	for _, lang := range languages {
-		log.Printf("Searching for %s issues with beginner-friendly labels...", lang)
-		for _, query := range []struct {
-			label string
-			limit int
-		}{{"good first issue", 30}, {"help wanted", 20}} {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			if lowBudget(lastSearchRateLimit.Load()) || lowBudget(lastCoreRateLimit.Load()) {
-				return fmt.Errorf("pausing issue fetch to preserve GitHub API quota: %w", ErrRateLimited)
-			}
-			issues, err := searchIssues(ctx, client, token, lang, query.label, query.limit)
-			if err != nil {
-				if ctx.Err() != nil {
-					return ctx.Err()
-				}
-				if lowBudget(lastSearchRateLimit.Load()) {
-					return ErrRateLimited
-				}
-				log.Printf("Error searching %s issues with label %q: %v", lang, query.label, err)
-				break
-			}
-			totalStored += storeSearchResults(ctx, client, token, issues, lang)
-		}
-
-		if search := lastSearchRateLimit.Load(); search != nil {
-			log.Printf("  Search API: %d/%d remaining", search.Remaining, search.Limit)
-		}
-
-		// Rate limit protection (search API: 30 req/min authenticated, 10 unauthenticated)
-		if err := waitForDiscovery(ctx, 2*time.Second); err != nil {
-			return err
-		}
-	}
-
-	var count int
-	database.DB.QueryRow("SELECT COUNT(*) FROM issues").Scan(&count)
-	log.Printf("Stored %d new issues. Database now contains %d total issues", totalStored, count)
-
-	// Log rate limit status after bulk fetch
-	LogRateLimits("Issue Fetch")
-
-	return nil
-}
-
-func waitForDiscovery(ctx context.Context, delay time.Duration) error {
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-time.After(delay):
-		return nil
-	}
-}
-
-// searchIssues queries GitHub search API for issues
-func searchIssues(ctx context.Context, client *http.Client, token, language, label string, limit int) ([]SearchIssue, error) {
-	// Build search query: language + label + open issues only
-	query := fmt.Sprintf("language:%s label:\"%s\" state:open is:public is:issue", language, label)
-
-	searchURL := fmt.Sprintf(
-		"https://api.github.com/search/issues?q=%s&sort=created&order=desc&per_page=%d",
-		url.QueryEscape(query),
-		limit,
-	)
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, searchURL, nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Accept", "application/vnd.github.v3+json")
-	if token != "" {
-		req.Header.Set("Authorization", "token "+token)
-	}
-
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	// Track search API rate limit
-	updateRateLimit(resp, "search")
-
-	if resp.StatusCode != 200 {
-		return nil, fmt.Errorf("search API returned status %d", resp.StatusCode)
-	}
-
-	var result SearchResult
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
-		return nil, err
-	}
-
-	log.Printf("  Found %d issues for %s + '%s'", len(result.Items), language, label)
-	return result.Items, nil
-}
-
-// storeSearchResults saves search results to database, fetching repo info as needed
-func storeSearchResults(ctx context.Context, client *http.Client, token string, issues []SearchIssue, fallbackLang string) int {
-	stored := 0
-	skippedForks := 0
-	skippedArchived := 0
-
-	for _, issue := range issues {
-		if ctx.Err() != nil || lowBudget(lastCoreRateLimit.Load()) {
-			break
-		}
-		// An open search hit refreshes existing entries without two more API calls.
-		location := issuePath.FindStringSubmatch(issue.HTMLURL)
-		if location == nil || location[1] != extractRepoName(issue.RepositoryURL) {
-			continue
-		}
-		taskLanguage := issueLanguage(issue.Body)
-		detectedLang, langConfidence := detectHumanLanguage(issue.Title, issue.Body)
-		result, err := database.DB.ExecContext(ctx, `UPDATE issues SET last_checked_at=CURRENT_TIMESTAMP,
-        `+refreshContent+`,
-        repo=?,url=?,state='open',closed_at=NULL WHERE github_id=?`,
-			issue.Title, issue.Body, detectedLang, langConfidence, taskLanguage, location[1], issue.HTMLURL, issue.ID)
-		if err != nil {
-			log.Printf("Could not refresh issue timestamp: %v", err)
-			continue
-		}
-		if n, _ := result.RowsAffected(); n > 0 {
-			continue
-		}
-		// Extract repo name from repository_url
-		// Format: https://api.github.com/repos/owner/repo
-		repo := extractRepoName(issue.RepositoryURL)
-		if repo == "" {
-			continue
-		}
-
-		repoInfo := fetchRepoInfo(ctx, client, token, repo)
-		if repoInfo.Visibility != "public" {
-			continue
-		}
-
-		// Skip forked repositories - they often have stale issues from parent
-		if repoInfo.Fork {
-			skippedForks++
-			continue
-		}
-
-		// Skip archived repositories - no longer accepting contributions
-		if repoInfo.Archived {
-			skippedArchived++
-			continue
-		}
-
-		// Only spend a second core request on an eligible repository.
-		if ctx.Err() == nil && !lowBudget(lastCoreRateLimit.Load()) {
-			repoInfo.Contributors = fetchContributorCount(ctx, client, token, repo)
-		}
-
-		repoLanguage := repoInfo.Language
-		if repoLanguage == "" {
-			repoLanguage = fallbackLang
-		}
-		if taskLanguage == "" {
-			taskLanguage = repoLanguage
-		}
-
-		// Build tags from labels
-		tags := make([]string, len(issue.Labels))
-		for i, label := range issue.Labels {
-			tags[i] = label.Name
-		}
-		tagsJSON, _ := json.Marshal(tags)
-
-		// Store issue with metadata including detected human language, contributor count, and forks
-		result, err = database.DB.ExecContext(ctx, `
-			INSERT OR IGNORE INTO issues (github_id, title, description, repo, repo_language, language, tags, url, created_at, comment_count, repo_stars, repo_description, detected_language, language_confidence, repo_contributors, repo_forks)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		`, issue.ID, issue.Title, issue.Body, repo, repoLanguage, taskLanguage, string(tagsJSON), issue.HTMLURL, issue.CreatedAt, issue.Comments, repoInfo.StargazersCount, repoInfo.Description, detectedLang, langConfidence, repoInfo.Contributors, repoInfo.ForksCount)
-
-		if err != nil {
-			log.Printf("Error inserting issue %d: %v", issue.ID, err)
-			continue
-		}
-
-		rowsAffected, _ := result.RowsAffected()
-		if rowsAffected > 0 {
-			stored++
-		}
-
-		// Small delay to avoid rate limits when fetching repo info
-		if waitForDiscovery(ctx, 100*time.Millisecond) != nil {
-			break
-		}
-	}
-
-	if skippedForks > 0 || skippedArchived > 0 {
-		log.Printf("  Skipped %d forked repos, %d archived repos", skippedForks, skippedArchived)
-	}
-
-	return stored
-}
-
-// detectHumanLanguage detects the written language of issue text
-// Returns ISO 639-1 code (e.g., "en", "fr", "de") and confidence (0.0-1.0)
-func detectHumanLanguage(title, body string) (lang string, confidence float64) {
-	// Combine title and body for better detection
-	text := title + " " + body
-
-	// Skip if too short (likely code-only)
-	if len(strings.TrimSpace(text)) < 50 {
-		return "en", 0.0 // Default to English with 0 confidence
-	}
-
-	info := whatlanggo.Detect(text)
-
-	// Get ISO 639-1 code
-	langCode := info.Lang.Iso6391()
-	if langCode == "" {
-		return "en", 0.0 // Unknown language defaults to English
-	}
-
-	return langCode, info.Confidence
-}
-
-// extractRepoName gets "owner/repo" from repository_url
-func extractRepoName(repoURL string) string {
-	// Format: https://api.github.com/repos/owner/repo
-	prefix := "https://api.github.com/repos/"
-	if strings.HasPrefix(repoURL, prefix) {
-		return strings.TrimPrefix(repoURL, prefix)
-	}
-	return ""
-}
-
-// fetchRepoInfo gets repository metadata
-func fetchRepoInfo(ctx context.Context, client *http.Client, token, repo string) RepoInfo {
-	repoURL := fmt.Sprintf("https://api.github.com/repos/%s", repo)
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, repoURL, nil)
-	if err != nil {
-		return RepoInfo{}
-	}
-	req.Header.Set("Accept", "application/vnd.github.v3+json")
-	if token != "" {
-		req.Header.Set("Authorization", "token "+token)
-	}
-
-	resp, err := client.Do(req)
-	if err != nil {
-		return RepoInfo{}
-	}
-	defer resp.Body.Close()
-
-	// Track core API rate limit
-	updateRateLimit(resp, "core")
-
-	if resp.StatusCode != http.StatusOK {
-		log.Printf("Skipping %s: repository metadata returned HTTP %d", repo, resp.StatusCode)
-		return RepoInfo{}
-	}
-	var info RepoInfo
-	if err := json.NewDecoder(resp.Body).Decode(&info); err != nil {
-		if ctx.Err() == nil {
-			log.Printf("Skipping %s: could not decode repository metadata: %v", repo, err)
-		}
-		return RepoInfo{}
-	}
-
-	return info
-}
-
-// fetchContributorCount gets the number of contributors using pagination headers
-func fetchContributorCount(ctx context.Context, client *http.Client, token, repo string) int {
-	// Use per_page=1 and parse Link header to get total count
-	contributorsURL := fmt.Sprintf("https://api.github.com/repos/%s/contributors?per_page=1&anon=true", repo)
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, contributorsURL, nil)
-	if err != nil {
-		return 0
-	}
-	req.Header.Set("Accept", "application/vnd.github.v3+json")
-	if token != "" {
-		req.Header.Set("Authorization", "token "+token)
-	}
-
-	resp, err := client.Do(req)
-	if err != nil {
-		return 0
-	}
-	defer resp.Body.Close()
-
-	// Track core API rate limit
-	updateRateLimit(resp, "core")
-
-	if resp.StatusCode != 200 {
-		return 0
-	}
-
-	// Parse Link header for last page number
-	// Format: <url>; rel="next", <url?page=N>; rel="last"
-	linkHeader := resp.Header.Get("Link")
-	if linkHeader == "" {
-		// No pagination = 1 or 0 contributors
-		// Check if response body has content
-		var contributors []struct{}
-		if err := json.NewDecoder(resp.Body).Decode(&contributors); err == nil {
-			return len(contributors)
-		}
-		return 1
-	}
-
-	// Extract last page number from Link header
-	for _, link := range strings.Split(linkHeader, ",") {
-		if strings.Contains(link, `rel="last"`) {
-			// Find page=N in the URL
-			start := strings.Index(link, "page=")
-			if start != -1 {
-				start += 5
-				end := start
-				for end < len(link) && link[end] >= '0' && link[end] <= '9' {
-					end++
-				}
-				if end > start {
-					var count int
-					fmt.Sscanf(link[start:end], "%d", &count)
-					return count
-				}
-			}
-		}
-	}
-
-	return 1
-}
-
 // --- GitHub User Profile API ---
 
 // GitHubUser represents basic user info from GitHub API
@@ -515,16 +115,24 @@ type GitHubUser struct {
 
 // GitHubRepo represents a user's repository
 type GitHubRepo struct {
-	Private  bool   `json:"private"`
-	Name     string `json:"name"`
-	FullName string `json:"full_name"`
-	Language string `json:"language"`
-	Fork     bool   `json:"fork"`
-	Archived bool   `json:"archived"`
+	Owner      repoOwner `json:"owner"`
+	ID         int64     `json:"id"`
+	Visibility string    `json:"visibility"`
+	Private    bool      `json:"private"`
+	Name       string    `json:"name"`
+	FullName   string    `json:"full_name"`
+	Language   string    `json:"language"`
+	Fork       bool      `json:"fork"`
+	Archived   bool      `json:"archived"`
+}
+
+func (repo GitHubRepo) public(client *sources.Client) bool {
+	return !repo.Private && (repo.Visibility == "public" || (!client.Authenticated() && repo.Visibility == ""))
 }
 
 // GitHubEvent represents a public event
 type GitHubEvent struct {
+	Public  *bool           `json:"public"`
 	Type    string          `json:"type"`
 	Payload json.RawMessage `json:"payload"`
 }
@@ -547,6 +155,22 @@ type UserProfileResult struct {
 	ReposAnalyzed int
 	PRsFound      int
 	ReviewsFound  int
+	CachedAt      *time.Time
+}
+
+var avatar = regexp.MustCompile(`^https://avatars\.githubusercontent\.com/u/[0-9]+(\?v=[0-9]+)?$`)
+
+// Keep list fields as JSON arrays, including for empty profiles and older cache entries.
+func (r *UserProfileResult) normalize() {
+	if !avatar.MatchString(r.AvatarURL) {
+		r.AvatarURL = ""
+	}
+	if r.Languages == nil {
+		r.Languages = []string{}
+	}
+	if r.Skills == nil {
+		r.Skills = []string{}
+	}
 }
 
 // ErrUserNotFound indicates the GitHub user doesn't exist
@@ -559,15 +183,10 @@ var ErrRateLimited = fmt.Errorf("github api rate limited")
 var languageMap map[string]string
 
 // InitLanguageMap builds the reverse lookup from config
-func InitLanguageMap() {
+func InitLanguageMap(languages []config.Language) {
 	languageMap = make(map[string]string)
 
-	cfg := config.Get()
-	if cfg == nil {
-		return
-	}
-
-	for _, lang := range cfg.Languages {
+	for _, lang := range languages {
 		// Handle single github_name
 		if lang.GitHubName != "" {
 			languageMap[strings.ToLower(lang.GitHubName)] = lang.ID
@@ -584,18 +203,17 @@ func InitLanguageMap() {
 // mapGitHubLanguageTogitafixID converts a GitHub language to gitafix ID
 func mapGitHubLanguageTogitafixID(githubLang string) string {
 	if languageMap == nil {
-		InitLanguageMap()
+		InitLanguageMap(config.Get().Languages)
 	}
 	return languageMap[strings.ToLower(githubLang)]
 }
 
 // FetchUserProfile gets a GitHub user's profile, repos, and activity
-func FetchUserProfile(username string) (*UserProfileResult, error) {
-	client := &http.Client{Timeout: 30 * time.Second}
-	token := os.Getenv("GITHUB_TOKEN")
+func FetchUserProfile(ctx context.Context, username string) (*UserProfileResult, error) {
+	client := githubClient
 
 	// 1. Fetch user info
-	user, err := fetchUser(client, token, username)
+	user, err := fetchUser(ctx, client, username)
 	if err != nil {
 		return nil, err
 	}
@@ -606,8 +224,13 @@ func FetchUserProfile(username string) (*UserProfileResult, error) {
 	}
 
 	// 2. Fetch repos to detect languages
-	time.Sleep(100 * time.Millisecond) // Rate limit protection
-	repos, err := fetchUserRepos(client, token, username)
+	if err := waitForDiscovery(ctx, 100*time.Millisecond); err != nil {
+		return nil, err
+	}
+	repos, err := fetchUserRepos(ctx, client, username)
+	if err == ErrRateLimited {
+		return nil, err
+	}
 	if err != nil {
 		log.Println("Error fetching repos")
 	} else {
@@ -616,8 +239,16 @@ func FetchUserProfile(username string) (*UserProfileResult, error) {
 	}
 
 	// 3. Fetch events to detect skills
-	time.Sleep(100 * time.Millisecond)
-	events, err := fetchUserEvents(client, token, username)
+	if err := waitForDiscovery(ctx, 100*time.Millisecond); err != nil {
+		return nil, err
+	}
+	events, err := fetchUserEvents(ctx, client, username)
+	if err == ErrRateLimited {
+		return nil, err
+	}
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	if err != nil {
 		log.Println("Error fetching events")
 	} else {
@@ -629,21 +260,15 @@ func FetchUserProfile(username string) (*UserProfileResult, error) {
 
 	// Log rate limit status after profile fetch
 	LogRateLimits("User Profile")
-
+	result.normalize()
 	return result, nil
 }
 
 // fetchUser gets basic user info
-func fetchUser(client *http.Client, token, username string) (*GitHubUser, error) {
+func fetchUser(ctx context.Context, client *sources.Client, username string) (*GitHubUser, error) {
 	userURL := fmt.Sprintf("https://api.github.com/users/%s", username)
 
-	req, _ := http.NewRequest("GET", userURL, nil)
-	req.Header.Set("Accept", "application/vnd.github.v3+json")
-	if token != "" {
-		req.Header.Set("Authorization", "token "+token)
-	}
-
-	resp, err := client.Do(req)
+	resp, err := request(ctx, client, userURL)
 	if err != nil {
 		return nil, err
 	}
@@ -667,20 +292,17 @@ func fetchUser(client *http.Client, token, username string) (*GitHubUser, error)
 		return nil, err
 	}
 
+	if !strings.EqualFold(user.Login, username) {
+		return nil, fmt.Errorf("unexpected GitHub user response")
+	}
 	return &user, nil
 }
 
 // fetchUserRepos gets user's public repositories
-func fetchUserRepos(client *http.Client, token, username string) ([]GitHubRepo, error) {
+func fetchUserRepos(ctx context.Context, client *sources.Client, username string) ([]GitHubRepo, error) {
 	reposURL := fmt.Sprintf("https://api.github.com/users/%s/repos?per_page=100&sort=pushed", username)
 
-	req, _ := http.NewRequest("GET", reposURL, nil)
-	req.Header.Set("Accept", "application/vnd.github.v3+json")
-	if token != "" {
-		req.Header.Set("Authorization", "token "+token)
-	}
-
-	resp, err := client.Do(req)
+	resp, err := request(ctx, client, reposURL)
 	if err != nil {
 		return nil, err
 	}
@@ -698,20 +320,17 @@ func fetchUserRepos(client *http.Client, token, username string) ([]GitHubRepo, 
 		return nil, err
 	}
 
+	if client.Authenticated() {
+		repos = slices.DeleteFunc(repos, func(repo GitHubRepo) bool { return !repo.public(client) })
+	}
 	return repos, nil
 }
 
 // fetchUserEvents gets user's recent public activity
-func fetchUserEvents(client *http.Client, token, username string) ([]GitHubEvent, error) {
+func fetchUserEvents(ctx context.Context, client *sources.Client, username string) ([]GitHubEvent, error) {
 	eventsURL := fmt.Sprintf("https://api.github.com/users/%s/events/public?per_page=100", username)
 
-	req, _ := http.NewRequest("GET", eventsURL, nil)
-	req.Header.Set("Accept", "application/vnd.github.v3+json")
-	if token != "" {
-		req.Header.Set("Authorization", "token "+token)
-	}
-
-	resp, err := client.Do(req)
+	resp, err := request(ctx, client, eventsURL)
 	if err != nil {
 		return nil, err
 	}
@@ -729,6 +348,12 @@ func fetchUserEvents(client *http.Client, token, username string) ([]GitHubEvent
 		return nil, err
 	}
 
+	events = slices.DeleteFunc(events, func(event GitHubEvent) bool {
+		if event.Public == nil {
+			return client.Authenticated()
+		}
+		return !*event.Public
+	})
 	return events, nil
 }
 
@@ -737,7 +362,7 @@ func detectLanguagesFromRepos(repos []GitHubRepo) []string {
 	// Count language occurrences
 	langCount := make(map[string]int)
 	for _, repo := range repos {
-		if repo.Private || repo.Language == "" {
+		if repo.Private || (repo.Visibility != "" && repo.Visibility != "public") || repo.Language == "" {
 			continue
 		}
 		gitafixID := mapGitHubLanguageTogitafixID(repo.Language)
@@ -847,13 +472,6 @@ func GetCachedProfile(username string) (*UserProfileResult, bool, error) {
 	json.Unmarshal([]byte(languagesJSON), &languages)
 	json.Unmarshal([]byte(skillsJSON), &skills)
 
-	if languages == nil {
-		languages = []string{}
-	}
-	if skills == nil {
-		skills = []string{}
-	}
-
 	result := &UserProfileResult{
 		Username:      username,
 		AvatarURL:     avatarURL,
@@ -862,10 +480,12 @@ func GetCachedProfile(username string) (*UserProfileResult, bool, error) {
 		ReposAnalyzed: reposAnalyzed,
 		PRsFound:      prsFound,
 		ReviewsFound:  reviewsFound,
+		CachedAt:      &fetchedAt,
 	}
+	result.normalize()
 
 	// Check if we should refresh in background (>12 hours old)
-	shouldRefresh := time.Since(fetchedAt) > 12*time.Hour
+	shouldRefresh := githubClient != nil && time.Since(fetchedAt) > 12*time.Hour
 
 	return result, shouldRefresh, nil
 }

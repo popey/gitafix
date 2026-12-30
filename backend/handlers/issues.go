@@ -47,7 +47,7 @@ func GetIssues(w http.ResponseWriter, r *http.Request) {
 	// for the winners, with one extra match for the pagination flag.
 	query := `
         WITH matches AS MATERIALIZED (
-            SELECT i.id, i.repo, RANDOM() AS shuffle,
+            SELECT i.id, i.platform, i.host, i.project_id, RANDOM() AS shuffle,
                 COALESCE(i.last_checked_at,i.fetched_at,'') >= datetime('now','-24 hours') AS fresh,
                 (CASE
                     WHEN i.tags LIKE '%good first issue%' OR i.tags LIKE '%first-timers-only%' OR i.tags LIKE '%good-first-issue%' THEN 3
@@ -57,17 +57,20 @@ func GetIssues(w http.ResponseWriter, r *http.Request) {
                 END +
                 CASE
                     -- Boost known repos by +1
-                    WHEN EXISTS (SELECT 1 FROM user_known_repos ukr WHERE ukr.user_id = ? AND ukr.repo_full_name = i.repo) THEN 1
+                    WHEN EXISTS (SELECT 1 FROM user_known_repos k WHERE k.user_id=?
+                        AND k.platform=i.platform AND k.host=i.host AND k.target_id=i.project_id) THEN 1
                     ELSE 0
                 END +
                 CASE
                     -- Boost favorite repos by +2
-                    WHEN EXISTS (SELECT 1 FROM user_favorites uf WHERE uf.user_id = ? AND uf.item_type = 'repo' AND uf.item_name = i.repo) THEN 2
+                    WHEN EXISTS (SELECT 1 FROM user_favorites f WHERE f.user_id=? AND f.item_type='repo'
+                        AND f.platform=i.platform AND f.host=i.host AND f.target_id=i.project_id) THEN 2
                     ELSE 0
                 END +
                 CASE
                     -- Boost favorite orgs by +2
-                    WHEN EXISTS (SELECT 1 FROM user_favorites uf WHERE uf.user_id = ? AND uf.item_type = 'org' AND substr(i.repo,1,instr(i.repo,'/')-1) = uf.item_name COLLATE NOCASE) THEN 2
+                    WHEN EXISTS (SELECT 1 FROM user_favorites f WHERE f.user_id=? AND f.item_type='org'
+                        AND f.platform=i.platform AND f.host=i.host AND f.target_id=i.namespace_id) THEN 2
                     ELSE 0
                 END +
                 CASE
@@ -81,16 +84,13 @@ func GetIssues(w http.ResponseWriter, r *http.Request) {
             FROM issues i
             ` + filter + unswiped + `
         ), ranked AS (
-            SELECT *,ROW_NUMBER() OVER (
-                PARTITION BY repo COLLATE NOCASE ORDER BY score DESC, fresh DESC, shuffle
+            SELECT id,score,fresh,shuffle,ROW_NUMBER() OVER (
+                PARTITION BY platform,host,project_id ORDER BY score DESC, fresh DESC, shuffle
             ) AS position FROM matches
         ), batch AS (
             SELECT * FROM ranked ORDER BY position, score DESC, fresh DESC, shuffle LIMIT ?
         )
-        SELECT i.id,i.github_id,i.title,i.description,i.repo,COALESCE(i.language,''),COALESCE(i.tags,'[]'),i.url,i.created_at,
-            COALESCE(i.comment_count,0),COALESCE(i.repo_stars,0),COALESCE(i.repo_description,''),
-            COALESCE(i.repo_contributors,0),COALESCE(i.repo_forks,0),
-            COALESCE(i.detected_language,''),COALESCE(i.language_confidence,0),b.fresh
+        SELECT ` + issueColumns + `, b.fresh
         FROM batch b JOIN issues i ON i.id=b.id
         ORDER BY b.position,b.score DESC,b.fresh DESC,b.shuffle`
 
@@ -129,35 +129,9 @@ func selectIssues(r *http.Request, query string, args []any) ([]models.Issue, ma
 	var issues []models.Issue
 	for rows.Next() {
 		var issue models.Issue
-		var tagsJSON string
 		var fresh bool
-
-		err := rows.Scan(
-			&issue.ID,
-			&issue.GitHubID,
-			&issue.Title,
-			&issue.Description,
-			&issue.Repo,
-			&issue.Language,
-			&tagsJSON,
-			&issue.URL,
-			&issue.CreatedAt,
-			&issue.CommentCount,
-			&issue.RepoStars,
-			&issue.RepoDescription,
-			&issue.RepoContributors,
-			&issue.RepoForks,
-			&issue.DetectedLanguage,
-			&issue.LanguageConfidence,
-			&fresh,
-		)
-		if err != nil {
+		if err := scanIssue(rows, &issue, &fresh); err != nil {
 			return nil, nil, err
-		}
-
-		// Parse tags JSON
-		if tagsJSON != "" {
-			json.Unmarshal([]byte(tagsJSON), &issue.Tags)
 		}
 
 		stale[issue.ID] = !fresh
@@ -168,14 +142,14 @@ func selectIssues(r *http.Request, query string, args []any) ([]models.Issue, ma
 }
 
 func SeedIssuesIfEmpty() error {
-	var count int
-	err := database.DB.QueryRow("SELECT COUNT(*) FROM issues").Scan(&count)
+	var seeded bool
+	err := database.DB.QueryRow("SELECT EXISTS(SELECT 1 FROM issues WHERE platform='github' AND host='github.com')").Scan(&seeded)
 	if err != nil {
 		return err
 	}
 
-	if count > 0 {
-		log.Printf("Database already has %d issues, skipping seed", count)
+	if seeded {
+		log.Println("GitHub issues already present, skipping seed")
 		return nil
 	}
 
@@ -192,23 +166,25 @@ func diversifyIssues(issues []models.Issue, limit int) []models.Issue {
 	}
 
 	const maxPerRepo = 2
-	counts := make(map[string]int)
+	type project struct{ platform, host, id string }
+	key := func(i models.Issue) project { return project{i.Platform, i.Host, i.ProjectID} }
+	counts := make(map[project]int)
 	batch := make([]models.Issue, 0, limit)
 	var overflow []models.Issue
 	for _, issue := range issues {
-		if counts[issue.Repo] >= maxPerRepo {
+		if counts[key(issue)] >= maxPerRepo {
 			overflow = append(overflow, issue)
 			continue
 		}
 		batch = append(batch, issue)
-		counts[issue.Repo]++
+		counts[key(issue)]++
 		if len(batch) == limit {
 			break
 		}
 	}
 	for _, issue := range overflow[:limit-len(batch)] {
 		batch = append(batch, issue)
-		counts[issue.Repo]++
+		counts[key(issue)]++
 	}
 
 	result := make([]models.Issue, 0, limit)
@@ -218,8 +194,8 @@ func diversifyIssues(issues []models.Issue, limit int) []models.Issue {
 		// at the end (e.g. B,C,A,A,A needs to start with A).
 		pick := -1
 		for i := range batch {
-			repo := batch[i].Repo
-			if len(result) > 0 && repo == result[len(result)-1].Repo {
+			repo := key(batch[i])
+			if len(result) > 0 && repo == key(result[len(result)-1]) {
 				continue
 			}
 			if pick == -1 {
@@ -234,7 +210,7 @@ func diversifyIssues(issues []models.Issue, limit int) []models.Issue {
 			pick = 0 // Only one repo remains.
 		}
 		result = append(result, batch[pick])
-		counts[batch[pick].Repo]--
+		counts[key(batch[pick])]--
 		batch = slices.Delete(batch, pick, pick+1)
 	}
 	return result

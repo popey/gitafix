@@ -1,0 +1,239 @@
+package issues
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"strings"
+	"sync"
+	"time"
+
+	"gitafix/database"
+	"gitafix/models"
+)
+
+const CachedColumns = `id,platform,host,external_id,repo,project_id,project_url,namespace,namespace_id,lookup_key,url,state,
+    CAST(last_checked_at AS TEXT),(SELECT MAX(id) FROM issues)`
+
+type Cached struct {
+	ID int64
+	Reference
+	State     State
+	Card      *models.Issue // Only set for a card about to be shown.
+	checkedAt sql.NullString
+	lastID    int64
+}
+
+func (c *Cached) Dest() []any {
+	return []any{&c.ID, &c.Platform, &c.Host, &c.ExternalID, &c.Project.Name, &c.Project.ID, &c.Project.URL,
+		&c.Project.Namespace, &c.Project.NamespaceID, &c.LookupKey, &c.URL, &c.State, &c.checkedAt, &c.lastID}
+}
+
+func find(ctx context.Context, source Source, id string) (Cached, error) {
+	var c Cached
+	err := database.DB.QueryRowContext(ctx, "SELECT "+CachedColumns+` FROM issues
+        WHERE platform=? AND host=? AND external_id=?`, source.Platform, source.Host, id).Scan(c.Dest()...)
+	if err == sql.ErrNoRows {
+		return Cached{}, nil
+	}
+	return c, err
+}
+
+// RecheckURL looks up an exact cached open link only within this source.
+func RecheckURL(ctx context.Context, p Provider, url string) error {
+	source := p.Source()
+	var c Cached
+	err := database.DB.QueryRowContext(ctx, "SELECT "+CachedColumns+` FROM issues
+        WHERE platform=? AND host=? AND url=? AND state='open'`, source.Platform, source.Host, url).Scan(c.Dest()...)
+	if err != nil {
+		return err
+	}
+	_, err = Refresh(ctx, p, c)
+	return err
+}
+
+// Match the snapshot observed before the request. A stale lookup must
+// neither insert a new record nor change a different or already closed one.
+const checkedIssue = `id=? AND platform=? AND host=? AND external_id=? AND repo=? AND project_id=?
+    AND project_url=? AND namespace=? AND namespace_id=? AND lookup_key=? AND url=? AND state=? AND last_checked_at IS ?`
+
+func (c Cached) args(values ...any) []any {
+	return append(values, c.ID, c.Platform, c.Host, c.ExternalID, c.Project.Name, c.Project.ID, c.Project.URL,
+		c.Project.Namespace, c.Project.NamespaceID, c.LookupKey, c.URL, c.State, c.checkedAt)
+}
+
+// Start times and completed checks must be strictly ordered even when
+// several operations share a clock tick. SQLite CURRENT_TIMESTAMP alone
+// has only second precision.
+const checkLayout = "2006-01-02 15:04:05.000000000"
+
+var checkClock struct {
+	sync.Mutex
+	last time.Time
+}
+
+func checkTime() time.Time {
+	checkClock.Lock()
+	defer checkClock.Unlock()
+	now := time.Now().UTC()
+	if !now.After(checkClock.last) {
+		now = checkClock.last.Add(time.Nanosecond)
+	}
+	checkClock.last = now
+	return now
+}
+
+// Mark the catalogue before discovery starts. New rows have no last check,
+// so record the largest allocated ID as well as the time of the request.
+func discoveryStart(ctx context.Context) (int64, string, error) {
+	var lastID int64
+	err := database.DB.QueryRowContext(ctx, "SELECT COALESCE(MAX(id),0) FROM issues").Scan(&lastID)
+	return lastID, checkTime().Format(checkLayout), err
+}
+
+func (c Cached) unavailable(ctx context.Context, wholeProject bool, started time.Time) (bool, error) {
+	const update = `UPDATE issues SET state='unavailable',last_checked_at=? WHERE `
+	if wholeProject {
+		// Only GitHub paths are case insensitive. Limit the change to the
+		// checked project at this path, never siblings already moved elsewhere.
+		path := "repo=?"
+		if c.Platform == "github" && c.Host == "github.com" {
+			path += " COLLATE NOCASE"
+		}
+		_, err := database.DB.ExecContext(ctx, update+`platform=? AND host=? AND state='open' AND `+path+`
+            AND id<=? AND (id=? OR last_checked_at IS NULL OR last_checked_at<?)
+            AND project_id=(SELECT project_id FROM issues WHERE `+checkedIssue+`)`,
+			c.args(checkTime().Format(checkLayout), c.Platform, c.Host, c.Project.Name, c.lastID, c.ID, started.Format(checkLayout))...)
+		return err == nil, err
+	}
+	_, err := database.DB.ExecContext(ctx, update+checkedIssue, c.args(checkTime().Format(checkLayout))...)
+	return err == nil, err
+}
+
+type change struct {
+	cached      Cached
+	item        Issue
+	task, human string
+	confidence  float64
+	tags        *string
+
+	written  bool
+	language string
+}
+
+// Discovery and single-item lookups refresh rows in place. Prepare content
+// before taking the write lock, and commit the entire bounded batch together.
+func save(ctx context.Context, changes []change) (int, error) {
+	if len(changes) == 0 {
+		return 0, ctx.Err()
+	}
+	for i := range changes {
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
+		c := &changes[i]
+		c.task = issueLanguage(c.item.Body)
+		c.human, c.confidence = detectHumanLanguage(c.item.Title, c.item.Body)
+		if c.item.Tags != nil {
+			encoded, err := json.Marshal(c.item.Tags)
+			if err != nil {
+				return 0, err
+			}
+			c.tags = new(string(encoded))
+		}
+	}
+
+	tx, err := database.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	inserted := 0
+	for i := range changes {
+		c := &changes[i]
+		if err := c.write(ctx, tx); err == sql.ErrNoRows {
+			continue // Another request changed this snapshot.
+		} else if err != nil {
+			return 0, err
+		}
+		c.written = true
+		if c.cached.ID == 0 {
+			inserted++
+		}
+	}
+	// Promoting a legacy project or owner also changes sibling identities.
+	// Wait until every hit has been checked against its original snapshot.
+	promoted := make(map[Project]bool)
+	for i := range changes {
+		c := &changes[i]
+		if !c.written || promoted[c.item.Project] {
+			continue
+		}
+		if err := PromoteProject(ctx, tx, c.item.Source, c.item.Project); err != nil {
+			return 0, err
+		}
+		promoted[c.item.Project] = true
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return inserted, nil
+}
+
+// REPLACE would break saves, swipes and flags. Only new issues start unchecked.
+func (c *change) write(ctx context.Context, tx *sql.Tx) error {
+	item, cached := c.item, c.cached
+	p := item.Project
+	if cached.ID == 0 {
+		return tx.QueryRowContext(ctx, `
+            INSERT INTO issues (platform,host,external_id,github_id,project_id,namespace_id,namespace,project_url,
+                repo,lookup_key,url,title,description,repo_language,language,tags,created_at,comment_count,repo_stars,
+                repo_description,detected_language,language_confidence,repo_contributors,repo_forks)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,COALESCE(?,''),COALESCE(NULLIF(?,''),?,''),COALESCE(?,'[]'),?,?,?,?,?,?,?,?)
+            ON CONFLICT(platform,host,external_id) DO NOTHING RETURNING language`,
+			item.Platform, item.Host, item.ExternalID, item.GitHubID, p.ID, p.NamespaceID, p.Namespace, p.URL,
+			p.Name, item.LookupKey, item.URL, item.Title, item.Body, item.ProjectLanguage, c.task, item.ProjectLanguage, c.tags,
+			item.CreatedAt, item.Comments, item.Stars, item.ProjectDescription, c.human, c.confidence, item.Contributors, item.Forks).Scan(&c.language)
+	}
+	// A legacy path change alone cannot prove a transfer. Retain the
+	// language and contributor count until superseded or a transfer is
+	// confirmed. Other project details need a matching path or native ID.
+	provisional := cached.Source.provisional(cached.Project.ID, cached.Project.Name)
+	sameProject := cached.Project.ID == p.ID || (provisional && strings.EqualFold(cached.Project.Name, p.Name))
+	// Keep the issue language as a last resort even after a transfer, without
+	// assigning the previous repository's language to the new repository.
+	return tx.QueryRowContext(ctx, `UPDATE issues SET
+            state=?,closed_at=?,last_checked_at=?,
+            repo=?,project_id=?,namespace_id=?,namespace=?,project_url=?,lookup_key=?,url=?,
+            title=?,description=?,detected_language=?,language_confidence=?,
+            repo_language=COALESCE(NULLIF(:lang,''),CASE WHEN :same OR :provisional THEN COALESCE(repo_language,language) END,''),
+            language=COALESCE(NULLIF(?,''),NULLIF(:lang,''),CASE WHEN :same THEN NULLIF(repo_language,'') END,language,''),
+            tags=COALESCE(?,tags),comment_count=COALESCE(?,comment_count),
+            repo_stars=COALESCE(?,CASE WHEN :same THEN repo_stars END),
+            repo_description=COALESCE(?,CASE WHEN :same THEN repo_description END),
+            repo_contributors=COALESCE(?,CASE WHEN :same OR :provisional THEN repo_contributors END),
+            repo_forks=COALESCE(?,CASE WHEN :same THEN repo_forks END)
+            WHERE `+checkedIssue+` RETURNING language`,
+		cached.args(item.State, item.ClosedAt, checkTime().Format(checkLayout), p.Name, p.ID, p.NamespaceID, p.Namespace, p.URL, item.LookupKey, item.URL,
+			item.Title, item.Body, c.human, c.confidence, sql.Named("lang", item.ProjectLanguage), sql.Named("same", sameProject), sql.Named("provisional", provisional),
+			c.task, c.tags, item.Comments, item.Stars, item.ProjectDescription, item.Contributors, item.Forks)...).Scan(&c.language)
+}
+
+// PromoteProject resolves provisional GitHub IDs with the issue update or
+// activity import. Never move rows at the old path of a transferred issue
+// or overwrite a native ID, even when names are reused.
+func PromoteProject(ctx context.Context, tx *sql.Tx, source Source, p Project) error {
+	if source.Platform != "github" || source.Host != "github.com" {
+		return nil
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE issues SET project_id=? WHERE platform=? AND host=?
+        AND project_id='path:'||lower(?) AND repo=? COLLATE NOCASE`, p.ID, source.Platform, source.Host, p.Name, p.Name); err != nil {
+		return err
+	}
+	if p.NamespaceID == "" {
+		return nil
+	}
+	_, err := tx.ExecContext(ctx, `UPDATE issues SET namespace_id=? WHERE platform=? AND host=?
+        AND namespace_id='path:'||lower(?) AND namespace=? COLLATE NOCASE`, p.NamespaceID, source.Platform, source.Host, p.Namespace, p.Namespace)
+	return err
+}

@@ -1,475 +1,236 @@
 package reports
 
 import (
+	"cmp"
+	"context"
+	"database/sql"
 	"fmt"
 	"log"
+	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"time"
-
-	"gitafix/database"
 )
 
-// StatsReport holds all the analytics data
+// StatsReport extends the all-time site totals with private report sections.
 type StatsReport struct {
-	GeneratedAt time.Time
-
-	// Usage metrics
-	TotalUsers       int
-	ActiveUsersToday int
-	ActiveUsersWeek  int
-	TotalSwipes      int
-	SwipesToday      int
-	TotalSaves       int
-	SaveRate         float64
-
-	// Content metrics
-	TotalIssues      int
-	OpenIssues       int
-	IssuesByLanguage map[string]int
-
-	// Top lists
-	MostSavedIssues    []IssueStats
-	MostSkippedIssues  []IssueStats
-	MostSavedRepos     []RepoStats
-	MostBlockedRepos   []RepoStats
-	MostFavoritedRepos []RepoStats
-	MostActiveUsers    []UserStats
-
-	// Language popularity
-	LanguageSaveRates []LanguageStats
-	UserLanguagePrefs map[string]int
-
-	// Admin-only: Flagged issues (not shown on public dashboard)
-	FlaggedIssues []FlaggedIssueStats
+	PublicStats
+	GeneratedAt       time.Time           `json:"-"`
+	UserLanguagePrefs map[string]int      `json:"-"`
+	FlaggedIssues     []FlaggedIssueStats `json:"-"`
 }
 
-type IssueStats struct {
-	Title    string
-	Repo     string
-	Language string
-	Count    int
-	URL      string
-}
-
-type RepoStats struct {
-	Name  string
-	Count int
-}
-
-type UserStats struct {
-	SwipeCount int
-	SaveCount  int
-}
-
-type LanguageStats struct {
-	Language string
-	Saves    int
-	Skips    int
-	SaveRate float64
-}
-
-// FlaggedIssueStats represents a flagged issue for admin reports
 type FlaggedIssueStats struct {
-	Title     string
-	Repo      string
-	URL       string
+	IssueStats
 	Reasons   string
 	FlagCount int
 }
 
-// GenerateReport creates a full stats report
 func GenerateReport() (*StatsReport, error) {
+	ctx := context.Background()
+	stats, err := SiteStats(ctx, "all")
+	if err != nil {
+		return nil, err
+	}
 	report := &StatsReport{
+		PublicStats:       *stats,
 		GeneratedAt:       time.Now(),
-		IssuesByLanguage:  make(map[string]int),
 		UserLanguagePrefs: make(map[string]int),
 	}
 
-	// Total users
-	database.DB.QueryRow(`SELECT COUNT(DISTINCT user_id) FROM user_preferences`).Scan(&report.TotalUsers)
-
-	// Active users today
-	database.DB.QueryRow(`
-		SELECT COUNT(DISTINCT user_id) FROM swipe_history
-		WHERE timestamp > datetime('now', '-1 day')
-	`).Scan(&report.ActiveUsersToday)
-
-	// Active users this week
-	database.DB.QueryRow(`
-		SELECT COUNT(DISTINCT user_id) FROM swipe_history
-		WHERE timestamp > datetime('now', '-7 days')
-	`).Scan(&report.ActiveUsersWeek)
-
-	// Total swipes
-	database.DB.QueryRow(`SELECT COUNT(*) FROM swipe_history`).Scan(&report.TotalSwipes)
-
-	// Swipes today
-	database.DB.QueryRow(`
-		SELECT COUNT(*) FROM swipe_history
-		WHERE timestamp > datetime('now', '-1 day')
-	`).Scan(&report.SwipesToday)
-
-	// Total saves (right swipes)
-	database.DB.QueryRow(`
-		SELECT COUNT(*) FROM swipe_history WHERE direction = 'right'
-	`).Scan(&report.TotalSaves)
-
-	// Save rate
-	if report.TotalSwipes > 0 {
-		report.SaveRate = float64(report.TotalSaves) / float64(report.TotalSwipes) * 100
-	}
-
-	// Total issues
-	database.DB.QueryRow(`SELECT COUNT(*) FROM issues`).Scan(&report.TotalIssues)
-
-	// Open issues
-	database.DB.QueryRow(`SELECT COUNT(*) FROM issues WHERE COALESCE(state, 'open') = 'open'`).Scan(&report.OpenIssues)
-
-	// Issues by language
-	rows, err := database.DB.Query(`
-		SELECT COALESCE(language, 'Unknown'), COUNT(*)
-		FROM issues
-		GROUP BY language
-		ORDER BY COUNT(*) DESC
-	`)
-	if err == nil {
-		defer rows.Close()
-		for rows.Next() {
+	// Count each selected language once per user, including non-ASCII names.
+	err = readRows(ctx, `
+		SELECT lang.value, COUNT(DISTINCT p.user_id)
+		FROM user_preferences p, json_each(CASE WHEN json_valid(p.languages) THEN p.languages END) lang
+		WHERE lang.type='text' AND lang.value<>'' GROUP BY lang.value`,
+		func(rows *sql.Rows) error {
 			var lang string
 			var count int
-			rows.Scan(&lang, &count)
-			report.IssuesByLanguage[lang] = count
-		}
-	}
-
-	// Most saved issues
-	rows, err = database.DB.Query(`
-		SELECT i.title, i.repo, COALESCE(i.language, ''), COUNT(*) as saves, i.url
-		FROM swipe_history sh
-		JOIN issues i ON sh.issue_id = i.id
-		WHERE sh.direction = 'right'
-		GROUP BY sh.issue_id
-		ORDER BY saves DESC
-		LIMIT 10
-	`)
-	if err == nil {
-		defer rows.Close()
-		for rows.Next() {
-			var stat IssueStats
-			rows.Scan(&stat.Title, &stat.Repo, &stat.Language, &stat.Count, &stat.URL)
-			report.MostSavedIssues = append(report.MostSavedIssues, stat)
-		}
-	}
-
-	// Most skipped issues
-	rows, err = database.DB.Query(`
-		SELECT i.title, i.repo, COALESCE(i.language, ''), COUNT(*) as skips, i.url
-		FROM swipe_history sh
-		JOIN issues i ON sh.issue_id = i.id
-		WHERE sh.direction = 'left'
-		GROUP BY sh.issue_id
-		ORDER BY skips DESC
-		LIMIT 10
-	`)
-	if err == nil {
-		defer rows.Close()
-		for rows.Next() {
-			var stat IssueStats
-			rows.Scan(&stat.Title, &stat.Repo, &stat.Language, &stat.Count, &stat.URL)
-			report.MostSkippedIssues = append(report.MostSkippedIssues, stat)
-		}
-	}
-
-	// Most saved repos
-	rows, err = database.DB.Query(`
-		SELECT i.repo, COUNT(*) as saves
-		FROM swipe_history sh
-		JOIN issues i ON sh.issue_id = i.id
-		WHERE sh.direction = 'right'
-		GROUP BY i.repo
-		ORDER BY saves DESC
-		LIMIT 10
-	`)
-	if err == nil {
-		defer rows.Close()
-		for rows.Next() {
-			var stat RepoStats
-			rows.Scan(&stat.Name, &stat.Count)
-			report.MostSavedRepos = append(report.MostSavedRepos, stat)
-		}
-	}
-
-	// Most blocked repos/orgs
-	rows, err = database.DB.Query(`
-		SELECT item_name, COUNT(*) as blocks
-		FROM user_blocks
-		GROUP BY item_name
-		ORDER BY blocks DESC
-		LIMIT 10
-	`)
-	if err == nil {
-		defer rows.Close()
-		for rows.Next() {
-			var stat RepoStats
-			rows.Scan(&stat.Name, &stat.Count)
-			report.MostBlockedRepos = append(report.MostBlockedRepos, stat)
-		}
-	}
-
-	// Most favorited repos/orgs
-	rows, err = database.DB.Query(`
-		SELECT item_name, COUNT(*) as favs
-		FROM user_favorites
-		GROUP BY item_name
-		ORDER BY favs DESC
-		LIMIT 10
-	`)
-	if err == nil {
-		defer rows.Close()
-		for rows.Next() {
-			var stat RepoStats
-			rows.Scan(&stat.Name, &stat.Count)
-			report.MostFavoritedRepos = append(report.MostFavoritedRepos, stat)
-		}
-	}
-
-	// Most active users
-	rows, err = database.DB.Query(`
-		SELECT
-			COUNT(*) as swipes,
-			SUM(CASE WHEN sh.direction = 'right' THEN 1 ELSE 0 END) as saves
-		FROM swipe_history sh
-		GROUP BY sh.user_id
-		ORDER BY swipes DESC
-		LIMIT 10
-	`)
-	if err == nil {
-		defer rows.Close()
-		for rows.Next() {
-			var stat UserStats
-			rows.Scan(&stat.SwipeCount, &stat.SaveCount)
-			report.MostActiveUsers = append(report.MostActiveUsers, stat)
-		}
-	}
-
-	// Language save rates
-	rows, err = database.DB.Query(`
-		SELECT
-			COALESCE(i.language, 'Unknown') as lang,
-			SUM(CASE WHEN sh.direction = 'right' THEN 1 ELSE 0 END) as saves,
-			SUM(CASE WHEN sh.direction = 'left' THEN 1 ELSE 0 END) as skips
-		FROM swipe_history sh
-		JOIN issues i ON sh.issue_id = i.id
-		GROUP BY i.language
-		HAVING (saves + skips) >= 5
-		ORDER BY saves DESC
-	`)
-	if err == nil {
-		defer rows.Close()
-		for rows.Next() {
-			var stat LanguageStats
-			rows.Scan(&stat.Language, &stat.Saves, &stat.Skips)
-			total := stat.Saves + stat.Skips
-			if total > 0 {
-				stat.SaveRate = float64(stat.Saves) / float64(total) * 100
+			if err := rows.Scan(&lang, &count); err != nil {
+				return err
 			}
-			report.LanguageSaveRates = append(report.LanguageSaveRates, stat)
-		}
+			report.UserLanguagePrefs[lang] = count
+			return nil
+		})
+	if err != nil {
+		return nil, err
 	}
 
-	// User language preferences
-	rows, err = database.DB.Query(`SELECT languages FROM user_preferences WHERE languages != '[]'`)
-	if err == nil {
-		defer rows.Close()
-		for rows.Next() {
-			var langsJSON string
-			rows.Scan(&langsJSON)
-			// Simple parsing - just count occurrences
-			for _, lang := range []string{"Python", "JavaScript", "TypeScript", "Go", "Rust", "Java", "C#", "Ruby", "PHP", "Swift", "Kotlin"} {
-				if strings.Contains(langsJSON, lang) {
-					report.UserLanguagePrefs[lang]++
-				}
+	err = readRows(ctx, `
+		WITH ranked AS (
+			SELECT issue_id, GROUP_CONCAT(reasons, ', ' ORDER BY id) AS reasons,
+				COUNT(*) AS flags, MAX(created_at) AS latest FROM issue_flags
+			GROUP BY issue_id ORDER BY flags DESC, latest DESC, issue_id LIMIT 20
+		)
+		SELECT `+issueColumns+`, r.reasons, r.flags
+		FROM ranked r JOIN issues i ON i.id=r.issue_id `+projectJoin+`
+		ORDER BY r.flags DESC, r.latest DESC, i.id`,
+		func(rows *sql.Rows) error {
+			var issue FlaggedIssueStats
+			if err := scanIssue(rows, &issue.IssueStats, &issue.Reasons, &issue.FlagCount); err != nil {
+				return err
 			}
-		}
+			report.FlaggedIssues = append(report.FlaggedIssues, issue)
+			return nil
+		})
+	if err != nil {
+		return nil, err
 	}
-
-	// Flagged issues (admin-only, grouped by issue with aggregated reasons)
-	rows, err = database.DB.Query(`
-		SELECT
-			i.title,
-			i.repo,
-			i.url,
-			GROUP_CONCAT(f.reasons, ', ') as all_reasons,
-			COUNT(*) as flag_count
-		FROM issue_flags f
-		JOIN issues i ON f.issue_id = i.id
-		GROUP BY f.issue_id
-		ORDER BY flag_count DESC, f.created_at DESC
-		LIMIT 20
-	`)
-	if err == nil {
-		defer rows.Close()
-		for rows.Next() {
-			var stat FlaggedIssueStats
-			rows.Scan(&stat.Title, &stat.Repo, &stat.URL, &stat.Reasons, &stat.FlagCount)
-			report.FlaggedIssues = append(report.FlaggedIssues, stat)
-		}
-	}
-
 	return report, nil
 }
 
-// ToMarkdown converts the report to a markdown string
+// Escape table separators, inline Markdown and HTML in all external text.
+// Break GFM autolinks so URL-shaped labels cannot supply their own links.
+var wwwPrefix = regexp.MustCompile(`(?i)\b(www)\.`)
+var escapeCell = strings.NewReplacer(
+	"://", "&#58;//", "@", "&#64;",
+	"&", "&amp;", "<", "&lt;", ">", "&gt;", "\\", "\\\\", "|", "\\|",
+	"[", "\\[", "]", "\\]", "*", "\\*", "_", "\\_", "`", "\\`", "~", "\\~",
+)
+
+func cell(text string) string {
+	escaped := escapeCell.Replace(strings.Join(strings.Fields(text), " "))
+	return wwwPrefix.ReplaceAllString(escaped, "$1&#46;")
+}
+
+func truncate(text string, maxLen int) string {
+	runes := []rune(text)
+	if len(runes) <= maxLen {
+		return text
+	}
+	return string(runes[:maxLen-3]) + "..."
+}
+
+// Links have already been checked against the source by the shared queries.
+func link(label, url string) string {
+	if url == "" {
+		return cell(label)
+	}
+	return fmt.Sprintf("[%s](%s)", cell(label), url)
+}
+
+func sortedLanguages(counts map[string]int) []string {
+	return slices.SortedFunc(maps.Keys(counts), func(a, b string) int {
+		return cmp.Or(cmp.Compare(counts[b], counts[a]), strings.Compare(a, b))
+	})
+}
+
+// ToMarkdown converts the private report to Markdown.
 func (r *StatsReport) ToMarkdown() string {
 	var sb strings.Builder
 
 	sb.WriteString("# gitafix Stats Report\n\n")
-	sb.WriteString(fmt.Sprintf("**Generated:** %s\n\n", r.GeneratedAt.Format("2006-01-02 15:04:05 MST")))
+	fmt.Fprintf(&sb, "**Generated:** %s\n\n", r.GeneratedAt.Format("2006-01-02 15:04:05 MST"))
 
-	// Usage Overview
 	sb.WriteString("## Usage Overview\n\n")
 	sb.WriteString("| Metric | Value |\n")
 	sb.WriteString("|--------|-------|\n")
-	sb.WriteString(fmt.Sprintf("| Total Users | %d |\n", r.TotalUsers))
-	sb.WriteString(fmt.Sprintf("| Active Today | %d |\n", r.ActiveUsersToday))
-	sb.WriteString(fmt.Sprintf("| Active This Week | %d |\n", r.ActiveUsersWeek))
-	sb.WriteString(fmt.Sprintf("| Total Swipes | %d |\n", r.TotalSwipes))
-	sb.WriteString(fmt.Sprintf("| Swipes Today | %d |\n", r.SwipesToday))
-	sb.WriteString(fmt.Sprintf("| Total Saves | %d |\n", r.TotalSaves))
-	sb.WriteString(fmt.Sprintf("| Save Rate | %.1f%% |\n", r.SaveRate))
-	sb.WriteString("\n")
+	fmt.Fprintf(&sb, "| Total Users | %d |\n", r.TotalUsers)
+	fmt.Fprintf(&sb, "| Active Today | %d |\n", r.ActiveUsersToday)
+	fmt.Fprintf(&sb, "| Active This Week | %d |\n", r.ActiveUsersWeek)
+	fmt.Fprintf(&sb, "| Total Swipes | %d |\n", r.TotalSwipes)
+	fmt.Fprintf(&sb, "| Swipes Today | %d |\n", r.SwipesToday)
+	fmt.Fprintf(&sb, "| Total Saves | %d |\n", r.TotalSaves)
+	fmt.Fprintf(&sb, "| Save Rate | %.1f%% |\n\n", r.SaveRate)
 
-	// Content Overview
 	sb.WriteString("## Content Overview\n\n")
-	sb.WriteString(fmt.Sprintf("- **Total Issues:** %d\n", r.TotalIssues))
-	sb.WriteString(fmt.Sprintf("- **Open Issues:** %d\n", r.OpenIssues))
-	sb.WriteString("\n")
+	fmt.Fprintf(&sb, "- **Total Issues:** %d\n", r.TotalIssues)
+	fmt.Fprintf(&sb, "- **Open Issues:** %d\n\n", r.OpenIssues)
 
-	// Issues by Language
 	if len(r.IssuesByLanguage) > 0 {
 		sb.WriteString("### Issues by Language\n\n")
 		sb.WriteString("| Language | Count |\n")
 		sb.WriteString("|----------|-------|\n")
-		count := 0
-		for lang, cnt := range r.IssuesByLanguage {
-			if count >= 15 {
-				break
+		langs := sortedLanguages(r.IssuesByLanguage)
+		for _, lang := range langs[:min(15, len(langs))] {
+			fmt.Fprintf(&sb, "| %s | %d |\n", cell(lang), r.IssuesByLanguage[lang])
+		}
+		sb.WriteString("\n")
+	}
+
+	writeIssues := func(title, count string, issues []IssueStats) {
+		if len(issues) == 0 {
+			return
+		}
+		fmt.Fprintf(&sb, "## %s\n\n", title)
+		fmt.Fprintf(&sb, "| Issue | Source | Project | Language | %s |\n", count)
+		sb.WriteString("|-------|--------|---------|----------|-------|\n")
+		for _, issue := range issues {
+			fmt.Fprintf(&sb, "| %s | %s | %s | %s | %d |\n", link(truncate(issue.Title, 50), issue.URL),
+				cell(issue.Host), link(issue.Repo, issue.RepoURL), cell(issue.Language), issue.Count)
+		}
+		sb.WriteString("\n")
+	}
+	writeIssues("Most Saved Issues", "Saves", r.MostSavedIssues)
+	writeIssues("Most Skipped Issues", "Skips", r.MostSkippedIssues)
+
+	writeTargets := func(title, count string, targets []RepoStats) {
+		if len(targets) == 0 {
+			return
+		}
+		fmt.Fprintf(&sb, "## %s\n\n", title)
+		fmt.Fprintf(&sb, "| Source | Type | Name | %s |\n", count)
+		sb.WriteString("|--------|------|------|-------|\n")
+		for _, t := range targets {
+			kind := "Project"
+			if t.ItemType == "org" {
+				kind = "Group"
 			}
-			sb.WriteString(fmt.Sprintf("| %s | %d |\n", lang, cnt))
-			count++
+			fmt.Fprintf(&sb, "| %s | %s | %s | %d |\n", cell(t.Host), kind, link(t.Name, t.URL), t.Count)
 		}
 		sb.WriteString("\n")
 	}
+	writeTargets("Most Popular Repos (by saves)", "Saves", r.MostSavedRepos)
+	writeTargets("Most Blocked Repos/Orgs", "Blocks", r.MostBlockedRepos)
+	writeTargets("Most Favorited Repos/Orgs", "Favorites", r.MostFavoritedRepos)
 
-	// Most Saved Issues
-	if len(r.MostSavedIssues) > 0 {
-		sb.WriteString("## Most Saved Issues\n\n")
-		sb.WriteString("| Issue | Repo | Language | Saves |\n")
-		sb.WriteString("|-------|------|----------|-------|\n")
-		for _, issue := range r.MostSavedIssues {
-			title := truncate(issue.Title, 50)
-			sb.WriteString(fmt.Sprintf("| %s | %s | %s | %d |\n", title, issue.Repo, issue.Language, issue.Count))
-		}
-		sb.WriteString("\n")
-	}
-
-	// Most Skipped Issues
-	if len(r.MostSkippedIssues) > 0 {
-		sb.WriteString("## Most Skipped Issues\n\n")
-		sb.WriteString("| Issue | Repo | Language | Skips |\n")
-		sb.WriteString("|-------|------|----------|-------|\n")
-		for _, issue := range r.MostSkippedIssues {
-			title := truncate(issue.Title, 50)
-			sb.WriteString(fmt.Sprintf("| %s | %s | %s | %d |\n", title, issue.Repo, issue.Language, issue.Count))
-		}
-		sb.WriteString("\n")
-	}
-
-	// Most Saved Repos
-	if len(r.MostSavedRepos) > 0 {
-		sb.WriteString("## Most Popular Repos (by saves)\n\n")
-		sb.WriteString("| Repository | Saves |\n")
-		sb.WriteString("|------------|-------|\n")
-		for _, repo := range r.MostSavedRepos {
-			sb.WriteString(fmt.Sprintf("| %s | %d |\n", repo.Name, repo.Count))
-		}
-		sb.WriteString("\n")
-	}
-
-	// Most Blocked
-	if len(r.MostBlockedRepos) > 0 {
-		sb.WriteString("## Most Blocked Repos/Orgs\n\n")
-		sb.WriteString("| Name | Blocks |\n")
-		sb.WriteString("|------|--------|\n")
-		for _, repo := range r.MostBlockedRepos {
-			sb.WriteString(fmt.Sprintf("| %s | %d |\n", repo.Name, repo.Count))
-		}
-		sb.WriteString("\n")
-	}
-
-	// Most Favorited
-	if len(r.MostFavoritedRepos) > 0 {
-		sb.WriteString("## Most Favorited Repos/Orgs\n\n")
-		sb.WriteString("| Name | Favorites |\n")
-		sb.WriteString("|------|-----------|\n")
-		for _, repo := range r.MostFavoritedRepos {
-			sb.WriteString(fmt.Sprintf("| %s | %d |\n", repo.Name, repo.Count))
-		}
-		sb.WriteString("\n")
-	}
-
-	// Language Save Rates
 	if len(r.LanguageSaveRates) > 0 {
 		sb.WriteString("## Language Save Rates\n\n")
 		sb.WriteString("| Language | Saves | Skips | Save Rate |\n")
 		sb.WriteString("|----------|-------|-------|----------|\n")
 		for _, lang := range r.LanguageSaveRates {
-			sb.WriteString(fmt.Sprintf("| %s | %d | %d | %.1f%% |\n", lang.Language, lang.Saves, lang.Skips, lang.SaveRate))
+			fmt.Fprintf(&sb, "| %s | %d | %d | %.1f%% |\n", cell(lang.Language), lang.Saves, lang.Skips, lang.SaveRate)
 		}
 		sb.WriteString("\n")
 	}
 
-	// Most Active Users
 	if len(r.MostActiveUsers) > 0 {
 		sb.WriteString("## Most Active Users\n\n")
 		sb.WriteString("| Rank | Swipes | Saves |\n")
-		sb.WriteString("|---------|--------|-------|\n")
-		for rank, user := range r.MostActiveUsers {
-			sb.WriteString(fmt.Sprintf("| #%d | %d | %d |\n", rank+1, user.SwipeCount, user.SaveCount))
+		sb.WriteString("|------|--------|-------|\n")
+		for _, user := range r.MostActiveUsers {
+			fmt.Fprintf(&sb, "| #%d | %d | %d |\n", user.Rank, user.SwipeCount, user.SaveCount)
 		}
 		sb.WriteString("\n")
 	}
 
-	// User Language Preferences
 	if len(r.UserLanguagePrefs) > 0 {
 		sb.WriteString("## User Language Preferences\n\n")
 		sb.WriteString("| Language | Users |\n")
 		sb.WriteString("|----------|-------|\n")
-		for lang, count := range r.UserLanguagePrefs {
-			sb.WriteString(fmt.Sprintf("| %s | %d |\n", lang, count))
+		for _, lang := range sortedLanguages(r.UserLanguagePrefs) {
+			fmt.Fprintf(&sb, "| %s | %d |\n", cell(lang), r.UserLanguagePrefs[lang])
 		}
 		sb.WriteString("\n")
 	}
 
-	// Flagged Issues (admin-only section)
 	if len(r.FlaggedIssues) > 0 {
 		sb.WriteString("## Flagged Issues (Admin Only)\n\n")
 		sb.WriteString("Issues reported by users as inappropriate or incorrectly categorized.\n\n")
-		sb.WriteString("| Issue | Repo | Flags | Reasons |\n")
-		sb.WriteString("|-------|------|-------|--------|\n")
+		sb.WriteString("| Issue | Source | Project | Flags | Reasons |\n")
+		sb.WriteString("|-------|--------|---------|-------|---------|\n")
 		for _, issue := range r.FlaggedIssues {
-			title := truncate(issue.Title, 40)
-			reasons := truncate(issue.Reasons, 50)
-			sb.WriteString(fmt.Sprintf("| [%s](%s) | %s | %d | %s |\n", title, issue.URL, issue.Repo, issue.FlagCount, reasons))
+			fmt.Fprintf(&sb, "| %s | %s | %s | %d | %s |\n", link(truncate(issue.Title, 40), issue.URL),
+				cell(issue.Host), link(issue.Repo, issue.RepoURL), issue.FlagCount, cell(truncate(issue.Reasons, 50)))
 		}
 		sb.WriteString("\n")
 	}
 
 	sb.WriteString("---\n")
 	sb.WriteString("*Report generated automatically by gitafix*\n")
-
 	return sb.String()
 }
 
@@ -519,11 +280,4 @@ func StartReportScheduler(dataDir string) {
 		}
 	}()
 	log.Println("Report scheduler started (hourly)")
-}
-
-func truncate(s string, maxLen int) string {
-	if len(s) <= maxLen {
-		return s
-	}
-	return s[:maxLen-3] + "..."
 }

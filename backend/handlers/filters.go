@@ -36,9 +36,10 @@ func issueFilter(ctx context.Context, userID string) (string, []any, string, err
 	}
 	filter := ` WHERE COALESCE(i.state,'open')='open'
  AND LENGTH(COALESCE(i.description,''))>20 AND COALESCE(i.repo_stars,0)>=?
- AND i.repo COLLATE NOCASE NOT IN (SELECT item_name FROM user_blocks WHERE user_id=? AND item_type='repo')
+ AND NOT EXISTS (SELECT 1 FROM user_blocks b WHERE b.user_id=? AND b.item_type='repo'
+   AND b.platform=i.platform AND b.host=i.host AND b.target_id=i.project_id)
  AND NOT EXISTS (SELECT 1 FROM user_blocks b WHERE b.user_id=? AND b.item_type='org'
-   AND substr(i.repo,1,instr(i.repo,'/')-1)=b.item_name COLLATE NOCASE)
+   AND b.platform=i.platform AND b.host=i.host AND b.target_id=i.namespace_id)
  `
 	args := []any{max(1, stars), userID, userID}
 	if age > 0 {

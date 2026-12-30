@@ -5,9 +5,11 @@
 !config/*.go
 !database/*.go
 !github/*.go
+!issues/*.go
 !handlers/*.go
 !middleware/*.go
 !models/*.go
 !reports/*.go
+!sources/*.go
 **/*_test.go
 *_test.go

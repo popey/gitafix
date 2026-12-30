@@ -135,55 +135,22 @@ export function getLibrary(list, page) {
   return fetchJSON(`/library/${encodeURIComponent(list)}?page=${page}`);
 }
 
-// Favorites - repos/orgs user wants to see more of
-export async function getFavorites() {
-  return fetchJSON(`/favorites`);
-}
-
-export async function addFavorite(itemType, itemName) {
-  return fetchJSON(`/favorites`, {
-    method: 'POST',
-    body: JSON.stringify({
-      item_type: itemType,
-      item_name: itemName
-    })
+// Only send fields accepted by the relationship API. Profile entries also
+// contain a local row ID and creation time.
+function changeTarget(path, method, { platform, host, item_type, target_id, item_name }) {
+  return fetchJSON(path, {
+    method,
+    body: JSON.stringify({ platform, host, item_type, target_id, item_name })
   });
 }
 
-export async function removeFavorite(itemType, itemName) {
-  return fetchJSON(`/favorites`, {
-    method: 'DELETE',
-    body: JSON.stringify({
-      item_type: itemType,
-      item_name: itemName
-    })
-  });
-}
+export const getFavorites = () => fetchJSON('/favorites');
+export const addFavorite = target => changeTarget('/favorites', 'POST', target);
+export const removeFavorite = target => changeTarget('/favorites', 'DELETE', target);
 
-// Blocks - repos/orgs user never wants to see
-export async function getBlocks() {
-  return fetchJSON(`/blocks`);
-}
-
-export async function addBlock(itemType, itemName) {
-  return fetchJSON(`/blocks`, {
-    method: 'POST',
-    body: JSON.stringify({
-      item_type: itemType,
-      item_name: itemName
-    })
-  });
-}
-
-export async function removeBlock(itemType, itemName) {
-  return fetchJSON(`/blocks`, {
-    method: 'DELETE',
-    body: JSON.stringify({
-      item_type: itemType,
-      item_name: itemName
-    })
-  });
-}
+export const getBlocks = () => fetchJSON('/blocks');
+export const addBlock = target => changeTarget('/blocks', 'POST', target);
+export const removeBlock = target => changeTarget('/blocks', 'DELETE', target);
 
 /**
  * Get site-wide statistics with optional time filtering

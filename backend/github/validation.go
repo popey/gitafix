@@ -2,28 +2,28 @@ package github
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
-	"os"
 	"regexp"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
-	"gitafix/database"
+	"gitafix/issues"
 	"gitafix/models"
+	"gitafix/sources"
 )
 
 var issuePath = regexp.MustCompile(`^https://github\.com/([A-Za-z0-9-]+/[A-Za-z0-9_.-]+)/issues/([1-9][0-9]*)$`)
 
-type cachedIssue struct {
-	id, githubID int64
-	repo, url    string
-	card         *models.Issue // Only set when checking a card about to be shown.
+func parseIssueURL(raw string) []string {
+	if !sources.ValidWebURL("github", raw) {
+		return nil
+	}
+	return issuePath.FindStringSubmatch(raw)
 }
 
 // A 403 can describe a single blocked repository even with ample quota.
@@ -51,22 +51,43 @@ func throttle(resp *http.Response) error {
 	return ErrRateLimited
 }
 
-func fetchStatus(ctx context.Context, client *http.Client, token, path string, result any) (missing bool, err error) {
+func decodeResponse(body io.Reader, result any) error {
+	d := json.NewDecoder(body)
+	if d.Decode(result) != nil || d.Decode(new(any)) != io.EOF {
+		return issues.ErrIncomplete
+	}
+	return nil
+}
+
+// GitHub also reports secondary limits in a 403 body while the primary
+// quota has requests left. Never log the upstream message.
+func forbiddenReason(resp *http.Response) (string, error) {
+	if resp.Header.Get("Retry-After") != "" || resp.Header.Get("X-RateLimit-Remaining") == "0" {
+		return "", ErrRateLimited
+	}
+	var response struct {
+		Message string `json:"message"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 8192)).Decode(&response); err != nil {
+		return "", err
+	}
+	msg := strings.ToLower(response.Message)
+	if strings.Contains(msg, "rate limit") || strings.Contains(msg, "abuse detection") {
+		return "", ErrRateLimited
+	}
+	return msg, nil
+}
+
+func fetchStatus(ctx context.Context, client *sources.Client, path string, result any) (missing bool, err error) {
 	validationPause.Lock()
 	paused := time.Now().Before(validationPause.until)
 	validationPause.Unlock()
 	if paused {
 		return false, ErrRateLimited
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.github.com/repos/"+path, nil)
-	if err != nil {
-		return false, err
-	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
-	}
-	resp, err := client.Do(req)
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	resp, err := request(ctx, client, "https://api.github.com/repos/"+path)
 	if err != nil {
 		return false, err
 	}
@@ -78,17 +99,8 @@ func fetchStatus(ctx context.Context, client *http.Client, token, path string, r
 	case 429:
 		return false, throttle(resp)
 	case 403:
-		if resp.Header.Get("Retry-After") != "" || resp.Header.Get("X-RateLimit-Remaining") == "0" {
-			return false, throttle(resp)
-		}
-		var response struct {
-			Message string `json:"message"`
-		}
-		if err := json.NewDecoder(io.LimitReader(resp.Body, 8192)).Decode(&response); err != nil {
-			return false, throttle(resp)
-		}
-		msg := strings.ToLower(response.Message)
-		if strings.Contains(msg, "rate limit") || strings.Contains(msg, "abuse detection") {
+		msg, err := forbiddenReason(resp)
+		if err != nil {
 			return false, throttle(resp)
 		}
 		if strings.Contains(msg, "repository access blocked") {
@@ -97,101 +109,95 @@ func fetchStatus(ctx context.Context, client *http.Client, token, path string, r
 		// A permission error for this token cannot establish public availability.
 		return false, fmt.Errorf("GitHub denied access to this resource")
 	case 200:
-		return false, json.NewDecoder(resp.Body).Decode(result)
+		return false, decodeResponse(resp.Body, result)
 	default:
 		return false, fmt.Errorf("GitHub API status %d", resp.StatusCode)
 	}
 }
 
-// Return true when the feed should be selected again. A repository can be
-// renamed, or a single issue transferred. Only trust the original GitHub ID.
-func revalidate(ctx context.Context, client *http.Client, token string, item cachedIssue) (bool, error) {
-	parts := issuePath.FindStringSubmatch(item.url)
-	if parts == nil || parts[1] != item.repo {
-		return false, fmt.Errorf("invalid cached issue location")
+// Lookup uses the saved lookup key for the request, and the upstream ID
+// for identity. A repository can be renamed, or a single issue transferred.
+func (p provider) Lookup(ctx context.Context, ref issues.Reference) (issues.Issue, error) {
+	parts := parseIssueURL(ref.URL)
+	id, err := strconv.ParseInt(ref.ExternalID, 10, 64)
+	if ref.Source != p.Source() || parts == nil || parts[1] != ref.Project.Name || parts[2] != ref.LookupKey ||
+		err != nil || id <= 0 || strconv.FormatInt(id, 10) != ref.ExternalID {
+		return issues.Issue{}, fmt.Errorf("invalid cached issue location")
 	}
-	var issue struct {
-		ID       int64      `json:"id"`
-		URL      string     `json:"html_url"`
-		State    string     `json:"state"`
-		Title    string     `json:"title"`
-		Body     string     `json:"body"`
-		ClosedAt *time.Time `json:"closed_at"`
-	}
-	missing, err := fetchStatus(ctx, client, token, item.repo+"/issues/"+parts[2], &issue)
+	var hit SearchIssue
+	missing, err := fetchStatus(ctx, p.client, ref.Project.Name+"/issues/"+ref.LookupKey, &hit)
 	if err != nil {
-		return false, err
+		return issues.Issue{}, err
 	}
+	unavailable := issues.Issue{Reference: ref, State: issues.Unavailable}
 	if missing {
 		// An inaccessible issue alone says nothing about the other issues.
 		var repo RepoInfo
-		gone, err := fetchStatus(ctx, client, token, item.repo, &repo)
+		gone, err := fetchStatus(ctx, p.client, ref.Project.Name, &repo)
 		if err != nil {
-			return false, err
+			return issues.Issue{}, err
 		}
-		if gone || repo.Visibility == "private" || repo.Visibility == "internal" {
-			_, err = database.DB.ExecContext(ctx, `UPDATE issues SET state='unavailable',last_checked_at=CURRENT_TIMESTAMP
-    WHERE repo=? COLLATE NOCASE AND state='open'`, item.repo)
-			return true, err
+		if gone || repo.Private || repo.Visibility == "private" || repo.Visibility == "internal" {
+			unavailable.State = issues.ProjectUnavailable
+			return unavailable, nil
 		}
+		// A redirect can identify a public repository by its new name.
+		// The missing issue is the only row we can retire in that case.
+		if repo.Visibility != "public" || repo.ID <= 0 {
+			return issues.Issue{}, issues.ErrIncomplete
+		}
+		return unavailable, nil
+	}
+	canonical := parseIssueURL(hit.HTMLURL)
+	body, complete := hit.content()
+	if canonical == nil || !complete || hit.ID <= 0 || (hit.Number != 0 && strconv.Itoa(hit.Number) != canonical[2]) {
+		return issues.Issue{}, issues.ErrIncomplete
 	}
 	// A reused owner/repo and issue number may identify an unrelated issue.
-	if missing || (issue.ID != 0 && issue.ID != item.githubID) {
-		_, err = database.DB.ExecContext(ctx, `UPDATE issues SET state='unavailable',last_checked_at=CURRENT_TIMESTAMP
-   WHERE id=? AND url=? AND state='open'`, item.id, item.url)
-		return true, err
+	if hit.ID != id {
+		return unavailable, nil
 	}
-	canonical := issuePath.FindStringSubmatch(issue.URL)
-	if canonical == nil || issue.ID == 0 || (issue.State != "open" && issue.State != "closed") {
-		return false, fmt.Errorf("incomplete GitHub issue response")
+	item := issues.Issue{
+		Reference: ref, GitHubID: &hit.ID, Title: hit.Title, Body: body, State: hit.State, ClosedAt: hit.ClosedAt, Comments: hit.Comments,
 	}
-	if canonical[1] != item.repo {
+	item.URL, item.LookupKey = hit.HTMLURL, canonical[2]
+	item.Tags = tagNames(hit.Labels)
+	if p.client.Authenticated() || canonical[1] != ref.Project.Name || !native(ref.Project) {
 		var target RepoInfo
-		gone, err := fetchStatus(ctx, client, token, canonical[1], &target)
+		gone, err := fetchStatus(ctx, p.client, canonical[1], &target)
 		if err != nil {
-			return false, err
+			return issues.Issue{}, err
 		}
-		if gone || target.Visibility != "public" {
-			_, err = database.DB.ExecContext(ctx, "UPDATE issues SET state='unavailable',last_checked_at=CURRENT_TIMESTAMP WHERE id=? AND url=? AND state='open'", item.id, item.url)
-			return true, err
+		if gone || target.Private || target.Visibility == "private" || target.Visibility == "internal" {
+			return unavailable, nil
+		}
+		project, ok := target.project(canonical[1])
+		if !target.public(canonical[1]) || !ok {
+			return issues.Issue{}, issues.ErrIncomplete
+		}
+		item.Project = project
+		if project.ID != ref.Project.ID && (canonical[1] != ref.Project.Name || !strings.HasPrefix(ref.Project.ID, "path:")) {
+			target.details(&item)
 		}
 	}
-	if issue.Title == "" {
-		return false, fmt.Errorf("missing GitHub issue title")
-	}
-	human, confidence := detectHumanLanguage(issue.Title, issue.Body)
-	var language string
-	err = database.DB.QueryRowContext(ctx, `UPDATE issues SET state=?,closed_at=?,repo=?,url=?,last_checked_at=CURRENT_TIMESTAMP,
-  `+refreshContent+` WHERE id=? AND url=? AND state='open' RETURNING language`,
-		issue.State, issue.ClosedAt, canonical[1], issue.URL,
-		issue.Title, issue.Body, human, confidence, issueLanguage(issue.Body), item.id, item.url).Scan(&language)
-	if err == sql.ErrNoRows {
-		// A concurrent refresh moved or closed this card.
-		return true, nil
-	}
-	card := item.card
-	edited := card != nil && (card.Language != language || card.Title != issue.Title || card.Description != issue.Body)
-	return issue.State != "open" || issue.URL != item.url || edited, err
+	return item, nil
 }
 
 // RecheckURL allows operators to investigate an exact cached link immediately.
 func RecheckURL(url string) error {
-	var i cachedIssue
-	err := database.DB.QueryRow("SELECT id,github_id,repo,url FROM issues WHERE url=? AND state='open'", url).Scan(&i.id, &i.githubID, &i.repo, &i.url)
-	if err != nil {
-		return err
+	if githubClient == nil {
+		return sources.ErrDisabled
 	}
-	_, err = revalidate(context.Background(), &http.Client{Timeout: 10 * time.Second}, os.Getenv("GITHUB_TOKEN"), i)
-	return err
+	return issues.RecheckURL(context.Background(), provider{client: githubClient}, url)
 }
 
 // Only production workers enable opportunistic checks. Serialize them and
 // bound both request latency and extra quota use across all visitors.
 var feedChecks struct {
 	sync.Mutex
-	token string
-	reset time.Time
-	used  int
+	enabled bool
+	reset   time.Time
+	used    int
 }
 
 func RefreshStale(ctx context.Context, batch []models.Issue, stale map[int64]bool) bool {
@@ -199,7 +205,7 @@ func RefreshStale(ctx context.Context, batch []models.Issue, stale map[int64]boo
 		return false
 	}
 	defer feedChecks.Unlock()
-	if feedChecks.token == "" {
+	if !feedChecks.enabled {
 		return false
 	}
 	if time.Now().After(feedChecks.reset) {
@@ -210,21 +216,21 @@ func RefreshStale(ctx context.Context, batch []models.Issue, stale map[int64]boo
 	defer cancel()
 	changed := false
 	for _, i := range batch {
-		if !stale[i.ID] {
+		if i.Platform != "github" || i.Host != "github.com" || i.GitHubID == nil || !stale[i.ID] {
 			continue
 		}
 		if ctx.Err() != nil || feedChecks.used >= 16 || lowBudget(lastCoreRateLimit.Load()) {
 			break
 		}
 		feedChecks.used++
-		refresh, err := revalidate(ctx, http.DefaultClient, feedChecks.token, cachedIssue{i.ID, i.GitHubID, i.Repo, i.URL, &i})
+		refresh, err := issues.RefreshCard(ctx, provider{client: githubClient}, &i)
+		changed = changed || refresh
 		if err != nil {
 			if err == ErrRateLimited {
 				feedChecks.used = 16
 			}
 			break
 		}
-		changed = changed || refresh
 	}
 	return changed
 }

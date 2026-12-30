@@ -3,7 +3,7 @@
   import { getPreferences, updatePreferences, getStats, getConfig, deleteAccount } from '../api/client.js';
   import { userPreferences } from '../stores/user.js';
   import { resetIssues } from '../stores/issues.js';
-  import { favorites, blocks } from '../stores/favorites.js';
+  import { favorites, blocks, targetLabel } from '../stores/favorites.js';
   import { t, locale, locales, setLocale } from '../i18n/index.js';
 
   const dispatch = createEventDispatcher();
@@ -273,14 +273,14 @@
     }
   }
 
-  async function removeFavorite(itemType, itemName) {
-    await favorites.remove(itemType, itemName);
+  async function removeFavorite(item) {
+    await favorites.remove(item);
     // Clear issue queue so changes take effect
     resetIssues();
   }
 
-  async function removeBlock(itemType, itemName) {
-    await blocks.remove(itemType, itemName);
+  async function removeBlock(item) {
+    await blocks.remove(item);
     // Clear issue queue so changes take effect
     resetIssues();
   }
@@ -471,8 +471,8 @@
               {#each favoriteRepos as item}
                 <div class="list-item">
                   <i class="fa-solid fa-heart"></i>
-                  <span class="list-item-name">{item.item_name}</span>
-                  <button class="list-item-remove" on:click={() => removeFavorite('repo', item.item_name)} aria-label="Remove {item.item_name} from favorites">
+                  <span class="list-item-name">{targetLabel(item)}</span>
+                  <button class="list-item-remove" on:click={() => removeFavorite(item)} aria-label="{$t('favorites.unfavoriteRepo')} {targetLabel(item)}">
                     <i class="fa-solid fa-times"></i>
                   </button>
                 </div>
@@ -487,8 +487,8 @@
               {#each favoriteOrgs as item}
                 <div class="list-item">
                   <i class="fa-solid fa-heart"></i>
-                  <span class="list-item-name">{item.item_name}</span>
-                  <button class="list-item-remove" on:click={() => removeFavorite('org', item.item_name)} aria-label="Remove {item.item_name} from favorites">
+                  <span class="list-item-name">{targetLabel(item)}</span>
+                  <button class="list-item-remove" on:click={() => removeFavorite(item)} aria-label="{$t('favorites.unfavoriteOrg')} {targetLabel(item)}">
                     <i class="fa-solid fa-times"></i>
                   </button>
                 </div>
@@ -512,8 +512,8 @@
               {#each blockedRepos as item}
                 <div class="list-item blocked">
                   <i class="fa-solid fa-ban"></i>
-                  <span class="list-item-name">{item.item_name}</span>
-                  <button class="list-item-remove" on:click={() => removeBlock('repo', item.item_name)}>
+                  <span class="list-item-name">{targetLabel(item)}</span>
+                  <button class="list-item-remove" on:click={() => removeBlock(item)} aria-label="{$t('blocks.unblock')} {targetLabel(item)}">
                     {$t('blocks.unblock')}
                   </button>
                 </div>
@@ -528,8 +528,8 @@
               {#each blockedOrgs as item}
                 <div class="list-item blocked">
                   <i class="fa-solid fa-ban"></i>
-                  <span class="list-item-name">{item.item_name}</span>
-                  <button class="list-item-remove" on:click={() => removeBlock('org', item.item_name)}>
+                  <span class="list-item-name">{targetLabel(item)}</span>
+                  <button class="list-item-remove" on:click={() => removeBlock(item)} aria-label="{$t('blocks.unblock')} {targetLabel(item)}">
                     {$t('blocks.unblock')}
                   </button>
                 </div>
@@ -1062,6 +1062,7 @@
   }
 
   .list-item-name {
+    overflow-wrap: anywhere;
     flex: 1;
     color: var(--text-primary);
     font-size: 15px;

@@ -2,6 +2,7 @@ import { chromium } from 'playwright';
 import { strict as assert } from 'node:assert';
 import { spawn, execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
+import { once } from 'node:events';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
@@ -11,7 +12,8 @@ const dir = mkdtempSync(join(tmpdir(), 'gitafix-test-'));
 const binary = join(dir, 'gitafix');
 const db = join(dir, 'test.db');
 const env = { ...process.env, PORT: '15010', CONFIG_PATH: '../config.json',
-  GITHUB_TOKEN: '', DATABASE_PATH: db, LEGACY_MIGRATION_UNTIL: new Date(Date.now() + 600000).toISOString() };
+  ISSUE_SOURCES: '', GITHUB_TOKEN: '', GITLAB_TOKEN: '', CODEBERG_TOKEN: '', SOURCEHUT_TOKEN: '',
+  DATABASE_PATH: db, LEGACY_MIGRATION_UNTIL: new Date(Date.now() + 600000).toISOString() };
 const sql = query => execFileSync('sqlite3', [db, query], { encoding: 'utf8' }).trim();
 const legacy = '58f49bf8-ad09-4f31-a0b3-752477fedfb9';
 
@@ -25,7 +27,62 @@ async function selectLanguage(page, language) {
   await next.click();
 }
 
+async function checkSourceActions(page) {
+  await page.locator('.card-stack .empty').waitFor();
+  sql(`INSERT INTO issues (platform,host,external_id,project_id,namespace_id,namespace,repo,
+        title,language,description,repo_stars,tags,url,created_at) VALUES
+    ('gitlab','gitlab.com','1','47','6','org/sub','org/sub/api','Nested project','Go',
+     'This issue can be blocked by namespace',20,'["beginner"]','https://gitlab.com/org/sub/api/-/issues/1',CURRENT_TIMESTAMP),
+    ('tracker','tracker.test','1','47','','','org/sub/api','Independent tracker','Go',
+     'A tracker without an owner',20,'[]','https://tracker.test/1',CURRENT_TIMESTAMP);`);
+  sql("UPDATE issues SET project_url='https://gitlab.com/org/sub/api' WHERE platform='gitlab'");
+  await page.locator('.card-stack .empty button').click();
+  await page.locator('.card').filter({ hasText: 'Nested project' }).waitFor();
+  await page.keyboard.press('ArrowUp');
+  assert.equal(await page.locator('.modal .org-name').innerText(), 'org/sub');
+  assert.equal(await page.locator('.modal .source-host').innerText(), 'gitlab.com');
+  await page.locator('.header-actions > .header-action-btn').click();
+  await page.locator('.header-actions > .active').waitFor();
+  await page.locator('.menu-container > button').click();
+  await page.locator('.menu-dropdown .danger').nth(1).click();
+  await page.locator('.card').filter({ hasText: 'Independent tracker' }).waitFor();
+  await page.keyboard.press('ArrowUp');
+  await page.locator('.menu-container > button').click();
+  await page.locator('.menu-dropdown').waitFor();
+  assert.equal(await page.locator('.header-actions > .active').count(), 0);
+  assert.equal(await page.locator('.menu-dropdown .danger').count(), 1);
+  assert.equal(await page.locator('.menu-dropdown .fa-heart').count(), 0);
+  await page.keyboard.press('Escape');
+}
+
+async function checkSiteStats(page) {
+  await page.locator('.site-stats-link').click();
+  const stats = page.locator('.global-stats');
+  const saved = stats.locator('tr').filter({ hasText: 'A friendly issue' });
+  assert.equal(await saved.locator('.issue-link').getAttribute('href'), 'https://github.com/example/demo/issues/1');
+  assert.equal(await saved.locator('.source').innerText(), 'github.com');
+  const project = stats.locator('tr').filter({ hasText: 'org/sub/api' });
+  assert.equal(await project.locator('.repo-link').getAttribute('href'), 'https://gitlab.com/org/sub/api');
+  assert.match(await project.locator('.source').innerText(), /gitlab\.com/);
+  // There is no namespace URL in this source's catalogue entry.
+  const group = stats.locator('tr').filter({ has: page.getByText('org/sub', { exact: true }) });
+  assert.match(await group.locator('.source').innerText(), /gitlab\.com/);
+  assert.equal(await group.locator('a').count(), 0);
+  await stats.getByRole('button', { name: 'Back to profile' }).click();
+}
+
 let api, server, browser;
+
+async function startApi() {
+  api = spawn(binary, ['-serve-only'], { env, stdio: 'inherit' });
+  for (let i = 0; i < 50; i++) {
+    if (api.exitCode !== null) throw new Error('Test API stopped');
+    if (await fetch('http://127.0.0.1:15010/api/health').then(r => r.ok).catch(() => false)) return;
+    await wait(100);
+  }
+  throw new Error('Test API did not become healthy');
+}
+
 try {
   execFileSync('go', ['build', '-C', '../backend', '-o', binary, '.']);
   execFileSync(binary, ['-report'], { env });
@@ -33,12 +90,7 @@ try {
        INSERT INTO user_preferences (user_id,languages) VALUES ('${legacy}','["Go"]');
        INSERT INTO issues (github_id,title,repo,language,description,repo_stars,tags,url,created_at)
        VALUES (1,'A friendly issue','example/demo','Go','Helpful **formatting** and ![image](https://example.org/image.png)',20,'[]','https://github.com/example/demo/issues/1',CURRENT_TIMESTAMP);`);
-  api = spawn(binary, ['-serve-only'], { env, stdio: 'inherit' });
-  for (let i = 0; i < 50; i++) {
-    if (api.exitCode !== null) throw new Error('Test API stopped');
-    if (await fetch('http://127.0.0.1:15010/api/health').then(r => r.ok).catch(() => false)) break;
-    await wait(100);
-  }
+  await startApi();
   server = await preview({ preview: { host: '127.0.0.1', port: 18088, strictPort: true,
     proxy: { '/api': { target: 'http://127.0.0.1:15010' } } } });
   browser = await chromium.launch();
@@ -108,10 +160,18 @@ try {
         sql("UPDATE issues SET state='closed' WHERE github_id IN (2,3)");
         console.log('Block, refill and genuine exhaustion passed');
       }
+      await checkSourceActions(page);
       await page.locator('nav [aria-label="Saved issues"]').click();
       await page.getByText('A friendly issue').first().waitFor();
       await page.locator('nav [aria-label="Profile"]').click();
+      await checkSiteStats(page);
       await page.locator('.tabs .tab').last().click();
+      for (const name of ['org/sub/api', 'org/sub']) {
+        const item = page.locator('.list-item').filter({ hasText: `gitlab.com · ${name}` });
+        await item.locator('button').click();
+        await item.waitFor({ state: 'detached' });
+      }
+      sql("DELETE FROM issues WHERE platform IN ('gitlab','tracker')");
       await page.locator('.delete-btn').click();
       await page.locator('.confirm-delete-btn').click();
       await page.locator('.btn-next').waitFor();
@@ -123,6 +183,12 @@ try {
       throw error;
     } finally { await context.close(); }
   }
+  // Isolate the preference scenarios from the first suite's per-IP
+  // request budget. All four browser contexts share one loopback address.
+  const stopped = once(api, 'exit');
+  api.kill();
+  await stopped;
+  await startApi();
   sql(`INSERT INTO issues (github_id,title,repo,language,description,repo_stars,tags,url,created_at) VALUES
     (4,'Python task','example/python','Python','Fix the Python command line tool',20,'[]','https://github.com/example/python/issues/1',CURRENT_TIMESTAMP),
     (5,'TypeScript task','example/web','TypeScript','Fix the TypeScript component',20,'["good first issue"]','https://github.com/example/web/issues/1',CURRENT_TIMESTAMP);`);
@@ -156,6 +222,7 @@ try {
 
     async function expectPythonFeed(action) {
       const [feed] = await Promise.all([page.waitForResponse('**/api/issues?*'), action()]);
+      assert.equal(feed.status(), 200);
       assert.deepEqual((await feed.json()).issues.map(i => i.language), ['Python']);
       await page.locator('.card').filter({ hasText: 'Python task' }).waitFor();
     }

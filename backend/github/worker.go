@@ -2,18 +2,18 @@ package github
 
 import (
 	"context"
+	"database/sql"
 	"log"
-	"net/http"
-	"os"
 	"time"
 
 	"gitafix/database"
+	"gitafix/issues"
 )
 
 // StartWorkers starts background goroutines for issue validation and fetching
 func StartWorkers(validateInterval, fetchInterval time.Duration) {
 	feedChecks.Lock()
-	feedChecks.token = os.Getenv("GITHUB_TOKEN")
+	feedChecks.enabled = githubClient.Authenticated()
 	feedChecks.Unlock()
 	// Validation worker - runs frequently to remove closed issues
 	go func() {
@@ -54,35 +54,38 @@ func fetchNewIssues() {
 
 	// Get current count
 	var before int
-	database.DB.QueryRow("SELECT COUNT(*) FROM issues WHERE COALESCE(state, 'open') = 'open'").Scan(&before)
+	database.DB.QueryRow("SELECT COUNT(*) FROM issues WHERE " + githubSource + " AND COALESCE(state, 'open') = 'open'").Scan(&before)
 
-	// Fetch new issues (this will INSERT OR IGNORE, so duplicates are fine)
+	// Fetch and refresh public GitHub issues.
 	if err := FetchAndStoreIssues(); err != nil {
 		log.Printf("Error fetching new issues: %v", err)
 		return
 	}
 
 	var after int
-	database.DB.QueryRow("SELECT COUNT(*) FROM issues WHERE COALESCE(state, 'open') = 'open'").Scan(&after)
+	database.DB.QueryRow("SELECT COUNT(*) FROM issues WHERE " + githubSource + " AND COALESCE(state, 'open') = 'open'").Scan(&after)
 
 	log.Printf("Issue fetch complete: %d open issues (added %d new)", after, after-before)
 }
 
+const dueForValidation = githubSource + ` AND state='open'
+    AND COALESCE(last_checked_at,fetched_at)<datetime('now','-24 hours')`
+
+// Queue local IDs only. Earlier lookups in this batch can resolve a
+// project's legacy identity or mark all of its issues unavailable.
 const validationQueue = `
  WITH recent AS (
-   SELECT id FROM issues
-   WHERE state='open' AND created_at>=datetime('now','-30 days')
-    AND COALESCE(last_checked_at,fetched_at)<datetime('now','-24 hours')
-   ORDER BY COALESCE(last_checked_at,fetched_at) LIMIT 50
+   SELECT id FROM issues WHERE ` + dueForValidation + `
+    AND created_at>=datetime('now','-30 days')
+   ORDER BY COALESCE(last_checked_at,fetched_at), id LIMIT 50
  ), oldest AS (
-   SELECT id FROM issues WHERE state='open'
-    AND COALESCE(last_checked_at,fetched_at)<datetime('now','-24 hours')
+   SELECT id FROM issues WHERE ` + dueForValidation + `
     AND id NOT IN (SELECT id FROM recent)
-   ORDER BY COALESCE(last_checked_at,fetched_at) LIMIT 100
+   ORDER BY COALESCE(last_checked_at,fetched_at), id LIMIT 100
  )
- SELECT id,github_id,repo,url FROM issues WHERE id IN (SELECT id FROM recent)
+ SELECT id FROM recent
  UNION ALL
- SELECT id,github_id,repo,url FROM issues WHERE id IN (SELECT id FROM oldest)
+ SELECT id FROM oldest
  LIMIT 100`
 
 // validateIssues checks a batch of issues and updates their state
@@ -101,42 +104,55 @@ func validateIssues() {
 	}
 	defer rows.Close()
 
-	var issues []cachedIssue
+	var queue []int64
 	for rows.Next() {
-		var i cachedIssue
-		if err := rows.Scan(&i.id, &i.githubID, &i.repo, &i.url); err != nil {
-			continue
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			log.Printf("Error reading validation queue: %v", err)
+			return
 		}
-		issues = append(issues, i)
+		queue = append(queue, id)
+	}
+	if err := rows.Err(); err != nil {
+		log.Printf("Error reading validation queue: %v", err)
+		return
 	}
 
-	if len(issues) == 0 {
+	if len(queue) == 0 {
 		log.Println("No issues to validate")
 		return
 	}
 
-	log.Printf("Validating %d issues...", len(issues))
+	log.Printf("Validating %d issues...", len(queue))
 
-	client := &http.Client{Timeout: 10 * time.Second}
-	token := os.Getenv("GITHUB_TOKEN")
+	client := githubClient
 
 	changedCount := 0
 	checkedCount := 0
 	rateLimitHits := 0
 
-	for _, issue := range issues {
+	for _, id := range queue {
 		if lowBudget(lastCoreRateLimit.Load()) {
 			log.Println("Pausing validation to preserve GitHub quota")
 			break
 		}
-		changed, err := revalidate(context.Background(), client, token, issue)
+		var issue issues.Cached
+		err := database.DB.QueryRow("SELECT "+issues.CachedColumns+" FROM issues WHERE id=? AND "+dueForValidation, id).Scan(issue.Dest()...)
+		if err == sql.ErrNoRows {
+			continue // Already checked, removed or no longer open.
+		}
+		if err != nil {
+			log.Printf("Error loading issue %d for validation: %v", id, err)
+			continue
+		}
+		changed, err := issues.Refresh(context.Background(), provider{client: client}, issue)
 		if err != nil {
 			if err == ErrRateLimited {
 				rateLimitHits++
 				log.Println("GitHub rate limited validation, ending this batch")
 				break
 			}
-			log.Printf("Error checking issue %d: %v", issue.id, err)
+			log.Printf("Error checking issue %d: %v", issue.ID, err)
 			// Avoid marking errors as fresh or spinning on a failed upstream.
 			time.Sleep(time.Second)
 			continue
@@ -171,7 +187,7 @@ func deleteOldClosedIssues() {
 
 	// Keep user history, saved items and reports intact.
 	result, err := database.DB.Exec(`
-   DELETE FROM issues WHERE state='closed' AND closed_at < ?
+   DELETE FROM issues WHERE `+githubSource+` AND state='closed' AND closed_at < ?
    AND NOT EXISTS (SELECT 1 FROM saved_issues WHERE issue_id=issues.id)
    AND NOT EXISTS (SELECT 1 FROM swipe_history WHERE issue_id=issues.id)
    AND NOT EXISTS (SELECT 1 FROM issue_flags WHERE issue_id=issues.id)

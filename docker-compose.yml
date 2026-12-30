@@ -24,7 +24,11 @@ services:
       - ${DATA_DIR:-./data}:/app/data
       - ./config.json:/app/config.json:ro
     environment:
+      ISSUE_SOURCES: ${ISSUE_SOURCES:-}
       GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+      GITLAB_TOKEN: ${GITLAB_TOKEN:-}
+      CODEBERG_TOKEN: ${CODEBERG_TOKEN:-}
+      SOURCEHUT_TOKEN: ${SOURCEHUT_TOKEN:-}
       CONFIG_PATH: /app/config.json
       LEGACY_MIGRATION_UNTIL: ${LEGACY_MIGRATION_UNTIL:-}
       TRUSTED_PROXY_IP: ${TRUSTED_PROXY_IP:-}

@@ -16,6 +16,7 @@ import (
 	"gitafix/handlers"
 	appmiddleware "gitafix/middleware"
 	"gitafix/reports"
+	"gitafix/sources"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
@@ -27,6 +28,14 @@ func main() {
 	serveOnly := flag.Bool("serve-only", false, "Disable scheduled jobs and external issue fetching")
 	recheck := flag.String("recheck", "", "Revalidate a cached GitHub issue URL and exit")
 	flag.Parse()
+	clients, err := sources.Load(os.Getenv, nil)
+	if err != nil {
+		log.Fatal(err)
+	}
+	// Rehearsals must also suppress interactive profile and activity requests.
+	if !*serveOnly {
+		github.SetClient(clients["github"])
+	}
 	// Load configuration
 	configPath := os.Getenv("CONFIG_PATH")
 	if configPath == "" {
@@ -36,7 +45,7 @@ func main() {
 		log.Printf("Warning: Failed to load config from %s: %v", configPath, err)
 	}
 
-	github.InitLanguageMap()
+	github.InitLanguageMap(config.Get().Languages)
 
 	// Initialize database
 	dbPath := os.Getenv("DATABASE_PATH")
@@ -75,7 +84,7 @@ func main() {
 		return
 	}
 
-	if !*serveOnly {
+	if !*serveOnly && clients["github"] != nil {
 		// Seed issues in background if database is empty (non-blocking so server starts immediately)
 		go func() {
 			if err := handlers.SeedIssuesIfEmpty(); err != nil {
@@ -85,7 +94,8 @@ func main() {
 
 		// Start background issue validation worker (every 10 minutes)
 		github.StartWorkers(10*time.Minute, 6*time.Hour)
-
+	}
+	if !*serveOnly {
 		// Start hourly stats report generator
 		dataDir := filepath.Dir(dbPath)
 		reports.StartReportScheduler(dataDir)
@@ -150,14 +160,14 @@ func newRouter(deadline time.Time, proxy netip.Addr) http.Handler {
 				r.Get("/stats", handlers.GetStats)
 
 				// Favorites (repos/orgs user wants to see more of)
-				r.Get("/favorites", handlers.GetFavorites)
-				r.Post("/favorites", handlers.AddFavorite)
-				r.Delete("/favorites", handlers.RemoveFavorite)
+				r.Get("/favorites", handlers.Favorites.List)
+				r.Post("/favorites", handlers.Favorites.Change)
+				r.Delete("/favorites", handlers.Favorites.Change)
 
 				// Blocks (repos/orgs user never wants to see)
-				r.Get("/blocks", handlers.GetBlocks)
-				r.Post("/blocks", handlers.AddBlock)
-				r.Delete("/blocks", handlers.RemoveBlock)
+				r.Get("/blocks", handlers.Blocks.List)
+				r.Post("/blocks", handlers.Blocks.Change)
+				r.Delete("/blocks", handlers.Blocks.Change)
 
 				// Issue flags (user reports - admin-only visibility in reports)
 				r.Post("/issues/{issueID}/flag", handlers.FlagIssue)
