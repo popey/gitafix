@@ -173,6 +173,15 @@ An HTTP 429 pauses issue requests to the affected service for the requested
 retry delay (one minute by default, capped at one hour). A source with no
 cached rows gets its own startup search. Discovery and validation run
 independently for each active adapter.
+
+At low request budgets, GitHub discovery waits for local capacity between
+metadata calls. Each search page has a 30-minute deadline. Between pages,
+the worker resumes after the local budget resets, with a small random delay.
+If a retry makes no progress it waits for the normal discovery interval.
+An upstream throttle ends the current batch. The next scheduled run continues
+with the remaining pages, and the interrupted sweep stays marked deferred.
+Restarting the server resets the in-memory position to the first page.
+
 Authenticated issue refreshes check repository visibility. PR activity searches
 use anonymous access because those results omit repository visibility.
 

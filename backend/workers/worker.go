@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"errors"
 	"log"
+	"math/rand/v2"
 	"sync"
 	"time"
 
@@ -26,7 +27,8 @@ type Job struct {
 	Provider    issues.Provider
 	Pages       []Page
 	Interactive bool
-	Limited     func() bool // Keep the adapter's quota reserve for other uses.
+	Limited     func() bool          // Keep the adapter's quota reserve for other uses.
+	BudgetDelay func() time.Duration // Local rolling budget, separate from upstream throttles.
 }
 
 type Workers struct {
@@ -74,11 +76,24 @@ func (w *Workers) Run(ctx context.Context, validateInterval, fetchInterval time.
 			err := database.DB.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM issues WHERE platform=? AND host=?)", source.Platform, source.Host).Scan(&seeded)
 			if err != nil {
 				record(ctx, source, "discovery", Result{Err: err})
-			} else if !seeded {
-				record(ctx, source, "discovery", j.Discover(ctx))
 			}
-			for wait(ctx, fetchInterval) == nil {
-				record(ctx, source, "discovery", j.Discover(ctx))
+			var sweep discoverySweep
+			var delay time.Duration
+			if err != nil || seeded {
+				delay = fetchInterval
+			}
+			resumed := false
+			for wait(ctx, delay) == nil {
+				start := sweep.next
+				result, retry := j.discover(ctx, &sweep)
+				record(ctx, source, "discovery", result)
+				// Resume after a local reset with jitter. Allow one retry
+				// without progress, then fall back to the normal interval.
+				resumed = retry > 0 && (!resumed || sweep.next > start)
+				delay = fetchInterval
+				if resumed {
+					delay = min(fetchInterval, retry+rand.N(time.Second))
+				}
 			}
 		})
 	}
@@ -109,41 +124,68 @@ func (j Job) limited() bool {
 // Discover commits successful searches independently. Preserve a failure
 // even if later pages succeed, and count only committed inserts.
 func (j Job) Discover(ctx context.Context) Result {
+	r, _ := j.discover(ctx, new(discoverySweep))
+	return r
+}
+
+// One sweep covers each configured page once. Count additions per fragment,
+// but carry failed or partially processed pages through to the final result.
+type discoverySweep struct {
+	next    int
+	failure error
+}
+
+func (j Job) discover(ctx context.Context, sweep *discoverySweep) (Result, time.Duration) {
 	var r Result
-	// At most one page per configured seed (or built-in search).
 	if len(j.Pages) == 0 || len(j.Pages) > 100 {
-		return Result{Err: issues.ErrIncomplete}
+		return Result{Err: issues.ErrIncomplete}, 0
 	}
 	for _, page := range j.Pages {
 		if page.Provider.Source() != j.Provider.Source() || page.Limit < 1 || page.Limit > 100 {
-			return Result{Err: issues.ErrIncomplete}
+			return Result{Err: issues.ErrIncomplete}, 0
 		}
 	}
-	for _, page := range j.Pages {
+	for sweep.next < len(j.Pages) {
 		if ctx.Err() != nil {
 			r.Err = ctx.Err()
-			break
+			return r, 0
 		}
 		if j.limited() {
 			r.Err = sources.ErrBudget
-			break
+			return r, 0
 		}
-		pageCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+		if j.BudgetDelay != nil {
+			if delay := j.BudgetDelay(); delay > 0 {
+				r.Err = sources.ErrBudget
+				return r, delay
+			}
+		}
+		page := j.Pages[sweep.next]
+		sweep.next++
+		// GitHub's largest search may need 61 requests, including project
+		// and contributor checks, at a configured minimum of three per minute.
+		pageCtx, cancel := context.WithTimeout(ctx, 30*time.Minute)
 		added, err := issues.Import(pageCtx, page.Provider, page.Limit)
 		cancel()
 		r.Added += added
 		if err != nil {
-			r.Err = err
+			if !errors.Is(sweep.failure, sources.ErrBudget) {
+				sweep.failure = err
+			}
 			if errors.Is(err, sources.ErrBudget) {
 				break
 			}
 		}
 		if err := wait(ctx, page.Delay); err != nil {
 			r.Err = err
-			break
+			return r, 0
 		}
 	}
-	return r
+	r.Err = sweep.failure
+	if sweep.next == len(j.Pages) {
+		*sweep = discoverySweep{}
+	}
+	return r, 0
 }
 
 const dueForValidation = `platform=? AND host=? AND state='open'

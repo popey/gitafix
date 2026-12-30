@@ -348,3 +348,61 @@ func TestRunRotatesTruncatedValidationQueues(t *testing.T) {
 		}
 	})
 }
+
+func TestDiscoveryResumesWithoutLosingPartialFailure(t *testing.T) {
+	withSources(t, func(t *testing.T, a, _ *fake) {
+		job := a.job()
+		second := &fake{source: a.source}
+		job.Pages = append(job.Pages, second.job().Pages[0])
+		a.discover = func(_ context.Context, q issues.Discovery) ([]issues.Issue, error) {
+			q.Partial(sources.ErrBudget)
+			return []issues.Issue{a.item("1")}, nil
+		}
+		second.discover = func(_ context.Context, _ issues.Discovery) ([]issues.Issue, error) {
+			return []issues.Issue{second.item("2")}, nil
+		}
+		var sweep discoverySweep
+		for i := range 2 {
+			r, delay := job.discover(t.Context(), &sweep)
+			if !errors.Is(r.Err, sources.ErrBudget) || r.Added != 1 || delay != 0 || a.pages != 1 || second.pages != i {
+				t.Fatalf("fragment %d: %+v, delay %s, calls %d/%d", i, r, delay, a.pages, second.pages)
+			}
+		}
+		// A successful next sweep can recover. A local preflight pause
+		// should retry the untouched page, not mark the sweep incomplete.
+		a.discover = nil
+		job.BudgetDelay = func() time.Duration {
+			if a.pages == 2 {
+				return time.Minute
+			}
+			return 0
+		}
+		if r, delay := job.discover(t.Context(), &sweep); !errors.Is(r.Err, sources.ErrBudget) || delay != time.Minute || second.pages != 1 {
+			t.Fatalf("local pause: %+v, delay %s, calls %d/%d", r, delay, a.pages, second.pages)
+		}
+		job.BudgetDelay = nil
+		if r, _ := job.discover(t.Context(), &sweep); r.Err != nil || r.Added != 0 || a.pages != 2 || second.pages != 2 {
+			t.Fatalf("recovery: %+v, calls %d/%d", r, a.pages, second.pages)
+		}
+	})
+}
+
+func TestDiscoveryPageDeadline(t *testing.T) {
+	withSources(t, func(t *testing.T, a, _ *fake) {
+		a.discover = func(ctx context.Context, _ issues.Discovery) ([]issues.Issue, error) {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+		start := time.Now()
+		if r := a.job().Discover(t.Context()); !errors.Is(r.Err, context.DeadlineExceeded) || time.Since(start) != 30*time.Minute {
+			t.Fatalf("deadline: %+v after %s", r, time.Since(start))
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		time.AfterFunc(time.Second, cancel)
+		start = time.Now()
+		if r := a.job().Discover(ctx); !errors.Is(r.Err, context.Canceled) || time.Since(start) != time.Second {
+			t.Fatalf("cancellation: %+v after %s", r, time.Since(start))
+		}
+	})
+}

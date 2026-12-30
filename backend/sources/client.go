@@ -31,6 +31,7 @@ type Client struct {
 	http      http.Client
 	anonymous http.RoundTripper
 	pause     *cooldown
+	budget    *budget
 }
 
 func (c *Client) Authenticated() bool             { return c != nil && c.anonymous != nil }
@@ -101,6 +102,15 @@ type budget struct {
 	next  int
 }
 
+// BudgetDelay reports when the oldest local request leaves the rolling
+// window. Callers still compete for that slot when the request is sent.
+func (c *Client) BudgetDelay() time.Duration {
+	b := c.budget
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return max(0, time.Until(b.times[b.next].Add(time.Minute)))
+}
+
 func (b *budget) take() bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -125,7 +135,7 @@ func newClient(cfg settings, token string, limit int, timeout time.Duration, tra
 		}
 	}
 	b := budget{times: make([]time.Time, limit)}
-	client := &Client{settings: cfg, pause: new(cooldown)}
+	client := &Client{settings: cfg, pause: new(cooldown), budget: &b}
 	client.http = http.Client{
 		Timeout: timeout,
 		CheckRedirect: func(r *http.Request, via []*http.Request) error {
