@@ -3,6 +3,7 @@ import { readdir, readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { render } from 'svelte/server';
 import { compile } from 'svelte/compiler';
+import { languageOptions, selectedLanguageIds } from '../src/lib/languages.js';
 
 test('project metrics hide missing counts and keep known zeroes', async () => {
   const file = new URL('../src/lib/components/ProjectMetrics.svelte', import.meta.url);
@@ -31,4 +32,15 @@ test('all locales explain the programming language and star filters', async () =
       assert.ok(profile[key]?.trim(), `${file} missing ${key}`);
     }
   }
+});
+
+test('profile collapses aliases on load and when adding another language', () => {
+  const options = languageOptions([
+    { id: 'go', label: 'Go', aliases: ['golang'] },
+    { id: 'shell', label: 'Shell / Bash', github_names: ['Shell', 'Bash'] }
+  ]);
+  const selected = selectedLanguageIds(['Go', 'GoLang', 'Bash', 'Custom'], options);
+  assert.deepEqual(selected, ['go', 'shell', 'Custom']);
+  assert.deepEqual(selectedLanguageIds([...selected, ' GOLANG ', 'Shell / Bash'], options), selected);
+  assert.equal(options.get(selected[0]).label, 'Go');
 });

@@ -1,6 +1,7 @@
 <script>
   import { createEventDispatcher, onMount } from 'svelte';
   import { getPreferences, updatePreferences, getStats, getConfig, deleteAccount } from '../api/client.js';
+  import { languageOptions, selectedLanguageIds } from '../languages.js';
   import { userPreferences } from '../stores/user.js';
   import { resetIssues } from '../stores/issues.js';
   import { favorites, blocks, targetLabel } from '../stores/favorites.js';
@@ -24,7 +25,7 @@
   let validFrameworks = []; // Known frameworks from config (flat list)
   let humanLanguages = ['en'];
   let availableHumanLanguages = [];
-  let validLanguages = []; // Known languages from config
+  let validLanguages = new Map();
   let minRepoStars = 0;
   let issueAgePreference = 0;
 
@@ -74,7 +75,8 @@
       ]);
       preferences = prefsResult;
       stats = statsResult;
-      languages = preferences.languages || [];
+      validLanguages = languageOptions(configResult.languages || []);
+      languages = selectedLanguageIds(preferences.languages || [], validLanguages);
       frameworks = preferences.frameworks || [];
       humanLanguages = preferences.human_languages || ['en'];
       minRepoStars = preferences.min_repo_stars || 0;
@@ -85,14 +87,6 @@
         { id: 'fr', label: 'French' },
         { id: 'de', label: 'German' },
       ];
-      // Accept the same IDs, aliases and display names as the issue filter.
-      validLanguages = (configResult.languages || []).flatMap(lang => {
-        const names = [lang.id, ...(lang.aliases || [])].map(name => name.toLowerCase());
-        if (lang.github_name) names.push(lang.github_name.toLowerCase());
-        if (lang.github_names) names.push(...lang.github_names.map(n => n.toLowerCase()));
-        if (lang.label) names.push(lang.label.toLowerCase());
-        return names;
-      });
       // Build flat list of valid framework IDs from all languages
       const frameworksConfig = configResult.frameworks || {};
       validFrameworks = Object.values(frameworksConfig).flat().map(fw => fw.id.toLowerCase());
@@ -117,13 +111,13 @@
 
     // Find matching language (case-insensitive)
     const inputLower = input.toLowerCase();
-    const isValid = validLanguages.includes(inputLower);
+    const isValid = validLanguages.has(inputLower);
 
-    if (!isValid && validLanguages.length > 0) {
+    if (!isValid && validLanguages.size > 0) {
       // Try to find a close match for helpful error message
-      const closeMatch = validLanguages.find(v => v.startsWith(inputLower) || inputLower.startsWith(v));
+      const closeMatch = [...validLanguages.keys()].find(v => v.startsWith(inputLower) || inputLower.startsWith(v));
       if (closeMatch) {
-        const suggestion = closeMatch.charAt(0).toUpperCase() + closeMatch.slice(1);
+        const suggestion = validLanguages.get(closeMatch).label;
         languageError = $t('profile.validation.unknownLanguageDidYouMean', { input, suggestion });
       } else {
         languageError = $t('profile.validation.unknownLanguage', { input });
@@ -131,10 +125,9 @@
       return;
     }
 
-    const properName = input.charAt(0).toUpperCase() + input.slice(1);
-
-    if (!languages.some(l => l.toLowerCase() === inputLower)) {
-      languages = [...languages, properName];
+    const updated = selectedLanguageIds([...languages, input], validLanguages);
+    if (updated.length > languages.length) {
+      languages = updated;
       languageInput = '';
       await savePreferences();
     } else {
@@ -366,7 +359,7 @@
       <div class="tags">
         {#each languages as lang}
           <span class="tag">
-            {lang}
+            {validLanguages.get(lang.toLowerCase())?.label ?? lang}
             <button class="remove" on:click={() => removeLanguage(lang)}>✕</button>
           </span>
         {/each}

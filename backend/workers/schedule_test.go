@@ -158,7 +158,7 @@ func TestValidationFairnessAndProgress(t *testing.T) {
             datetime('now', CASE WHEN x<=60 THEN '-2 days' ELSE '-80 days' END) FROM n`, p.source.Platform, p.source.Host, "https://"+p.source.Host+"/example/demo/issues/"); err != nil {
 				t.Fatal(err)
 			}
-			ids, err := pending(t.Context(), p.source)
+			ids, err := pending(t.Context(), p.source, false)
 			if err != nil || len(ids) != 100 || ids[1]-ids[0] != 60 || ids[99]-ids[0] != 109 {
 				t.Fatalf("queue %v: %v", ids, err)
 			}
@@ -281,6 +281,70 @@ func TestConcurrentInteractiveRefresh(t *testing.T) {
 		time.Sleep(time.Minute)
 		if !w.RefreshStale(t.Context(), batch[10:11], stale) || b.checks != 16 {
 			t.Fatal("minute budget did not recover")
+		}
+	})
+}
+
+func TestRunRotatesTruncatedValidationQueues(t *testing.T) {
+	withSources(t, func(t *testing.T, a, b *fake) {
+		// Each source can afford one lookup per run. The second source
+		// starts in cooldown, so its rotation must be independent.
+		var jobs []Job
+		var order [2][]string
+		start := time.Now()
+		for i, p := range []*fake{a, b} {
+			p.populate(t, 1)
+			var next time.Time
+			if p == b {
+				next = start.Add(time.Minute)
+			}
+			job := p.job()
+			job.Limited = func() bool { return time.Now().Before(next) }
+			p.lookup = func(_ context.Context, ref issues.Reference) (issues.Issue, error) {
+				order[i] = append(order[i], ref.ExternalID)
+				next = time.Now().Add(time.Minute)
+				// Take successful checks out of the queue without comparing
+				// Go's virtual check time to SQLite's wall clock.
+				return issues.Issue{Reference: ref, State: issues.Unavailable}, nil
+			}
+			jobs = append(jobs, job)
+		}
+		if _, err := database.DB.Exec(`UPDATE issues SET created_at=datetime('now','-90 days'),fetched_at=datetime('now','-80 days')`); err != nil {
+			t.Fatal(err)
+		}
+		addRecent := func(id string) {
+			t.Helper()
+			for _, p := range []*fake{a, b} {
+				item := p.item(id)
+				if _, err := database.DB.Exec(`INSERT INTO issues(platform,host,external_id,lookup_key,project_id,repo,title,url,created_at,fetched_at)
+                    VALUES(?,?,?,?,'42','example/demo','Recent',?,CURRENT_TIMESTAMP,datetime('now','-2 days'))`,
+					item.Platform, item.Host, id, id, item.URL); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		addRecent("2")
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		done := make(chan struct{})
+		go func() { defer close(done); New(jobs...).Run(ctx, time.Minute, time.Hour) }()
+		time.Sleep(30 * time.Second)
+		addRecent("3")
+		time.Sleep(time.Minute)
+		addRecent("4")
+		time.Sleep(time.Minute)
+		cancel()
+		<-done
+		for i, p := range []*fake{a, b} {
+			if len(order[i]) < 2 || order[i][0] != "2" || order[i][1] != "1" {
+				t.Fatalf("%s checked %v, want recent then oldest", p.source.Platform, order[i])
+			}
+			var old, recent int
+			err := database.DB.QueryRow(`SELECT COUNT(*) FILTER(WHERE external_id='1'),COUNT(*) FILTER(WHERE external_id!='1')
+                FROM issues WHERE platform=? AND state='unavailable'`, p.source.Platform).Scan(&old, &recent)
+			if err != nil || old != 1 || recent != p.checks-1 || recent < 1 {
+				t.Fatalf("%s checked %d old, %d recent in %d lookups: %v", p.source.Platform, old, recent, p.checks, err)
+			}
 		}
 	})
 }

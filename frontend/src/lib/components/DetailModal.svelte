@@ -249,7 +249,7 @@
 
 {#if isOpen && issue}
   <!-- svelte-ignore a11y_click_events_have_key_events a11y_interactive_supports_focus -->
-  <dialog use:openDialog class="modal-backdrop" aria-label="{project.label} · {issue.title}" on:click={handleBackdropClick}>
+  <dialog use:openDialog={close} class="modal-backdrop" aria-label="{project.label} · {issue.title}" on:click={handleBackdropClick}>
     <div class="modal">
       <!-- Language watermark -->
       {#if languageIcon}
@@ -442,7 +442,7 @@
 {/if}
 
 <style>
-  .modal-backdrop {
+  .modal-backdrop:global([open]) {
     width: 100%;
     height: 100%;
     max-width: none;
@@ -1031,7 +1031,7 @@
   }
 
   @media (min-width: 640px) {
-    .modal-backdrop {
+    .modal-backdrop:global([open]) {
       background: rgba(0, 0, 0, 0.85);
       padding: 20px;
       align-items: center;
