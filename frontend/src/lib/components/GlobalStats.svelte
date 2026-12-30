@@ -115,8 +115,8 @@
   }
 
   function truncateTitle(title, maxLen = 40) {
-    if (!title) return '';
-    return title.length > maxLen ? title.slice(0, maxLen) + '...' : title;
+    const chars = Array.from(title || '');
+    return chars.length > maxLen ? chars.slice(0, maxLen).join('') + '...' : title;
   }
 
   onMount(() => {
@@ -128,6 +128,78 @@
     };
   });
 </script>
+
+{#snippet linkedText(url, label, issue = false)}
+  {#if url}
+    <a href={url} target="_blank" rel="noopener noreferrer" class={issue ? 'issue-link' : 'repo-link'}>
+      <bdi>{label}</bdi>
+    </a>
+  {:else}
+    <bdi>{label}</bdi>
+  {/if}
+{/snippet}
+
+{#snippet issueTable(title, issues, metric)}
+  {#if issues?.length}
+    <section class="section">
+      <h3>{$t(`siteStats.${title}`)}</h3>
+      <div class="table-container">
+        <table>
+          <thead>
+            <tr>
+              <th>{$t('siteStats.issue')}</th>
+              <th>{$t('siteStats.repo')}</th>
+              <th class="text-right">{$t(`siteStats.${metric}`)}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {#each issues as issue}
+              <tr>
+                <td>{@render linkedText(issue.url, truncateTitle(issue.title), true)}</td>
+                <td>
+                  {@render linkedText(issue.repo_url, issue.repo)}
+                  <small class="source">{issue.host}</small>
+                </td>
+                <td class="count {metric}">{issue.count}</td>
+              </tr>
+            {/each}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  {/if}
+{/snippet}
+
+{#snippet targetTable(title, targets, color, mixed)}
+  {#if targets?.length}
+    <section class="section">
+      <h3>{$t(`siteStats.${title}`)}</h3>
+      <div class="table-container">
+        <table>
+          <thead>
+            <tr>
+              <th>{$t(mixed ? 'siteStats.name' : 'siteStats.repo')}</th>
+              <th class="text-right">{$t(mixed ? 'siteStats.count' : 'siteStats.saves')}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {#each targets as target}
+              <tr>
+                <td>
+                  {@render linkedText(target.url, target.name)}
+                  <small class="source">
+                    {#if mixed}{$t(target.item_type === 'org' ? 'siteStats.group' : 'siteStats.repo')} · {/if}{target.host}
+                  </small>
+                </td>
+                <td class="count {color}">{target.count}</td>
+              </tr>
+            {/each}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  {/if}
+{/snippet}
 
 <div class="global-stats">
   <header class="header">
@@ -213,104 +285,9 @@
         </section>
       {/if}
 
-      <!-- Most Saved Issues -->
-      {#if stats.most_saved_issues?.length > 0}
-        <section class="section">
-          <h3>{$t('siteStats.mostSavedIssues')}</h3>
-          <div class="table-container">
-            <table>
-              <thead>
-                <tr>
-                  <th>{$t('siteStats.issue')}</th>
-                  <th>{$t('siteStats.repo')}</th>
-                  <th class="text-right">{$t('siteStats.saves')}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {#each stats.most_saved_issues as issue}
-                  <tr>
-                    <td>
-                      <a href={issue.url} target="_blank" rel="noopener noreferrer" class="issue-link">
-                        {truncateTitle(issue.title)}
-                      </a>
-                    </td>
-                    <td>
-                      <a href={issue.repo_url} target="_blank" rel="noopener noreferrer" class="repo-link">
-                        {issue.repo}
-                      </a>
-                    </td>
-                    <td class="count saves">{issue.count}</td>
-                  </tr>
-                {/each}
-              </tbody>
-            </table>
-          </div>
-        </section>
-      {/if}
-
-      <!-- Most Skipped Issues -->
-      {#if stats.most_skipped_issues?.length > 0}
-        <section class="section">
-          <h3>{$t('siteStats.mostSkippedIssues')}</h3>
-          <div class="table-container">
-            <table>
-              <thead>
-                <tr>
-                  <th>{$t('siteStats.issue')}</th>
-                  <th>{$t('siteStats.repo')}</th>
-                  <th class="text-right">{$t('siteStats.skips')}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {#each stats.most_skipped_issues as issue}
-                  <tr>
-                    <td>
-                      <a href={issue.url} target="_blank" rel="noopener noreferrer" class="issue-link">
-                        {truncateTitle(issue.title)}
-                      </a>
-                    </td>
-                    <td>
-                      <a href={issue.repo_url} target="_blank" rel="noopener noreferrer" class="repo-link">
-                        {issue.repo}
-                      </a>
-                    </td>
-                    <td class="count skips">{issue.count}</td>
-                  </tr>
-                {/each}
-              </tbody>
-            </table>
-          </div>
-        </section>
-      {/if}
-
-      <!-- Most Popular Repos -->
-      {#if stats.most_saved_repos?.length > 0}
-        <section class="section">
-          <h3>{$t('siteStats.mostPopularRepos')}</h3>
-          <div class="table-container">
-            <table>
-              <thead>
-                <tr>
-                  <th>{$t('siteStats.repo')}</th>
-                  <th class="text-right">{$t('siteStats.saves')}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {#each stats.most_saved_repos as repo}
-                  <tr>
-                    <td>
-                      <a href={repo.url} target="_blank" rel="noopener noreferrer" class="repo-link">
-                        {repo.name}
-                      </a>
-                    </td>
-                    <td class="count saves">{repo.count}</td>
-                  </tr>
-                {/each}
-              </tbody>
-            </table>
-          </div>
-        </section>
-      {/if}
+      {@render issueTable('mostSavedIssues', stats.most_saved_issues, 'saves')}
+      {@render issueTable('mostSkippedIssues', stats.most_skipped_issues, 'skips')}
+      {@render targetTable('mostPopularRepos', stats.most_saved_repos, 'saves', false)}
 
       <!-- Most Active Users -->
       {#if stats.most_active_users?.length > 0}
@@ -339,63 +316,8 @@
         </section>
       {/if}
 
-      <!-- Most Favorited -->
-      {#if stats.most_favorited_repos?.length > 0}
-        <section class="section">
-          <h3>{$t('siteStats.mostFavoritedRepos')}</h3>
-          <div class="table-container">
-            <table>
-              <thead>
-                <tr>
-                  <th>{$t('siteStats.repo')}</th>
-                  <th class="text-right">{$t('siteStats.count')}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {#each stats.most_favorited_repos as repo}
-                  <tr>
-                    <td>
-                      <a href={repo.url} target="_blank" rel="noopener noreferrer" class="repo-link">
-                        {repo.name}
-                      </a>
-                    </td>
-                    <td class="count">{repo.count}</td>
-                  </tr>
-                {/each}
-              </tbody>
-            </table>
-          </div>
-        </section>
-      {/if}
-
-      <!-- Most Blocked -->
-      {#if stats.most_blocked_repos?.length > 0}
-        <section class="section">
-          <h3>{$t('siteStats.mostBlockedRepos')}</h3>
-          <div class="table-container">
-            <table>
-              <thead>
-                <tr>
-                  <th>{$t('siteStats.repo')}</th>
-                  <th class="text-right">{$t('siteStats.count')}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {#each stats.most_blocked_repos as repo}
-                  <tr>
-                    <td>
-                      <a href={repo.url} target="_blank" rel="noopener noreferrer" class="repo-link">
-                        {repo.name}
-                      </a>
-                    </td>
-                    <td class="count skips">{repo.count}</td>
-                  </tr>
-                {/each}
-              </tbody>
-            </table>
-          </div>
-        </section>
-      {/if}
+      {@render targetTable('mostFavoritedRepos', stats.most_favorited_repos, '', true)}
+      {@render targetTable('mostBlockedRepos', stats.most_blocked_repos, 'skips', true)}
     </div>
   {/if}
 </div>
@@ -507,7 +429,7 @@
   .table-container {
     background: var(--bg-card);
     border-radius: 12px;
-    overflow: hidden;
+    overflow-x: auto;
   }
 
   table {
@@ -518,6 +440,7 @@
   th, td {
     padding: 12px 16px;
     text-align: left;
+    overflow-wrap: anywhere;
   }
 
   th {
@@ -550,7 +473,15 @@
     font-size: 13px;
   }
 
+  .source {
+    display: block;
+    margin-top: 4px;
+    color: var(--text-secondary);
+    font-size: 12px;
+  }
+
   .text-right {
+    white-space: nowrap;
     text-align: right;
   }
 
