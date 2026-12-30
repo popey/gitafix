@@ -64,7 +64,11 @@ func pauseActivity(header http.Header) error {
 		seconds = 60
 	}
 	// Cap the pause at one hour before converting to a duration.
-	until := now.Add(time.Duration(min(seconds, 3600)) * time.Second)
+	delay := time.Hour
+	if seconds < 3600 {
+		delay = time.Duration(seconds) * time.Second
+	}
+	until := now.Add(delay)
 	activityPause.Lock()
 	if until.After(activityPause.until) {
 		activityPause.until = until
