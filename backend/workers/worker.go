@@ -51,9 +51,9 @@ func (w *Workers) Run(ctx context.Context, validateInterval, fetchInterval time.
 	var group sync.WaitGroup
 	for source, j := range w.jobs {
 		group.Go(func() {
-			var oldestFirst bool
+			var cursor validationCursor
 			for ctx.Err() == nil {
-				j.validate(ctx, &oldestFirst)
+				j.validate(ctx, &cursor)
 				if wait(ctx, validateInterval) != nil {
 					return
 				}
@@ -179,61 +179,92 @@ func (j Job) discover(ctx context.Context, sweep *discoverySweep) (Result, time.
 const dueForValidation = `platform=? AND host=? AND state='open'
     AND COALESCE(last_checked_at,fetched_at)<datetime('now','-24 hours')`
 
-// Interleave the oldest checks from the default feed with the oldest
-// remaining checks so even a source with a small budget can serve both.
+type validationEntry struct {
+	id      int64
+	checked string
+	queue   int
+}
+
+// Each source remembers its position independently of the timestamp of
+// the last successful check. A restart simply restores oldest-first order.
+type validationCursor struct {
+	oldestFirst bool
+	after       [2]validationEntry
+}
+
+const remainingDue = `
+    SELECT id, COALESCE(last_checked_at,fetched_at) AS checked
+    FROM issues WHERE ` + dueForValidation + `
+      AND id NOT IN (SELECT id FROM recent)`
+
+// Keep the same 50 recent slots regardless of retries so a failed recent
+// row cannot immediately jump into the other queue. For the remaining
+// backlog, bound each side of the cursor before interleaving the queues.
+// The separate checked>=? lets SQLite seek on the source check index.
 const validationQueue = `
- WITH recent AS (
+ WITH recent AS MATERIALIZED (
     SELECT id, COALESCE(last_checked_at,fetched_at) AS checked
     FROM issues WHERE ` + dueForValidation + `
       AND created_at>=datetime('now','-30 days')
     ORDER BY checked,id LIMIT 50
- ), oldest AS (
-    SELECT id, COALESCE(last_checked_at,fetched_at) AS checked
-    FROM issues WHERE ` + dueForValidation + `
-      AND id NOT IN (SELECT id FROM recent)
+ ), oldest AS MATERIALIZED (` + remainingDue + `
+      AND checked>=? AND (checked,id)>(?,?)
     ORDER BY checked,id LIMIT 100
+ ), wrap AS (` + remainingDue + `
+      AND (checked,id)<=(?,?)
+    ORDER BY checked,id LIMIT (100 - (SELECT COUNT(*) FROM oldest))
  )
- SELECT id FROM (
-    SELECT id, 0 AS queue, ROW_NUMBER() OVER (ORDER BY checked,id) AS position FROM recent
+ SELECT id,checked,queue FROM (
+    SELECT id,checked,0 AS queue,
+        ROW_NUMBER() OVER (ORDER BY (checked,id) <= (?,?),checked,id) AS position FROM recent
     UNION ALL
-    SELECT id, 1, ROW_NUMBER() OVER (ORDER BY checked,id) FROM oldest
+    SELECT id,checked,1,ROW_NUMBER() OVER (ORDER BY wrapped,checked,id) FROM (
+        SELECT id,checked,0 AS wrapped FROM oldest
+        UNION ALL
+        SELECT id,checked,1 FROM wrap
+    )
  ) ORDER BY position,queue != ? LIMIT 100`
 
-func pending(ctx context.Context, source issues.Source, oldestFirst bool) ([]int64, error) {
-	rows, err := database.DB.QueryContext(ctx, validationQueue, source.Platform, source.Host, source.Platform, source.Host, oldestFirst)
+func pending(ctx context.Context, source issues.Source, cursor validationCursor) ([]validationEntry, error) {
+	recent, oldest := cursor.after[0], cursor.after[1]
+	rows, err := database.DB.QueryContext(ctx, validationQueue,
+		source.Platform, source.Host,
+		source.Platform, source.Host, oldest.checked, oldest.checked, oldest.id,
+		source.Platform, source.Host, oldest.checked, oldest.id,
+		recent.checked, recent.id, cursor.oldestFirst)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var ids []int64
+	var entries []validationEntry
 	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
+		var e validationEntry
+		if err := rows.Scan(&e.id, &e.checked, &e.queue); err != nil {
 			return nil, err
 		}
-		ids = append(ids, id)
+		entries = append(entries, e)
 	}
-	return ids, rows.Err()
+	return entries, rows.Err()
 }
 
 func (j Job) Validate(ctx context.Context) Result {
-	var oldestFirst bool
-	return j.validate(ctx, &oldestFirst)
+	var cursor validationCursor
+	return j.validate(ctx, &cursor)
 }
 
-func (j Job) validate(ctx context.Context, oldestFirst *bool) (r Result) {
+func (j Job) validate(ctx context.Context, cursor *validationCursor) (r Result) {
 	source := j.Provider.Source()
 	defer func() { record(ctx, source, "validation", r) }()
 	if err := Cleanup(ctx, source); err != nil {
 		r.Err = err
 	}
-	ids, err := pending(ctx, source, *oldestFirst)
+	entries, err := pending(ctx, source, *cursor)
 	if err != nil {
 		r.Err = err
 		return
 	}
 	attempted := false
-	for n, id := range ids {
+	for n, entry := range entries {
 		if ctx.Err() != nil {
 			r.Err = ctx.Err()
 			break
@@ -245,7 +276,7 @@ func (j Job) validate(ctx context.Context, oldestFirst *bool) (r Result) {
 		// An earlier lookup can move a project, promote its legacy identity
 		// or close a sibling, so always reload before making the request.
 		var issue issues.Cached
-		err := database.DB.QueryRowContext(ctx, "SELECT "+issues.CachedColumns+" FROM issues WHERE id=? AND "+dueForValidation, id, source.Platform, source.Host).Scan(issue.Dest()...)
+		err := database.DB.QueryRowContext(ctx, "SELECT "+issues.CachedColumns+" FROM issues WHERE id=? AND "+dueForValidation, entry.id, source.Platform, source.Host).Scan(issue.Dest()...)
 		if err == sql.ErrNoRows {
 			continue
 		}
@@ -259,11 +290,17 @@ func (j Job) validate(ctx context.Context, oldestFirst *bool) (r Result) {
 			if errors.Is(err, sources.ErrBudget) {
 				break
 			}
+			// Retry a failed lookup only after giving later rows a turn.
+			// A quota rejection above leaves the unattempted row in place.
+			cursor.after[entry.queue] = entry
 		} else {
+			// Once this queue makes progress, give earlier failures a
+			// chance to recover even if new rows keep becoming due.
+			cursor.after[entry.queue] = validationEntry{}
 			r.Checked++
 		}
 		attempted = true
-		if n+1 < len(ids) {
+		if n+1 < len(entries) {
 			if err := wait(ctx, time.Second); err != nil {
 				r.Err = err
 				break
@@ -274,7 +311,7 @@ func (j Job) validate(ctx context.Context, oldestFirst *bool) (r Result) {
 	// first slot after a truncated batch, including when its first lookup
 	// failed transiently. A cooldown with no work must not consume a turn.
 	if attempted && errors.Is(r.Err, sources.ErrBudget) {
-		*oldestFirst = !*oldestFirst
+		cursor.oldestFirst = !cursor.oldestFirst
 	}
 	return
 }
