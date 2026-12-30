@@ -97,9 +97,9 @@ func TestRevalidateLanguage(t *testing.T) {
 		t.Fatal(err)
 	}
 	card := models.Issue{Title: "Update page", Description: webTask, Language: "Python"}
-	item := cachedIssue{id: 1, githubID: 1, repo: "example/mixed", url: "https://github.com/example/mixed/issues/1", projectID: "101", lookupKey: "1", card: &card}
-	_, err := database.DB.Exec(`INSERT INTO issues(github_id,external_id,project_id,lookup_key,repo,url,title,description,language,created_at)
-        VALUES(1,'1','101','1',?,?,?,?,?,CURRENT_TIMESTAMP)`, item.repo, item.url, card.Title, card.Description, card.Language)
+	item := cachedIssue{id: 1, githubID: 1, repo: "example/mixed", url: "https://github.com/example/mixed/issues/1", projectID: "101", namespaceID: "8", lookupKey: "1", card: &card}
+	_, err := database.DB.Exec(`INSERT INTO issues(github_id,external_id,project_id,namespace_id,lookup_key,repo,url,title,description,language,created_at)
+        VALUES(1,'1','101','8','1',?,?,?,?,?,CURRENT_TIMESTAMP)`, item.repo, item.url, card.Title, card.Description, card.Language)
 	if err != nil {
 		t.Fatal(err)
 	}

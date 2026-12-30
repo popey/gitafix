@@ -26,6 +26,33 @@ async function selectLanguage(page, language) {
   await next.click();
 }
 
+async function checkSourceActions(page) {
+  await page.locator('.card-stack .empty').waitFor();
+  sql(`INSERT INTO issues (platform,host,external_id,project_id,namespace_id,namespace,repo,
+        title,language,description,repo_stars,tags,url,created_at) VALUES
+    ('gitlab','gitlab.com','1','47','6','org/sub','org/sub/api','Nested project','Go',
+     'This issue can be blocked by namespace',20,'["beginner"]','https://gitlab.com/org/sub/api/-/issues/1',CURRENT_TIMESTAMP),
+    ('tracker','tracker.test','1','47','','','org/sub/api','Independent tracker','Go',
+     'A tracker without an owner',20,'[]','https://tracker.test/1',CURRENT_TIMESTAMP);`);
+  await page.locator('.card-stack .empty button').click();
+  await page.locator('.card').filter({ hasText: 'Nested project' }).waitFor();
+  await page.keyboard.press('ArrowUp');
+  assert.equal(await page.locator('.modal .org-name').innerText(), 'org/sub');
+  assert.equal(await page.locator('.modal .source-host').innerText(), 'gitlab.com');
+  await page.locator('.header-actions > .header-action-btn').click();
+  await page.locator('.header-actions > .active').waitFor();
+  await page.locator('.menu-container > button').click();
+  await page.locator('.menu-dropdown .danger').nth(1).click();
+  await page.locator('.card').filter({ hasText: 'Independent tracker' }).waitFor();
+  await page.keyboard.press('ArrowUp');
+  await page.locator('.menu-container > button').click();
+  await page.locator('.menu-dropdown').waitFor();
+  assert.equal(await page.locator('.header-actions > .active').count(), 0);
+  assert.equal(await page.locator('.menu-dropdown .danger').count(), 1);
+  assert.equal(await page.locator('.menu-dropdown .fa-heart').count(), 0);
+  await page.keyboard.press('Escape');
+}
+
 let api, server, browser;
 try {
   execFileSync('go', ['build', '-C', '../backend', '-o', binary, '.']);
@@ -109,10 +136,17 @@ try {
         sql("UPDATE issues SET state='closed' WHERE github_id IN (2,3)");
         console.log('Block, refill and genuine exhaustion passed');
       }
+      await checkSourceActions(page);
       await page.locator('nav [aria-label="Saved issues"]').click();
       await page.getByText('A friendly issue').first().waitFor();
       await page.locator('nav [aria-label="Profile"]').click();
       await page.locator('.tabs .tab').last().click();
+      for (const name of ['org/sub/api', 'org/sub']) {
+        const item = page.locator('.list-item').filter({ hasText: `gitlab.com · ${name}` });
+        await item.locator('button').click();
+        await item.waitFor({ state: 'detached' });
+      }
+      sql("DELETE FROM issues WHERE platform IN ('gitlab','tracker')");
       await page.locator('.delete-btn').click();
       await page.locator('.confirm-delete-btn').click();
       await page.locator('.btn-next').waitFor();

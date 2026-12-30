@@ -160,14 +160,14 @@ func newRouter(deadline time.Time, proxy netip.Addr) http.Handler {
 				r.Get("/stats", handlers.GetStats)
 
 				// Favorites (repos/orgs user wants to see more of)
-				r.Get("/favorites", handlers.GetFavorites)
-				r.Post("/favorites", handlers.AddFavorite)
-				r.Delete("/favorites", handlers.RemoveFavorite)
+				r.Get("/favorites", handlers.Favorites.List)
+				r.Post("/favorites", handlers.Favorites.Change)
+				r.Delete("/favorites", handlers.Favorites.Change)
 
 				// Blocks (repos/orgs user never wants to see)
-				r.Get("/blocks", handlers.GetBlocks)
-				r.Post("/blocks", handlers.AddBlock)
-				r.Delete("/blocks", handlers.RemoveBlock)
+				r.Get("/blocks", handlers.Blocks.List)
+				r.Post("/blocks", handlers.Blocks.Change)
+				r.Delete("/blocks", handlers.Blocks.Change)
 
 				// Issue flags (user reports - admin-only visibility in reports)
 				r.Post("/issues/{issueID}/flag", handlers.FlagIssue)

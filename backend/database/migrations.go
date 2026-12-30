@@ -236,5 +236,8 @@ func migrate(tx *sql.Tx) error {
 		}
 	}
 
-	return migrateIssues(tx)
+	if err := migrateIssues(tx); err != nil {
+		return err
+	}
+	return migrateRelationships(tx)
 }

@@ -27,25 +27,25 @@ func parseIssueURL(raw string) []string {
 	return issuePath.FindStringSubmatch(raw)
 }
 
-const cachedColumns = `id,github_id,repo,url,project_id,lookup_key`
+const cachedColumns = `id,github_id,repo,url,project_id,namespace_id,lookup_key`
 
 type cachedIssue struct {
-	id, githubID                    int64
-	repo, url, projectID, lookupKey string
-	card                            *models.Issue // Only set when checking a card about to be shown.
+	id, githubID                                 int64
+	repo, url, projectID, namespaceID, lookupKey string
+	card                                         *models.Issue // Only set when checking a card about to be shown.
 }
 
 func (i *cachedIssue) dest() []any {
-	return []any{&i.id, &i.githubID, &i.repo, &i.url, &i.projectID, &i.lookupKey}
+	return []any{&i.id, &i.githubID, &i.repo, &i.url, &i.projectID, &i.namespaceID, &i.lookupKey}
 }
 
 // Match the snapshot that was checked before going out to the network.
 // A search or another validation may have moved this row in the meantime.
-const checkedIssue = githubSource + ` AND id=? AND external_id=? AND project_id=?
+const checkedIssue = githubSource + ` AND id=? AND external_id=? AND project_id=? AND namespace_id=?
     AND repo=? AND lookup_key=? AND url=? AND state='open'`
 
 func (i cachedIssue) args(values ...any) []any {
-	return append(values, i.id, strconv.FormatInt(i.githubID, 10), i.projectID, i.repo, i.lookupKey, i.url)
+	return append(values, i.id, strconv.FormatInt(i.githubID, 10), i.projectID, i.namespaceID, i.repo, i.lookupKey, i.url)
 }
 
 func (i cachedIssue) unavailable(ctx context.Context, wholeProject bool) (bool, error) {
@@ -178,7 +178,8 @@ func revalidate(ctx context.Context, client *sources.Client, item cachedIssue) (
 	}
 	var p project
 	var target RepoInfo
-	if client.Authenticated() || canonical[1] != item.repo || strings.HasPrefix(item.projectID, "path:") {
+	if client.Authenticated() || canonical[1] != item.repo || strings.HasPrefix(item.projectID, "path:") ||
+		item.namespaceID == "" || strings.HasPrefix(item.namespaceID, "path:") {
 		gone, err := fetchStatus(ctx, client, canonical[1], &target)
 		if err != nil {
 			return false, err
@@ -236,7 +237,7 @@ func revalidate(ctx context.Context, client *sources.Client, item cachedIssue) (
 	}
 	card := item.card
 	edited := card != nil && (card.Language != language || card.Title != issue.Title || card.Description != issue.Body)
-	return issue.State != "open" || issue.URL != item.url || (p.id != "" && p.id != item.projectID) || edited, nil
+	return issue.State != "open" || issue.URL != item.url || (p.id != "" && (p.id != item.projectID || p.namespaceID != item.namespaceID)) || edited, nil
 }
 
 // RecheckURL allows operators to investigate an exact cached link immediately.
@@ -315,7 +316,7 @@ func RefreshStale(ctx context.Context, batch []models.Issue, stale map[int64]boo
 		}
 		feedChecks.used++
 		refresh, err := revalidate(ctx, githubClient, cachedIssue{
-			id: i.ID, githubID: *i.GitHubID, repo: i.Repo, url: i.URL, projectID: projectID, lookupKey: i.LookupKey, card: &i,
+			id: i.ID, githubID: *i.GitHubID, repo: i.Repo, url: i.URL, projectID: projectID, namespaceID: namespaceID, lookupKey: i.LookupKey, card: &i,
 		})
 		if err != nil {
 			if err == ErrRateLimited {

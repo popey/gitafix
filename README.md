@@ -236,7 +236,27 @@ While viewing an issue's details:
 - Tap the **❤️ heart** to favorite the repo (issues from favorited repos/orgs get boosted)
 - Tap the **⋮ menu** to favorite the org, or block the repo/org entirely
 
-Blocked repos and orgs will never appear in your swipe feed again. Manage your lists from the Profile page.
+Blocking a project or group refreshes discovery immediately. Manage your
+lists from Profile. Your saves and history remain available.
+
+Each action applies to one project or group on one service and host. A group
+action covers projects whose direct parent has that group ID. For a nested
+path such as `team/subgroup/api`, it affects `team/subgroup` projects and
+leaves sibling and child groups alone. Trackers without an explicit parent
+offer only project actions. GitHub profile activity only boosts GitHub projects.
+
+Clients changing `/api/favorites` or `/api/blocks` send `platform`, `host`,
+`item_type` and `target_id`. For `repo` use the issue's `project_id`. For
+`org` use its `namespace_id`. The server gets the display path from the
+catalogue, so long nested names are supported. A removal still works by ID
+after a rename or after the last cached issue disappears.
+
+Older requests with only `item_type` and `item_name` (up to 150 bytes) apply
+to GitHub.com. On upgrade, existing entries also belong to GitHub.com. Case
+variants of the same target and relationship for one account collapse into the
+earliest entry. Provisional GitHub keys use the case-insensitive path until
+a matching lookup supplies a native ID. A path change before the first
+verified lookup cannot always be distinguished from a transfer.
 
 ## Privacy
 

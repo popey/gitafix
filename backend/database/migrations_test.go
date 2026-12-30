@@ -36,6 +36,12 @@ func TestRunMigrations(t *testing.T) {
 	for _, name := range []string{"comment_count", "repo_stars", "repo_contributors", "repo_forks"} {
 		replaceSchemaRow(t, original.schema["columns"], `["issues","`+name+`","INTEGER",0,"0",0]`, `["issues","`+name+`","INTEGER",0,null,0]`)
 	}
+	for _, table := range []string{"user_favorites", "user_blocks"} {
+		replaceSchemaRow(t, original.schema["unique keys"], `["`+table+`","u",["user_id","item_type","item_name"]]`,
+			`["`+table+`","u",["platform","host","item_type","target_id","user_id"]]`)
+	}
+	replaceSchemaRow(t, original.schema["unique keys"], `["user_known_repos","u",["user_id","repo_full_name","relationship"]]`,
+		`["user_known_repos","u",["platform","host","target_id","user_id","relationship"]]`)
 	compare(t, original.schema, current, true)
 
 	t.Run("fresh", func(t *testing.T) {

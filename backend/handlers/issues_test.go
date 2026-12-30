@@ -711,7 +711,7 @@ func TestDiversifyIssues(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var issues []models.Issue
 			for i, repo := range tc.repos {
-				issues = append(issues, models.Issue{ID: int64(i + 1), Repo: string(repo)})
+				issues = append(issues, models.Issue{ID: int64(i + 1), ProjectID: string(repo), Repo: string(repo)})
 			}
 			var ids []int64
 			for _, issue := range diversifyIssues(issues, tc.limit) {
@@ -756,5 +756,20 @@ func TestDominantRepoDoesNotCrowdOutAlternatives(t *testing.T) {
 	result = callGetIssues(t, testUserID, 16)
 	if len(result.Issues) != 0 || result.HasMore {
 		t.Error("all matches blocked, feed must be empty")
+	}
+}
+
+func TestDiversifySourceIdentities(t *testing.T) {
+	issues := []models.Issue{
+		{ID: 1, Platform: "gitlab", Host: "gitlab.com", ProjectID: "7", Repo: "org/api"},
+		{ID: 2, Platform: "gitlab", Host: "gitlab.com", ProjectID: "7", Repo: "org/old"},
+		{ID: 3, Platform: "gitlab", Host: "other.test", ProjectID: "7", Repo: "org/api"},
+	}
+	var got []int64
+	for _, issue := range diversifyIssues(issues, 3) {
+		got = append(got, issue.ID)
+	}
+	if !slices.Equal(got, []int64{1, 3, 2}) {
+		t.Fatalf("expected the second host between two paths for one project, got %v", got)
 	}
 }

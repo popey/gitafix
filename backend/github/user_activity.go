@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -100,7 +101,7 @@ func FetchUserActivity(userID string, username string) error {
 	} else {
 		for _, repo := range starred {
 			if repo.public(client) && !repo.Archived && repoNamePattern.MatchString(repo.FullName) {
-				if err := storeKnownRepo(userID, repo.FullName, RelationshipStarred); err != nil {
+				if err := storeKnownRepo(userID, repo.FullName, repo.ID, repo.Owner.ID, RelationshipStarred); err != nil {
 					log.Printf("Warning: Failed to store starred repo %s: %v", repo.FullName, err)
 				}
 			}
@@ -123,7 +124,7 @@ func FetchUserActivity(userID string, username string) error {
 			if repo.Fork {
 				rel = RelationshipForked
 			}
-			if err := storeKnownRepo(userID, repo.FullName, rel); err != nil {
+			if err := storeKnownRepo(userID, repo.FullName, repo.ID, repo.Owner.ID, rel); err != nil {
 				log.Printf("Warning: Failed to store user repo %s: %v", repo.FullName, err)
 			}
 		}
@@ -138,7 +139,7 @@ func FetchUserActivity(userID string, username string) error {
 		log.Println("Warning: Failed to fetch contributed repos")
 	} else {
 		for _, repoName := range contributedRepos {
-			if err := storeKnownRepo(userID, repoName, RelationshipContributed); err != nil {
+			if err := storeKnownRepo(userID, repoName, 0, 0, RelationshipContributed); err != nil {
 				log.Printf("Warning: Failed to store contributed repo %s: %v", repoName, err)
 			}
 		}
@@ -268,19 +269,52 @@ func fetchContributedRepos(client *sources.Client, username string) ([]string, e
 	return repos, nil
 }
 
-// storeKnownRepo stores a known repo relationship in the database
-func storeKnownRepo(userID string, repoFullName, relationship string) error {
-	_, err := database.DB.Exec(
-		`INSERT OR IGNORE INTO user_known_repos (user_id, repo_full_name, relationship) VALUES (?, ?, ?)`,
-		userID, repoFullName, relationship,
-	)
-	return err
+// Starred and owned repository responses carry native IDs. PR search only
+// supplies a path, so reuse a known ID before falling back to a provisional key.
+func storeKnownRepo(userID, repo string, id, ownerID int64, relationship string) error {
+	tx, err := database.DB.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var targetID string
+	if id > 0 {
+		targetID = strconv.FormatInt(id, 10)
+		var namespaceID string
+		if ownerID > 0 {
+			namespaceID = strconv.FormatInt(ownerID, 10)
+		}
+		if err := promoteProject(context.Background(), tx, repo, targetID, namespaceID); err != nil {
+			return err
+		}
+		// Even a project without any cached issues can be renamed or gain
+		// an ID after a previous activity refresh.
+		if _, err := tx.Exec(`UPDATE OR REPLACE user_known_repos SET target_id=?, repo_full_name=?
+			WHERE user_id=? AND platform='github' AND host='github.com'
+			AND target_id IN (?, 'path:' || lower(?)) AND (target_id<>? OR repo_full_name<>?)`,
+			targetID, repo, userID, targetID, repo, targetID, repo); err != nil {
+			return err
+		}
+	}
+	_, err = tx.Exec(`INSERT INTO user_known_repos (user_id,repo_full_name,relationship,platform,host,target_id)
+		VALUES (:user,:name,:relationship,'github','github.com',
+		COALESCE(NULLIF(:id,''), (SELECT target_id FROM user_known_repos
+			WHERE user_id=:user AND platform='github' AND host='github.com'
+			AND repo_full_name=:name COLLATE NOCASE AND target_id NOT GLOB 'path:*'
+			ORDER BY id DESC LIMIT 1), `+database.GitHubProjectTarget+`))
+		ON CONFLICT DO UPDATE SET repo_full_name=excluded.repo_full_name`,
+		sql.Named("user", userID), sql.Named("name", repo), sql.Named("relationship", relationship), sql.Named("id", targetID))
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // GetUserKnownRepos returns all repos a user knows about
 func GetUserKnownRepos(userID string) ([]string, error) {
 	rows, err := database.DB.Query(
-		`SELECT DISTINCT repo_full_name FROM user_known_repos WHERE user_id = ?`,
+		`SELECT DISTINCT repo_full_name COLLATE NOCASE FROM user_known_repos
+		 WHERE user_id=? AND platform='github' AND host='github.com'`,
 		userID,
 	)
 	if err != nil {
@@ -304,10 +338,11 @@ func GetUserKnownRepos(userID string) ([]string, error) {
 // We exclude "owned" repos since users don't need to "discover" their own issues
 func GetUserKnownReposForIssueFetch(userID string) ([]string, error) {
 	rows, err := database.DB.Query(
-		`SELECT repo_full_name COLLATE NOCASE FROM user_known_repos WHERE user_id = ?
-		 EXCEPT
-		 SELECT repo_full_name FROM user_known_repos WHERE user_id = ? AND relationship = ?`,
-		userID, userID, RelationshipOwned,
+		`SELECT DISTINCT k.repo_full_name COLLATE NOCASE FROM user_known_repos k
+		 WHERE k.user_id=? AND k.platform='github' AND k.host='github.com'
+		 AND NOT EXISTS (SELECT 1 FROM user_known_repos own WHERE own.user_id=k.user_id
+			AND own.platform=k.platform AND own.host=k.host AND own.target_id=k.target_id AND own.relationship=?)`,
+		userID, RelationshipOwned,
 	)
 	if err != nil {
 		return nil, err
