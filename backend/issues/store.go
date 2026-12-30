@@ -14,7 +14,7 @@ import (
 )
 
 const CachedColumns = `id,platform,host,external_id,repo,project_id,project_url,namespace,namespace_id,lookup_key,url,state,
-    CAST(last_checked_at AS TEXT),(SELECT MAX(id) FROM issues)`
+    CAST(last_checked_at AS TEXT),(SELECT MAX(id) FROM issues),beginner_score`
 
 type Cached struct {
 	ID int64
@@ -23,11 +23,12 @@ type Cached struct {
 	Card      *models.Issue // Only set for a card about to be shown.
 	checkedAt sql.NullString
 	lastID    int64
+	score     sql.Null[int]
 }
 
 func (c *Cached) Dest() []any {
 	return []any{&c.ID, &c.Platform, &c.Host, &c.ExternalID, &c.Project.Name, &c.Project.ID, &c.Project.URL,
-		&c.Project.Namespace, &c.Project.NamespaceID, &c.LookupKey, &c.URL, &c.State, &c.checkedAt, &c.lastID}
+		&c.Project.Namespace, &c.Project.NamespaceID, &c.LookupKey, &c.URL, &c.State, &c.checkedAt, &c.lastID, &c.score}
 }
 
 func find(ctx context.Context, source Source, id string) (Cached, error) {
@@ -114,6 +115,8 @@ func (c Cached) unavailable(ctx context.Context, wholeProject bool, started time
 type change struct {
 	cached      Cached
 	item        Issue
+	lookup      bool
+	hint        *string
 	task, human string
 	confidence  float64
 	tags        *string
@@ -135,7 +138,11 @@ func save(ctx context.Context, changes []change) (int, error) {
 		}
 		c := &changes[i]
 		c.task = issueLanguage(c.item.Body)
-		c.item.LanguageHint = config.HintLabel(c.item.LanguageHint)
+		// Only an omitted lookup hint may reuse the stored value. An
+		// unrecognized setting clears it just like removal on discovery.
+		if !c.lookup || c.item.LanguageHint != "" {
+			c.hint = new(config.HintLabel(c.item.LanguageHint))
+		}
 		if c.item.ProjectLanguage != nil {
 			c.item.ProjectLanguage = new(strings.TrimSpace(*c.item.ProjectLanguage))
 		}
@@ -200,7 +207,7 @@ func (c *change) write(ctx context.Context, tx *sql.Tx) error {
                 COALESCE(NULLIF(?,''),NULLIF(:lang,''),:hint),COALESCE(?,'[]'),?,?,?,?,?,?,?,?,?)
             ON CONFLICT(platform,host,external_id) DO NOTHING RETURNING language`,
 			item.Platform, item.Host, item.ExternalID, item.GitHubID, p.ID, p.NamespaceID, p.Namespace, p.URL,
-			p.Name, item.LookupKey, item.URL, item.Title, item.Body, sql.Named("lang", item.ProjectLanguage), sql.Named("hint", item.LanguageHint),
+			p.Name, item.LookupKey, item.URL, item.Title, item.Body, sql.Named("lang", item.ProjectLanguage), sql.Named("hint", c.hint),
 			c.task, c.tags, c.score,
 			item.CreatedAt, item.Comments, item.Stars, item.ProjectDescription, c.human, c.confidence, item.Contributors, item.Forks).Scan(&c.language)
 	}
@@ -216,10 +223,13 @@ func (c *change) write(ctx context.Context, tx *sql.Tx) error {
             state=?,closed_at=?,last_checked_at=?,
             repo=?,project_id=?,namespace_id=?,namespace=?,project_url=?,lookup_key=?,url=?,
             title=?,description=?,detected_language=?,language_confidence=?,
-            repo_language=COALESCE(NULLIF(:lang,''),CASE WHEN :same OR :provisional THEN COALESCE(repo_language,CASE WHEN platform='github' THEN language END) END,''),
-            language_hint=COALESCE(NULLIF(:hint,''),CASE WHEN :same THEN language_hint END,''),
-            language=COALESCE(NULLIF(?,''),NULLIF(:lang,''),CASE WHEN :same THEN NULLIF(repo_language,'') END,
-                NULLIF(:hint,''),CASE WHEN :same THEN NULLIF(language_hint,'') END,CASE WHEN platform='github' THEN language END,''),
+            repo_language=COALESCE(:lang,CASE WHEN :same OR :provisional THEN
+                COALESCE(repo_language,CASE WHEN platform='github' THEN language END) END,''),
+            language_hint=COALESCE(:hint,CASE WHEN :same THEN language_hint END,''),
+            language=COALESCE(NULLIF(?,''),
+                NULLIF(COALESCE(:lang,CASE WHEN :same THEN repo_language END),''),
+                NULLIF(COALESCE(:hint,CASE WHEN :same THEN language_hint END),''),
+                CASE WHEN platform='github' THEN language END,''),
             tags=COALESCE(?,tags),beginner_score=COALESCE(?,beginner_score),comment_count=COALESCE(?,comment_count),
             repo_stars=COALESCE(?,CASE WHEN :same THEN repo_stars END),
             repo_description=COALESCE(?,CASE WHEN :same THEN repo_description END),
@@ -228,7 +238,7 @@ func (c *change) write(ctx context.Context, tx *sql.Tx) error {
             WHERE `+checkedIssue+` RETURNING language`,
 		cached.args(item.State, item.ClosedAt, checkTime().Format(checkLayout), p.Name, p.ID, p.NamespaceID, p.Namespace, p.URL, item.LookupKey, item.URL,
 			item.Title, item.Body, c.human, c.confidence, sql.Named("lang", item.ProjectLanguage), sql.Named("same", sameProject), sql.Named("provisional", provisional),
-			sql.Named("hint", item.LanguageHint), c.task, c.tags, c.score, item.Comments, item.Stars, item.ProjectDescription, item.Contributors, item.Forks)...).Scan(&c.language)
+			sql.Named("hint", c.hint), c.task, c.tags, c.score, item.Comments, item.Stars, item.ProjectDescription, item.Contributors, item.Forks)...).Scan(&c.language)
 }
 
 // PromoteProject resolves provisional GitHub IDs with the issue update or
