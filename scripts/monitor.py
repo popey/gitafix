@@ -21,27 +21,56 @@ def website(url):
             raise ValueError("unexpected response")
 
 
+def legacy_workers(db):
+    # Until the first worker registration, only GitHub has a heartbeat.
+    columns = {row[1] for row in db.execute("PRAGMA table_info(issues)")}
+    github = "platform='github' AND host='github.com'" if "platform" in columns else "1"
+    stale, fresh = db.execute(f"""
+      SELECT EXISTS(SELECT 1 FROM issues WHERE {github} AND state='open'
+        AND COALESCE(last_checked_at,fetched_at)<datetime('now','-24 hours'))
+      AND NOT EXISTS(SELECT 1 FROM worker_status WHERE name='validation'
+        AND last_success >= datetime('now','-45 minutes')),
+      (SELECT fetched_at >= datetime('now','-13 hours')
+        FROM issues WHERE {github} ORDER BY id DESC LIMIT 1)
+    """).fetchone()
+    problems = []
+    if stale:
+        problems.append("github (github.com) has no successful validation in 45 minutes with issues waiting")
+    if not fresh:
+        problems.append("github (github.com) has no new issues in 13 hours")
+    return problems
+
+
 def workers(path):
     db = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
     try:
-        stale = db.execute("""
-          SELECT EXISTS(SELECT 1 FROM issues WHERE state='open'
-            AND COALESCE(last_checked_at,fetched_at)<datetime('now','-24 hours'))
-          AND NOT EXISTS(SELECT 1 FROM worker_status WHERE name='validation'
-            AND last_success >= datetime('now','-45 minutes'))
-        """).fetchone()[0]
-        # Look for actual feed additions, even if the search API returned success.
-        fresh = db.execute("""
-          SELECT fetched_at >= datetime('now','-13 hours')
-          FROM issues ORDER BY id DESC LIMIT 1
-        """).fetchone()
+        db.execute("BEGIN")
+        if not db.execute("SELECT 1 FROM worker_status WHERE name='source_workers'").fetchone():
+            return legacy_workers(db)
+        # Check live work. The last batch's pending count can go stale in
+        # either direction while a worker is stopped or a user refreshes a card.
+        rows = db.execute("""
+          SELECT platform, host, discovery_result, validation_result,
+            COALESCE(discovery_success,enabled_since)<datetime('now','-13 hours'),
+            COALESCE(last_addition,enabled_since)<datetime('now','-13 hours'),
+            COALESCE(validation_progress,enabled_since)<datetime('now','-45 minutes')
+              AND EXISTS(SELECT 1 FROM issues i
+                WHERE i.platform=w.platform AND i.host=w.host AND state='open'
+                AND COALESCE(last_checked_at,fetched_at)<datetime('now','-24 hours'))
+          FROM source_worker_status w WHERE enabled=1 ORDER BY platform,host
+        """).fetchall()
     finally:
         db.close()
     problems = []
-    if stale:
-        problems.append("No successful validation in 45 minutes with issues waiting")
-    if not fresh or not fresh[0]:
-        problems.append("No new issues ingested in 13 hours")
+    for platform, host, discovery, validation, stalled, quiet, waiting in rows:
+        source = f"{platform} ({host})"
+        if stalled:
+            problems.append(f"{source} has no complete discovery in 13 hours (last result {discovery or 'missing'})")
+        if quiet and (platform, host) == ("github", "github.com"):
+            problems.append(f"{source} has no new issues in 13 hours")
+        if waiting:
+            problems.append(f"{source} has no validation progress in 45 minutes with issues waiting "
+                            f"(last result {validation or 'missing'})")
     return problems
 
 

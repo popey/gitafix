@@ -93,19 +93,27 @@ func (i Issue) valid() bool {
 		((i.State == Open && i.ClosedAt == nil) || i.State == Closed)
 }
 
-// Import writes a bounded batch. Remember the exact identity observed before
-// any additional project lookup so a delayed response cannot undo a transfer.
+// Import writes a bounded batch and returns the number of new issues.
 func Import(ctx context.Context, p Provider, limit int) (int, error) {
+	added, _, err := ImportPage(ctx, p, limit)
+	return added, err
+}
+
+// ImportPage also reports whether any insert or refresh committed. A provider
+// can return verified hits alongside a partial coverage error.
+func ImportPage(ctx context.Context, p Provider, limit int) (added int, written bool, err error) {
 	if limit < 1 {
-		return 0, errors.New("positive discovery limit required")
+		return 0, false, errors.New("positive discovery limit required")
 	}
 	if err := ctx.Err(); err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	lastID, started, err := discoveryStart(ctx)
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
+	// Remember the exact identity observed before any additional project
+	// lookup so a delayed response cannot undo a transfer.
 	source := p.Source()
 	snapshots := make(map[string]Cached)
 	current := func(id string) (Project, error) {
@@ -122,21 +130,21 @@ func Import(ctx context.Context, p Provider, limit int) (int, error) {
 	var partial error
 	batch, err := p.Discover(ctx, Discovery{Limit: limit, CachedProject: current, Partial: func(err error) { partial = err }})
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	if len(batch) > limit {
-		return 0, errors.New("provider exceeded discovery limit")
+		return 0, false, errors.New("provider exceeded discovery limit")
 	}
 	// Validate the complete response before marking any row fresh.
 	for _, item := range batch {
 		if item.Source != source || !item.valid() || item.State != Open {
-			return 0, ErrIncomplete
+			return 0, false, ErrIncomplete
 		}
 		if _, err := current(item.ExternalID); err != nil {
-			return 0, err
+			return 0, false, err
 		}
 		if snapshots[item.ExternalID].ID == 0 && item.CreatedAt.IsZero() {
-			return 0, ErrIncomplete
+			return 0, false, ErrIncomplete
 		}
 	}
 	changes := make([]change, 0, len(batch))
@@ -151,11 +159,16 @@ func Import(ctx context.Context, p Provider, limit int) (int, error) {
 		}
 		changes = append(changes, change{cached: cached, item: item})
 	}
-	added, err := save(ctx, changes)
+	added, err = save(ctx, changes)
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
-	return added, partial
+	for i := range changes {
+		if changes[i].written {
+			return added, true, partial
+		}
+	}
+	return added, false, partial
 }
 
 // Refresh returns true if the feed should be selected again, including when
