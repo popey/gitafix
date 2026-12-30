@@ -89,7 +89,7 @@ try {
   sql(`INSERT INTO users (id) VALUES ('${legacy}');
        INSERT INTO user_preferences (user_id,languages) VALUES ('${legacy}','["Go"]');
        INSERT INTO issues (github_id,title,repo,language,description,repo_stars,tags,url,created_at)
-       VALUES (1,'A friendly issue','example/demo','Go','Helpful **formatting** and ![image](https://example.org/image.png)',20,'[]','https://github.com/example/demo/issues/1',CURRENT_TIMESTAMP);`);
+       VALUES (1,'A friendly issue','example/demo','Go','Helpful **formatting** and ![image](https://example.org/image.png) [ok](https://example.org/docs) [no](http://example.org/)',20,'[]','https://github.com/example/demo/issues/1',CURRENT_TIMESTAMP);`);
   await startApi();
   server = await preview({ preview: { host: '127.0.0.1', port: 18088, strictPort: true,
     proxy: { '/api': { target: 'http://127.0.0.1:15010' } } } });
@@ -124,6 +124,9 @@ try {
       await page.locator('.card strong').filter({ hasText: 'formatting' }).first().waitFor();
       assert.equal(await page.locator('.card img[src*="example.org"]').count(), 0);
       assert.equal(await page.evaluate(() => localStorage.getItem('gitafix_device_id')), null);
+      const links = page.locator('.card .description a[href]');
+      assert.deepEqual(await links.evaluateAll(anchors => anchors.map(a => a.getAttribute('href'))),
+        ['https://example.org/docs']);
       const cookie = (await context.cookies()).find(c => c.name === '__Host-gitafix');
       assert.ok(cookie?.secure && cookie.httpOnly && cookie.sameSite === 'Strict');
       const saved = page.waitForResponse(r => r.url().endsWith('/api/swipe'));
