@@ -4,7 +4,7 @@
   import ProjectName from './ProjectName.svelte';
   import IssueLink from './IssueLink.svelte';
   import ProjectMetrics from './ProjectMetrics.svelte';
-  import { createEventDispatcher } from 'svelte';
+  import { createEventDispatcher, tick } from 'svelte';
   import IssueDescription from './IssueDescription.svelte';
   import { t } from '../i18n/index.js';
   import { favorites, blocks, issueTarget, hasTarget } from '../stores/favorites.js';
@@ -36,6 +36,16 @@
 
   function close() {
     dispatch('close');
+  }
+
+  function openDetails(node) {
+    return openDialog(node, close, async () => {
+      // Advancing in the dialog replaces the card that opened it.
+      await tick();
+      if (mode === 'swipe' && document.activeElement === document.body) {
+        document.querySelector('.card-stack .card.is-top')?.focus();
+      }
+    });
   }
 
   function handleKeydown(event) {
@@ -249,7 +259,7 @@
 
 {#if isOpen && issue}
   <!-- svelte-ignore a11y_click_events_have_key_events a11y_interactive_supports_focus -->
-  <dialog use:openDialog={close} class="modal-backdrop" aria-label="{project.label} · {issue.title}" on:click={handleBackdropClick}>
+  <dialog use:openDetails class="modal-backdrop" aria-label="{project.label} · {issue.title}" on:click={handleBackdropClick}>
     <div class="modal">
       <!-- Language watermark -->
       {#if languageIcon}
