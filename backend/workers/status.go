@@ -51,7 +51,7 @@ func record(ctx context.Context, source issues.Source, name string, result Resul
 	switch {
 	case errors.Is(result.Err, sources.ErrBudget):
 		outcome = "deferred"
-	case result.Err != nil && (result.completedPages > 0 || result.Added > 0 || result.Checked > 0):
+	case result.Err != nil && (result.discoveryProgress || result.Added > 0 || result.Checked > 0):
 		outcome = "partial"
 	case result.Err != nil:
 		outcome = "failed"

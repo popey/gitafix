@@ -113,9 +113,9 @@ func wait(ctx context.Context, duration time.Duration) error {
 }
 
 type Result struct {
-	Added, Checked int
-	Err            error
-	completedPages int
+	Added, Checked    int
+	Err               error
+	discoveryProgress bool
 }
 
 func (j Job) limited() bool {
@@ -132,9 +132,9 @@ func (j Job) Discover(ctx context.Context) Result {
 // One sweep covers each configured page once. Count additions per fragment,
 // but carry failed or partially processed pages through to the final result.
 type discoverySweep struct {
-	next           int
-	failure        error
-	completedPages int
+	next     int
+	failure  error
+	progress bool
 }
 
 func (j Job) discover(ctx context.Context, sweep *discoverySweep) (Result, time.Duration) {
@@ -169,13 +169,15 @@ func (j Job) discover(ctx context.Context, sweep *discoverySweep) (Result, time.
 		// GitHub's largest search may need 61 requests, including project
 		// and contributor checks, at a configured minimum of three per minute.
 		pageCtx, cancel := context.WithTimeout(ctx, 30*time.Minute)
-		added, err := issues.Import(pageCtx, page.Provider, page.Limit)
+		added, written, err := issues.ImportPage(pageCtx, page.Provider, page.Limit)
 		cancel()
 		r.Added += added
-		if err == nil {
-			// Even an empty page or a refresh-only page advances this sweep.
-			sweep.completedPages++
-		} else {
+		// Complete pages count even when empty. Incomplete pages only
+		// advance the sweep if an insert or refresh actually committed.
+		if err == nil || written {
+			sweep.progress = true
+		}
+		if err != nil {
 			if !errors.Is(sweep.failure, sources.ErrBudget) {
 				sweep.failure = err
 			}
@@ -189,7 +191,7 @@ func (j Job) discover(ctx context.Context, sweep *discoverySweep) (Result, time.
 		}
 	}
 	r.Err = sweep.failure
-	r.completedPages = sweep.completedPages
+	r.discoveryProgress = sweep.progress
 	if sweep.next == len(j.Pages) {
 		*sweep = discoverySweep{}
 	}
