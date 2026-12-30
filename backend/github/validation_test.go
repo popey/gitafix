@@ -27,6 +27,7 @@ func TestRevalidate(t *testing.T) {
 	}{
 		{"blocked repo", 403, 403, `{"message":"Repository access blocked"}`, "unavailable", "unavailable", false},
 		{"missing credentials", 401, 0, "", "open", "open", true},
+		{"empty 403", 403, 0, "", "open", "open", true},
 		{"permission denied", 403, 0, `{"message":"Resource not accessible by personal access token"}`, "open", "open", true},
 		{"secondary limit", 403, 0, `{"message":"You have exceeded a secondary rate limit"}`, "open", "open", true},
 		{"removed repo", 404, 404, "", "unavailable", "unavailable", false},
@@ -87,6 +88,9 @@ func TestRevalidate(t *testing.T) {
 			changed, err := issues.Refresh(context.Background(), provider{client: client}, readCachedIssue(t, 1))
 			if (err != nil) != test.fail || changed == test.fail {
 				t.Fatalf("changed %t, err %v", changed, err)
+			}
+			if test.name == "empty 403" && err != issues.ErrIncomplete {
+				t.Errorf("expected incomplete response, got %v", err)
 			}
 			if want := test.name == "quota" || test.name == "secondary limit"; want != client.Paused() {
 				t.Fatal("unexpected source rate-limit state")

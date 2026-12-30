@@ -210,6 +210,9 @@ try {
       await page.keyboard.press('Escape');
       await page.locator('.card:focus').waitFor();
       assert.equal(await page.evaluate(() => localStorage.getItem('gitafix_device_id')), null);
+      const links = page.locator('.card .description a[href]');
+      assert.deepEqual(await links.evaluateAll(anchors => anchors.map(a => a.getAttribute('href'))),
+        ['https://example.org/docs']);
       const cookie = (await context.cookies()).find(c => c.name === '__Host-gitafix');
       assert.ok(cookie?.secure && cookie.httpOnly && cookie.sameSite === 'Strict');
       const saved = page.waitForResponse(r => r.url().endsWith('/api/swipe'));

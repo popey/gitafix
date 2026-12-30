@@ -223,6 +223,43 @@ func TestDiscoveryStatus(t *testing.T) {
 		AND last_addition='2001-01-02' FROM source_worker_status`)
 }
 
+func TestDiscoveryAdditionsResetOnResume(t *testing.T) {
+	statusDB(t)
+	ctx := t.Context()
+	empty := &statusProvider{}
+	first := &fake{source: empty.Source()}
+	job := first.job()
+	job.Pages = append(job.Pages, Page{Provider: empty, Limit: 1})
+	job.BudgetDelay = func() time.Duration {
+		if first.pages > 0 {
+			return time.Minute
+		}
+		return 0
+	}
+	if err := register(ctx, New(job).jobs); err != nil {
+		t.Fatal(err)
+	}
+
+	var sweep discoverySweep
+	r, delay := job.discover(ctx, &sweep)
+	if delay != time.Minute || sweep.next != 1 {
+		t.Fatalf("expected pause before second page, got delay %v at page %d", delay, sweep.next)
+	}
+	record(ctx, first.source, "discovery", r)
+	expectStatus(t, `discovery_result='deferred' AND added=1 AND discovery_success IS NULL
+		AND last_addition IS NOT NULL FROM source_worker_status`)
+
+	// Give the first insertion a distinct time without waiting for SQLite's clock.
+	if _, err := database.DB.Exec("UPDATE source_worker_status SET last_addition='2001-01-01'"); err != nil {
+		t.Fatal(err)
+	}
+	job.BudgetDelay = nil
+	r, _ = job.discover(ctx, &sweep)
+	record(ctx, first.source, "discovery", r)
+	expectStatus(t, `discovery_result='complete' AND added=0 AND discovery_success IS NOT NULL
+		AND last_addition='2001-01-01' FROM source_worker_status`)
+}
+
 func TestIncompletePageStatus(t *testing.T) {
 	statusDB(t)
 	ctx := t.Context()
