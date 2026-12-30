@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"log"
 	"sync"
 	"time"
 
@@ -47,6 +48,17 @@ func New(jobs ...Job) *Workers {
 // avoid stacking work when a service is slow or unreachable.
 func (w *Workers) Run(ctx context.Context, validateInterval, fetchInterval time.Duration) {
 	var group sync.WaitGroup
+	if err := register(ctx, w.jobs); err != nil && ctx.Err() == nil {
+		// A transient status write failure should not stop ingestion.
+		log.Printf("Could not register source workers: %v", err)
+		group.Go(func() {
+			for wait(ctx, time.Minute) == nil {
+				if register(ctx, w.jobs) == nil {
+					return
+				}
+			}
+		})
+	}
 	for source, j := range w.jobs {
 		group.Go(func() {
 			for ctx.Err() == nil {

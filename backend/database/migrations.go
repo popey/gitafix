@@ -222,6 +222,24 @@ func migrate(tx *sql.Tx) error {
 		`CREATE INDEX IF NOT EXISTS idx_swipes_issue_direction ON swipe_history(issue_id,direction)`,
 		`CREATE INDEX IF NOT EXISTS idx_saved_issue ON saved_issues(issue_id)`,
 		`CREATE TABLE IF NOT EXISTS worker_status(name TEXT PRIMARY KEY,last_success TIMESTAMP NOT NULL)`,
+		`CREATE TABLE IF NOT EXISTS source_worker_status (
+			platform TEXT NOT NULL,
+			host TEXT NOT NULL,
+			enabled INTEGER NOT NULL DEFAULT 1,
+			enabled_since TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			discovery_attempt TIMESTAMP,
+			discovery_result TEXT,
+			discovery_success TIMESTAMP,
+			added INTEGER NOT NULL DEFAULT 0,
+			last_addition TIMESTAMP,
+			validation_attempt TIMESTAMP,
+			validation_result TEXT,
+			validation_success TIMESTAMP,
+			validation_progress TIMESTAMP,
+			checked INTEGER NOT NULL DEFAULT 0,
+			pending INTEGER NOT NULL DEFAULT 0,
+			PRIMARY KEY (platform,host)
+		)`,
 	}
 
 	for _, migration := range migrations {

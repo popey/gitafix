@@ -75,10 +75,9 @@ unprivileged account with access to `DATA_DIR` (defaults to ./data).
 
 - Check the images with `docker compose build && sh scripts/smoke.sh`.
   This needs sqlite3, curl and two free loopback ports (15015 and 18088).
-- Monitor /api/health and Docker health status. Check the validation worker
-  independently with `sqlite3 -readonly data/gitafix.db 'SELECT * FROM worker_status'`.
-  A successful batch updates its UTC timestamp. When eligible issues exist,
-  investigate stale timestamps in backend logs and check the GitHub quota.
+- Monitor /api/health and Docker health status. Check the workers independently
+  with `sqlite3 -readonly data/gitafix.db 'SELECT * FROM source_worker_status'`.
+  For stalled sources, inspect backend logs and the provider's quota.
   Every ten minutes the worker checks up to 100 issues, splitting capacity
   between recent and older issues. Fresh searches run every six hours.
   Hourly reports reuse 31 daily slots.
@@ -380,11 +379,37 @@ python3 scripts/monitor.py "$base" https://example.org --env /private/path/to/.e
 
 The monitor writes `monitor.json`, logs changes to syslog under
 `gitafix-monitor` and exits nonzero during a failure. It checks the homepage,
-health endpoint, a 45-minute validation timeout when work is waiting, a
-13-hour gap in new issues, failed SQLite backups and snapshots older than
-27 hours. A quiet feed can trigger the ingestion check even if the worker
-ran successfully. Run with `--site-only` from an independent machine to
+health endpoint, scheduled workers, failed SQLite backups and snapshots
+older than 27 hours. Run with `--site-only` from an independent machine to
 detect downtime when the application host itself is unreachable.
+
+Each enabled platform and host has its own row in `source_worker_status`.
+Timestamps use UTC. The monitor reports the source when it detects any of
+these conditions.
+
+- **Discovery** has gone 13 hours without a complete poll (two six-hour
+  intervals plus an hour). A complete poll with zero additions counts.
+  Failed, partial and quota-deferred runs leave the last success unchanged.
+- **GitHub** has gone 13 hours without an actual insertion. The last poll's
+  `added` count includes rows committed before a later failure. Updates to
+  existing rows never count. Quiet trackers have no minimum volume.
+- **Validation** has made no progress for 45 minutes and open issues were
+  last checked or fetched over 24 hours ago. The monitor checks the live
+  queue because the last batch's `pending` count can go stale. A successful
+  check in a mixed batch counts as progress. A complete idle pass also
+  resets the timer, giving newly due rows time to be checked.
+
+Upgrade the backend first, then replace the cron script. The backend keeps
+the previous GitHub validation heartbeat. The new monitor uses the old
+GitHub checks until the scheduler first registers its sources, even if a
+CLI command already ran migrations. Check for `source_workers` in
+`worker_status` and confirm the registered sources before switching cron.
+An explicit `ISSUE_SOURCES=[]` registers an empty set and suppresses worker
+alerts. Use `--site-only` for a `-serve-only` rehearsal. Each new source
+gets one alert interval for its first success. Restarts preserve this
+deadline and prior results. On first upgrade the GitHub addition check
+uses the latest existing insertion if available. Re-enabling a disabled
+source starts a new grace period, even if its cached issues are old.
 
 Email is opt-in. Set the SMTP fields from [.env.example](.env.example) in
 the monitor's private environment file and enable `SMTP_ENABLED=true` last.

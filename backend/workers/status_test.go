@@ -1,0 +1,172 @@
+package workers
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"gitafix/database"
+	"gitafix/issues"
+	"gitafix/sources"
+)
+
+func statusDB(t *testing.T) {
+	t.Helper()
+	if err := database.Initialize(filepath.Join(t.TempDir(), "status.db")); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { database.Close() })
+	if err := database.RunMigrations(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func expectStatus(t *testing.T, condition string) {
+	t.Helper()
+	var ok bool
+	if err := database.DB.QueryRow("SELECT " + condition).Scan(&ok); err != nil || !ok {
+		t.Fatalf("expected %s (got %v, %v)", condition, ok, err)
+	}
+}
+
+func TestRegistrationAcrossRestarts(t *testing.T) {
+	statusDB(t)
+	ctx := t.Context()
+	github := issues.Source{Platform: "github", Host: "github.com"}
+	gitlab := issues.Source{Platform: "gitlab", Host: "gitlab.com"}
+	_, err := database.DB.Exec(`
+		INSERT INTO worker_status VALUES('validation','2001-01-01');
+		INSERT INTO issues(github_id,repo,title,url,created_at,fetched_at)
+		VALUES(1,'a/b','Issue','url',CURRENT_TIMESTAMP,'2001-01-02')`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jobs := map[issues.Source]Job{github: {}, gitlab: {}}
+	if err := register(ctx, jobs); err != nil {
+		t.Fatal(err)
+	}
+	expectStatus(t, "pending=1 AND last_addition='2001-01-02' FROM source_worker_status WHERE platform='github'")
+	expectStatus(t, "pending=0 AND last_addition IS NULL FROM source_worker_status WHERE platform='gitlab'")
+	expectStatus(t, "last_success='2001-01-01' FROM worker_status WHERE name='validation'")
+	if _, err := database.DB.Exec("UPDATE source_worker_status SET enabled_since='2001-01-03',discovery_success='2001-01-04'"); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.RunMigrations(); err != nil {
+		t.Fatal(err)
+	}
+	delete(jobs, github)
+	if err := register(ctx, jobs); err != nil {
+		t.Fatal(err)
+	}
+	expectStatus(t, "COUNT(*)=1 FROM source_worker_status")
+	expectStatus(t, "platform='gitlab' AND enabled_since='2001-01-03' AND discovery_success='2001-01-04' FROM source_worker_status")
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	if err := register(cancelled, nil); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled registration: %v", err)
+	}
+	expectStatus(t, "COUNT(*)=1 FROM source_worker_status")
+	New().Run(ctx, time.Minute, time.Hour)
+	expectStatus(t, "COUNT(*)=0 FROM source_worker_status")
+	expectStatus(t, "COUNT(*)=1 FROM worker_status WHERE name='source_workers'")
+	// Cached rows predate this activation. Give discovery its first interval.
+	if err := register(ctx, map[issues.Source]Job{github: {}}); err != nil {
+		t.Fatal(err)
+	}
+	expectStatus(t, "last_addition IS NULL AND pending=1 AND discovery_success IS NULL FROM source_worker_status")
+}
+
+type statusProvider struct {
+	batch []issues.Issue
+	err   error
+}
+
+func (*statusProvider) Source() issues.Source {
+	return issues.Source{Platform: "gitlab", Host: "gitlab.com"}
+}
+
+func (p *statusProvider) Discover(_ context.Context, _ issues.Discovery) ([]issues.Issue, error) {
+	return p.batch, p.err
+}
+
+func (p *statusProvider) Lookup(_ context.Context, ref issues.Reference) (issues.Issue, error) {
+	return issues.Issue{Reference: ref, State: issues.Open, Title: "Issue"}, p.err
+}
+
+func TestDiscoveryStatus(t *testing.T) {
+	statusDB(t)
+	ctx := t.Context()
+	first, second := &statusProvider{}, &statusProvider{}
+	source := first.Source()
+	job := Job{Provider: first, Pages: []Page{{Provider: first, Limit: 1}, {Provider: second, Limit: 1}}}
+	if err := register(ctx, New(job).jobs); err != nil {
+		t.Fatal(err)
+	}
+	poll := func() { record(ctx, source, "discovery", job.Discover(ctx)) }
+	poll()
+	expectStatus(t, `discovery_result='complete' AND added=0 AND discovery_success IS NOT NULL
+		AND last_addition IS NULL FROM source_worker_status`)
+	if _, err := database.DB.Exec("UPDATE source_worker_status SET discovery_success='2001-01-01'"); err != nil {
+		t.Fatal(err)
+	}
+	first.batch = []issues.Issue{{
+		Reference: issues.Reference{Source: source, ExternalID: "7", LookupKey: "7",
+			URL: "https://gitlab.com/a/b/-/issues/7", Project: issues.Project{ID: "11", Name: "a/b"}},
+		Title: "Issue", State: issues.Open, CreatedAt: time.Now(),
+	}}
+	second.err = issues.ErrIncomplete
+	poll()
+	expectStatus(t, `discovery_result='partial' AND added=1 AND discovery_success='2001-01-01'
+		AND last_addition IS NOT NULL FROM source_worker_status`)
+	if _, err := database.DB.Exec("UPDATE source_worker_status SET last_addition='2001-01-02'"); err != nil {
+		t.Fatal(err)
+	}
+	second.err = sources.ErrBudget
+	poll()
+	expectStatus(t, `discovery_result='deferred' AND added=0 AND discovery_success='2001-01-01'
+		AND last_addition='2001-01-02' FROM source_worker_status`)
+	second.err = nil
+	poll()
+	expectStatus(t, `discovery_result='complete' AND added=0 AND discovery_success>'2001-01-01'
+		AND last_addition='2001-01-02' FROM source_worker_status`)
+}
+
+func TestValidationStatus(t *testing.T) {
+	statusDB(t)
+	ctx := t.Context()
+	p := &statusProvider{err: issues.ErrIncomplete}
+	source := p.Source()
+	job := Job{Provider: p}
+	if err := register(ctx, New(job).jobs); err != nil {
+		t.Fatal(err)
+	}
+	job.Validate(ctx)
+	expectStatus(t, `validation_result='complete' AND checked=0 AND pending=0 AND validation_success IS NOT NULL
+		AND validation_progress IS NOT NULL FROM source_worker_status`)
+	if _, err := database.DB.Exec(`
+		UPDATE source_worker_status SET validation_success='2001-01-01', validation_progress='2001-01-01';
+		INSERT INTO issues(platform,host,external_id,lookup_key,project_id,repo,title,url,created_at,fetched_at)
+		VALUES('gitlab','gitlab.com','7','7','11','a/b','Issue','https://gitlab.com/a/b/-/issues/7',CURRENT_TIMESTAMP,'2001-01-01')`); err != nil {
+		t.Fatal(err)
+	}
+	job.Validate(ctx)
+	expectStatus(t, `validation_result='failed' AND pending=1 AND checked=0
+		AND validation_success='2001-01-01' AND validation_progress='2001-01-01' FROM source_worker_status`)
+	job.Limited = func() bool { return true }
+	job.Validate(ctx)
+	expectStatus(t, `validation_result='deferred' AND validation_progress='2001-01-01' FROM source_worker_status`)
+	record(ctx, source, "validation", Result{Checked: 1, Err: issues.ErrIncomplete})
+	expectStatus(t, `validation_result='partial' AND checked=1 AND pending=1
+		AND validation_success='2001-01-01' AND validation_progress>'2001-01-01' FROM source_worker_status`)
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	record(cancelled, source, "validation", Result{})
+	expectStatus(t, "validation_result='partial' FROM source_worker_status")
+	p.err, job.Limited = nil, nil
+	job.Validate(ctx)
+	expectStatus(t, `validation_result='complete' AND pending=0 AND checked=1
+		AND validation_success>'2001-01-01' FROM source_worker_status`)
+	expectStatus(t, "COUNT(*)=0 FROM worker_status WHERE name='validation'")
+}
