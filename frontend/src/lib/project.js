@@ -2,10 +2,10 @@
 // different issue host (Launchpad) or no repository or owner at all.
 const sources = new Map([
   ['github', { host: 'github.com', name: 'GitHub', markdown: true }],
-  ['gitlab', { host: 'gitlab.com', name: 'GitLab', markdown: true, api: '/api/v4/' }],
-  ['codeberg', { host: 'codeberg.org', name: 'Codeberg', markdown: true, api: '/api/v1/' }],
+  ['gitlab', { host: 'gitlab.com', name: 'GitLab', markdown: true, api: /^\/api\/v4(?:\/|$)/ }],
+  ['codeberg', { host: 'codeberg.org', name: 'Codeberg', markdown: true, api: /^\/api\/v1(?:\/|$)/ }],
   ['launchpad', { host: 'launchpad.net', name: 'Launchpad', issueHost: 'bugs.launchpad.net' }],
-  ['sourcehut', { host: 'todo.sr.ht', name: 'SourceHut', api: '/query' }]
+  ['sourcehut', { host: 'todo.sr.ht', name: 'SourceHut', api: /^\/query/ }]
 ]);
 
 function issueLink(source, raw) {
@@ -13,12 +13,16 @@ function issueLink(source, raw) {
   try {
     const url = new URL(raw);
     if (url.hostname !== source.host && url.hostname !== source.issueHost) return null;
-    // Require the original HTTPS origin and path, without credentials,
-    // port, query, fragment or path traversal normalised by the browser.
-    if (raw !== `https://${url.hostname}${url.pathname}` || url.pathname === '/' ||
-        url.pathname.includes('//') || (source.api && url.pathname.startsWith(source.api))) return null;
-    if (/[\\%?#\x00-\x1f\x7f]/.test(decodeURIComponent(url.pathname)) || /%2f/i.test(raw)) return null;
-    return raw;
+    const path = decodeURIComponent(url.pathname);
+    if (path.endsWith('/') || path.includes('//') || /[\\%?#\p{Cc}]/u.test(path) || source.api?.test(path)) {
+      return null;
+    }
+
+    // Match Go's net/url path escaping, including punctuation that encodeURI
+    // leaves literal. Comparing the original rejects credentials, ports,
+    // query strings, fragments and noncanonical or normalised paths.
+    const escaped = encodeURI(path).replace(/[!'()*]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase());
+    return raw === `https://${url.hostname}${escaped}` ? raw : null;
   } catch {
     return null;
   }

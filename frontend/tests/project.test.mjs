@@ -42,10 +42,14 @@ test('fail closed for untrusted web origins, ambiguous paths and API links', () 
     'https://gitlab.com.evil.test/project', 'https://gitlab.com@evil.test/project',
     'https://user@gitlab.com/project', 'https://gitlab.com:8443/project',
     'https://bugs.launchpad.net/+bug/42', 'https://gitlab.com/api/v4/issues',
+    'https://gitlab.com/api/v4', 'https://gitlab.com/%61pi/v4/projects/1',
+    'https://gitlab.com/project/', 'https://gitlab.com/p/%64emo', 'https://gitlab.com/p/%C2%80',
     'https://gitlab.com/p/../issues', 'https://gitlab.com/%2Fapi', 'https://gitlab.com/%0a',
     'https://gitlab.com/issues?token=example', 'https://gitlab.com/issues#fragment'
   ]) assert.equal(projectInfo({ ...issue, url }).url, null, String(url));
 
+  const canonical = 'https://gitlab.com/caf%C3%A9/demo/-/issues/1';
+  assert.equal(projectInfo({ ...issue, url: canonical }).url, canonical);
   assert.equal(projectInfo({ ...issue, host: 'other.test' }).url, null);
   assert.equal(projectInfo({ ...issue, platform: 'unknown' }).url, null);
 });
