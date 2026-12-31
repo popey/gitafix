@@ -35,6 +35,24 @@ func more(h http.Header, page, count, size int) (bool, error) {
 	return count == size, nil
 }
 
+// A bad timestamp can stop decoding before any IDs. Recover the two
+// keys independently for conflict detection, discarding all other fields.
+func recoverCoordinates(raw json.RawMessage) issue {
+	var hit issue
+	var identity struct{ ID int64 }
+	if json.Unmarshal(raw, &identity) == nil {
+		hit.ID = identity.ID
+	}
+	var lookup struct {
+		ProjectID int64 `json:"project_id"`
+		IID       int64
+	}
+	if json.Unmarshal(raw, &lookup) == nil {
+		hit.ProjectID, hit.IID = lookup.ProjectID, lookup.IID
+	}
+	return hit
+}
+
 func (p provider) Discover(ctx context.Context, q issues.Discovery) ([]issues.Issue, error) {
 	if q.Limit <= 0 || p.seed.ID == "" {
 		return nil, issues.ErrIncomplete
@@ -77,24 +95,29 @@ func (p provider) Discover(ctx context.Context, q issues.Discovery) ([]issues.Is
 		}
 		for _, raw := range rows {
 			var hit issue
+			var item issues.Issue
+			var match bool
 			if json.Unmarshal(raw, &hit) != nil {
-				// Decoding can stop at a malformed timestamp before any IDs.
-				// Recover only the stable ID, never partially decoded content.
 				partial = issues.ErrIncomplete
-				var identity struct{ ID int64 }
-				if json.Unmarshal(raw, &identity) == nil && identity.ID > 0 {
-					conflicts[decimal(identity.ID)] = true
+				hit = recoverCoordinates(raw)
+			} else {
+				var err error
+				item, match, err = p.convert(m, hit)
+				if err != nil && err != errMissing {
+					partial = err
 				}
-				continue
 			}
-			item, match, err := p.convert(m, hit)
-			if err != nil && err != errMissing {
-				partial = err
-			}
-			if hit.ProjectID != m.ID || hit.ID <= 0 || hit.IID <= 0 {
-				if hit.ID > 0 {
-					conflicts[decimal(hit.ID)] = true
+			// A project-local number claimed by two IDs (or an unknown
+			// ID) cannot identify a fresh issue in this scan.
+			if hit.ProjectID == m.ID && hit.IID > 0 {
+				if id, seen := byIID[hit.IID]; seen && id != hit.ID {
+					conflicts[decimal(id)], conflicts[decimal(hit.ID)] = true, true
 				}
+				byIID[hit.IID] = hit.ID
+			} else if hit.ID > 0 {
+				conflicts[decimal(hit.ID)] = true
+			}
+			if hit.ID <= 0 {
 				continue
 			}
 			// An issue can change while the scan is running. Withhold
@@ -104,10 +127,7 @@ func (p provider) Discover(ctx context.Context, q issues.Discovery) ([]issues.Is
 			if duplicate && previous != now {
 				conflicts[decimal(hit.ID)] = true
 			}
-			if id := byIID[hit.IID]; id != 0 && id != hit.ID {
-				conflicts[decimal(id)], conflicts[decimal(hit.ID)] = true, true
-			}
-			byID[hit.ID], byIID[hit.IID] = now, hit.ID
+			byID[hit.ID] = now
 			if now.eligible && !duplicate {
 				batch = append(batch, item)
 			}

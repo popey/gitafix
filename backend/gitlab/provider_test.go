@@ -156,7 +156,7 @@ func TestDiscoveryErrors(t *testing.T) {
 }
 
 func TestPartialPage(t *testing.T) {
-	p := fixture(t, 60, "unused", reply{body: metadata}, reply{body: "[" + hit + ",null,1]"}, reply{body: `{"Go":98}`})
+	p := fixture(t, 60, "unused", reply{body: metadata}, reply{body: "[" + hit + `,null,1,{"created_at":"invalid","id":22,"project_id":13,"iid":2}]`}, reply{body: `{"Go":98}`})
 	var partial error
 	items, err := p.Discover(t.Context(), issues.Discovery{Limit: 100, Partial: func(err error) { partial = err }})
 	if err != nil || partial != issues.ErrIncomplete || len(items) != 1 || *items[0].ProjectLanguage != "Go" {
@@ -329,6 +329,8 @@ func TestConflictingCoordinates(t *testing.T) {
 	for _, malformed := range []string{
 		strings.Replace(hit, "opened", "closed", 1), // Missing closed_at.
 		`{"created_at":"invalid","id":9007199254740993,"project_id":12,"iid":2}`,
+		`{"created_at":"invalid","id":22,"project_id":12,"iid":2}`,
+		`{"id":"invalid","project_id":12,"iid":2}`,
 		`{"id":9007199254740993,"project_id":12,"state":"closed"}`,
 		`{"id":9007199254740993,"project_id":12,"iid":"invalid"}`,
 	} {
