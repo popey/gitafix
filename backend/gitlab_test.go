@@ -157,14 +157,38 @@ func TestGitLabCatalogue(t *testing.T) {
 		}
 	}
 	due(first.ID)
+	// An incomplete duplicate must leave the saved issue due, while an
+	// unrelated new issue can still be imported on the same scan.
+	api.queue = []labResponse{
+		labProject(12, "new"),
+		{target: "/12" + labList, body: "[" + renamed + "," + labIssue(12, 104, 3, "new") + "]", next: "2"},
+		{target: strings.Replace("/12"+labList, "page=1", "page=2", 1), body: "[" + strings.Replace(renamed, "opened", "closed", 1) + "]"},
+		{target: "/12/languages", body: "{}"},
+	}
+	if n, written, err := issues.ImportPage(ctx, job.Pages[0].Provider, 100); err != issues.ErrIncomplete || n != 1 || !written {
+		t.Fatal(n, written, err)
+	}
 	api.queue = []labResponse{labProject(12, "new"), {target: "/12/issues/1", body: renamed + "{}"}}
 	if r := job.Validate(ctx); r.Err != issues.ErrIncomplete || r.Checked != 0 {
 		t.Fatal(r)
 	}
 	saved(newURL, "open")
-	// The sibling at the old display path is also in the now private project.
+	// A continuation contradicts an empty single-project response. Keep
+	// all siblings visible and the original saved issue due for retry.
 	project := labProject(12, "new")
 	project.body = "[]"
+	project.next = "2"
+	api.queue = []labResponse{project}
+	if r := job.Validate(ctx); r.Err != issues.ErrIncomplete || r.Checked != 0 {
+		t.Fatal(r)
+	}
+	saved(newURL, "open")
+	if rows := feed(); len(rows) != 4 || rows["102"].Repo != "team/nested/old" {
+		t.Fatal(rows)
+	}
+
+	// The sibling at the old display path is also in the now private project.
+	project.next = ""
 	api.queue = []labResponse{project}
 	if r := job.Validate(ctx); r.Err != nil || r.Checked != 1 {
 		t.Fatal(r)

@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -84,6 +86,51 @@ func (m project) identity() issues.Project {
 		NamespaceID: decimal(m.Namespace.ID), Namespace: m.Namespace.Path}
 }
 
+var adjacentPage = regexp.MustCompile(`(?i);\s*rel\s*=\s*"?(next|prev)\b`)
+
+// The exact ID range fits on one page. GitLab may omit pagination
+// headers, but a conflicting header makes even an empty result unsafe.
+func singleProjectPage(h http.Header, count int) bool {
+	for name, want := range map[string]string{
+		"X-Page": "1", "X-Per-Page": "1", "X-Total": strconv.Itoa(count),
+		"X-Next-Page": "", "X-Prev-Page": "",
+	} {
+		for _, value := range h.Values(name) {
+			if value != want {
+				return false
+			}
+		}
+	}
+	for _, pages := range h.Values("X-Total-Pages") {
+		if pages != "1" && !(count == 0 && pages == "0") {
+			return false
+		}
+	}
+	for _, links := range h.Values("Link") {
+		for link := range strings.SplitSeq(links, ",") {
+			raw, params, ok := strings.Cut(strings.TrimSpace(link), ">")
+			if !ok || !strings.HasPrefix(raw, "<") || adjacentPage.MatchString(params) {
+				return false
+			}
+			// Inspect first/last page numbers without following the link.
+			u, err := url.Parse(raw[1:])
+			if err != nil {
+				return false
+			}
+			query, err := url.ParseQuery(u.RawQuery)
+			if err != nil {
+				return false
+			}
+			for _, page := range query["page"] {
+				if page != "1" && !(count == 0 && page == "0") {
+					return false
+				}
+			}
+		}
+	}
+	return true
+}
+
 // GitLab.com omits archived in anonymous project details. Ask the projects
 // endpoint to enforce it, using exclusive bounds that admit only this seed.
 func (p provider) metadata(ctx context.Context, id string) (project, error) {
@@ -93,14 +140,15 @@ func (p provider) metadata(ctx context.Context, id string) (project, error) {
 	}
 	url := fmt.Sprintf("%s?visibility=public&archived=false&id_after=%d&id_before=%d&per_page=1", projects, n-1, uint64(n)+1)
 	var rows []project
-	if _, err := p.get(ctx, url, &rows); err != nil {
+	headers, err := p.get(ctx, url, &rows)
+	if err != nil {
 		// An error on the collection says nothing about an individual seed.
 		if err == errMissing {
 			return project{}, issues.ErrIncomplete
 		}
 		return project{}, err
 	}
-	if rows == nil || len(rows) > 1 {
+	if rows == nil || len(rows) > 1 || !singleProjectPage(headers, len(rows)) {
 		return project{}, issues.ErrIncomplete
 	}
 	if len(rows) == 0 {

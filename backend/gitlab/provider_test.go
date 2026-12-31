@@ -165,6 +165,47 @@ func TestPartialPage(t *testing.T) {
 }
 
 func TestProjectChecks(t *testing.T) {
+	// GitLab can supply both first and last links for the same single page.
+	page := http.Header{
+		"X-Page": {"1"}, "X-Per-Page": {"1"}, "X-Next-Page": {""}, "X-Prev-Page": {""},
+		"X-Total": {"1"}, "X-Total-Pages": {"1"},
+		"Link": {`<https://gitlab.com/api/v4/projects?page=1>; rel="first", <https://gitlab.com/api/v4/projects?page=1>; rel="last"`},
+	}
+	p := fixture(t, 60, "", reply{body: metadata, header: page}, reply{body: hit})
+	if item, err := p.Lookup(t.Context(), reference()); err != nil || item.State != issues.Open {
+		t.Fatal(item, err)
+	}
+
+	page.Set("X-Total", "0")
+	page.Set("X-Total-Pages", "0")
+	page.Set("Link", `<https://gitlab.com/api/v4/projects?page=0>; rel="last"`)
+	p = fixture(t, 60, "", reply{body: "[]", header: page})
+	if item, err := p.Lookup(t.Context(), reference()); err != nil || item.State != issues.ProjectUnavailable {
+		t.Fatal(item, err)
+	}
+
+	for _, header := range []http.Header{
+		{"X-Page": {"2"}},
+		{"X-Page": {"1", "2"}},
+		{"X-Prev-Page": {"1"}},
+		{"X-Next-Page": {"2"}},
+		{"X-Total": {"1"}},
+		{"X-Total-Pages": {"2"}},
+		{"Link": {`<https://gitlab.com/api/v4/projects?page=2>; rel="next"`}, "X-Next-Page": {""}},
+		{"Link": {`<https://gitlab.com/api/v4/projects?page=1>; rel=prev`}},
+		{"Link": {`<https://gitlab.com/api/v4/projects?page=2>; rel="last"`}},
+		{"Link": {`<%zz>; rel="first"`}},
+		{"Link": {`<https://gitlab.com/api/v4/projects?page=%zz>; rel="last"`}},
+	} {
+		r := reply{body: "[]", header: header}
+		p := fixture(t, 60, "", r, r)
+		if _, err := p.Lookup(t.Context(), reference()); err != issues.ErrIncomplete {
+			t.Errorf("lookup with %v: got %v", header, err)
+		}
+		if _, err := p.Discover(t.Context(), issues.Discovery{Limit: 100}); err != issues.ErrIncomplete {
+			t.Errorf("discovery with %v: got %v", header, err)
+		}
+	}
 	for _, body := range []string{"[]", `[{"id":12,"visibility":"internal"}]`, `[{"id":12,"visibility":"private"}]`,
 		`[{"id":12,"archived":true}]`, `[{"id":12,"forked_from_project":{"id":1}}]`} {
 		p := fixture(t, 60, "unused", reply{body: body}, reply{body: body})
@@ -284,6 +325,25 @@ func TestPacingAndTimeout(t *testing.T) {
 }
 
 func TestConflictingCoordinates(t *testing.T) {
+	other := strings.NewReplacer("9007199254740993", "123", `"iid":2`, `"iid":3`, "work_items/2", "issues/3").Replace(hit)
+	for _, malformed := range []string{
+		strings.Replace(hit, "opened", "closed", 1), // Missing closed_at.
+		`{"created_at":"invalid","id":9007199254740993,"project_id":12,"iid":2}`,
+		`{"id":9007199254740993,"project_id":12,"state":"closed"}`,
+		`{"id":9007199254740993,"project_id":12,"iid":"invalid"}`,
+	} {
+		for _, pair := range [][2]string{{hit, malformed}, {malformed, hit}} {
+			p := fixture(t, 60, "", reply{body: metadata},
+				reply{body: "[" + pair[0] + "," + other + "]", header: http.Header{"X-Next-Page": {"2"}}},
+				reply{body: "[" + pair[1] + "]"}, reply{body: "{}"})
+			var partial error
+			batch, err := p.Discover(t.Context(), issues.Discovery{Limit: 100, Partial: func(err error) { partial = err }})
+			if err != nil || partial != issues.ErrIncomplete || len(batch) != 1 || batch[0].ExternalID != "123" {
+				t.Errorf("conflicting duplicate: got %d hits, partial %v, error %v", len(batch), partial, err)
+			}
+		}
+	}
+
 	for _, conflict := range []string{
 		strings.Replace(hit, "false", "true", 1),
 		strings.Replace(hit, "false", `false,"moved_to_id":10`, 1),

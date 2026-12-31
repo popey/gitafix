@@ -78,12 +78,23 @@ func (p provider) Discover(ctx context.Context, q issues.Discovery) ([]issues.Is
 		for _, raw := range rows {
 			var hit issue
 			if json.Unmarshal(raw, &hit) != nil {
+				// Decoding can stop at a malformed timestamp before any IDs.
+				// Recover only the stable ID, never partially decoded content.
 				partial = issues.ErrIncomplete
+				var identity struct{ ID int64 }
+				if json.Unmarshal(raw, &identity) == nil && identity.ID > 0 {
+					conflicts[decimal(identity.ID)] = true
+				}
 				continue
 			}
 			item, match, err := p.convert(m, hit)
 			if err != nil && err != errMissing {
 				partial = err
+			}
+			if hit.ProjectID != m.ID || hit.ID <= 0 || hit.IID <= 0 {
+				if hit.ID > 0 {
+					conflicts[decimal(hit.ID)] = true
+				}
 				continue
 			}
 			// An issue can change while the scan is running. Withhold
