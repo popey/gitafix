@@ -21,6 +21,7 @@
   let platformEdited = false;
   let preferred = '';
   let preferenceEdited = false;
+  let pendingReset = '';
   let filtersEdited = false;
   $: activePlatforms = platforms.filter(p => selected === null || selected.includes(p.id));
   $: unavailable = selected !== null && activePlatforms.length < selected.length;
@@ -85,17 +86,20 @@
         getStats(),
         getConfig()
       ]);
-      preferences = { ...prefsResult, ...$failedFilters };
-      platformEdited = $failedFilters?.platforms !== undefined;
+      const failed = $failedFilters?.preferences;
+      preferences = { ...prefsResult, ...failed };
+      platformEdited = failed?.platforms !== undefined;
+      filtersEdited = failed?.languages !== undefined;
+      pendingReset = $failedFilters?.pendingReset || '';
       platforms = configResult.platforms || [];
       selected = preferences.platforms ?? null;
-      preferred = preferences.preferred_platform || '';
-      preferenceEdited = $failedFilters?.preferred_platform !== undefined;
-      filtersEdited = $failedFilters?.languages !== undefined;
-      // A failed edit may outlive a server configuration change.
-      if (!platforms.some(p => p.id === preferred && (!selected || selected.includes(p.id)))) {
-        preferred = '';
-      }
+      // Another tab or a source change may have made a failed choice invalid.
+      // Discard only that edit. Never retry an empty legacy form.
+      const eligible = id => !id || (platforms.some(p => p.id === id) && (!selected || selected.includes(id)));
+      preferenceEdited = failed?.preferred_platform !== undefined && eligible(failed.preferred_platform);
+      preferred = preferenceEdited ? failed.preferred_platform : prefsResult.preferred_platform || '';
+      if (!eligible(preferred) || preferred === pendingReset) preferred = '';
+      if (failed && !platformEdited && !filtersEdited && !preferenceEdited) $failedFilters = null;
       stats = statsResult;
       validLanguages = languageOptions(configResult.languages || []);
       languages = selectedLanguageIds(preferences.languages || [], validLanguages);
@@ -170,14 +174,18 @@
       selected = ids.includes(id) ? ids.filter(value => value !== id) : [...ids, id];
     }
     if (preferred && selected && !selected.includes(preferred)) {
+      // Let the server validate its current preference. Remember the old ID
+      // in case the reader reselects it before a save succeeds.
+      pendingReset = preferred;
       preferred = '';
-      preferenceEdited = true;
+      preferenceEdited = false;
     }
     platformEdited = true;
     submitPreferences();
   }
 
   function changePreference(event) {
+    pendingReset = '';
     preferred = event.target.value;
     preferenceEdited = true;
     submitPreferences();
@@ -191,7 +199,9 @@
   async function submitPreferences() {
     refreshing = true;
     const request = ++revision;
+    const reselected = pendingReset && (!selected || selected.includes(pendingReset));
     const saved = await saveFilters({
+      ...(reselected && { clear_preferred_if: pendingReset }),
       ...(preferenceEdited && { preferred_platform: preferred }),
       ...(platformEdited && { platforms: selected }),
       // Only include the full form when it has unsaved edits. A different
@@ -206,8 +216,10 @@
         min_repo_stars: minRepoStars,
         tag_weights: preferences?.tag_weights || {}
       })
-    });
+    }, pendingReset);
     if (!saved || request !== revision) return;
+    preferred = saved.preferred_platform ?? preferred;
+    pendingReset = '';
     filtersEdited = platformEdited = preferenceEdited = false;
     try {
       const result = await getStats();

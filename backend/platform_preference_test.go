@@ -46,6 +46,18 @@ func TestPreferredPlatform(t *testing.T) {
 	call(t, h, reader, "POST", "preferences", `{"preferred_platform":"gitlab"}`, 200)
 	check(reader, "gitlab")
 	check(other, "")
+	for _, body := range []string{
+		`{"clear_preferred_if":"gitlab"}`,
+		`{"platforms":null,"clear_preferred_if":null}`,
+		`{"platforms":null,"clear_preferred_if":"gitlab","preferred_platform":"github"}`,
+	} {
+		call(t, h, reader, "POST", "preferences", body, 400)
+	}
+	call(t, h, reader, "POST", "preferences", `{"platforms":null,"clear_preferred_if":"github"}`, 200)
+	check(reader, "gitlab")
+	call(t, h, reader, "POST", "preferences", `{"platforms":["gitlab","github"],"clear_preferred_if":"gitlab"}`, 200)
+	check(reader, "")
+	call(t, h, reader, "POST", "preferences", `{"preferred_platform":"gitlab"}`, 200)
 	for _, v := range []string{`null`, `2`, `"unknown"`, `"tracker"`, `["github"]`} {
 		call(t, h, reader, "POST", "preferences", `{"preferred_platform":`+v+`,"min_repo_stars":100}`, 400)
 	}

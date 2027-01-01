@@ -305,7 +305,11 @@ clears the preference, even if the platform is later restored.
 
 Send `preferred_platform` with a selected, enabled ID or the empty string
 for neutral. A preference-only request leaves other settings untouched.
-Existing clients can omit the field.
+Omitting the field preserves the stored preference while it remains selected.
+If a deselection fails and the reader reselects the platform, send
+`clear_preferred_if` with its ID alongside `platforms` instead of sending
+`preferred_platform`. This clears only that ID and preserves a newer choice
+made in another tab. A successful POST returns the resulting `preferred_platform`.
 
 ### Favorites & Blocks
 

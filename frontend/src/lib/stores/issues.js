@@ -30,18 +30,20 @@ let swipeGeneration = 0;
 let pendingSave;
 export const failedFilters = writable(null);
 
-export function saveFilters(preferences) {
+export function saveFilters(preferences, pendingReset = '') {
   resetIssues();
   failedFilters.set(null);
   const send = () => updatePreferences(preferences);
   const request = pendingSave = (pendingSave ? pendingSave.then(send) : send())
-    .then(() => true, () => false)
-    .then(ok => {
+    .catch(() => null)
+    .then(result => {
       if (pendingSave === request) {
         pendingSave = undefined;
-        failedFilters.set(ok ? null : preferences);
+        // Keep the original deselection across remounts, separate from
+        // the request body. A fresh GET may reflect another tab's edits.
+        failedFilters.set(result ? null : { preferences, pendingReset });
       }
-      return ok;
+      return result;
     });
   return request;
 }

@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 
 const github = { platform: 'github' };
 const gitlab = { platform: 'gitlab', seeds: [{ id: '42' }] };
+const codeberg = { platform: 'codeberg', seeds: [{ id: 'demo/tools' }] };
 const origin = 'http://127.0.0.1:18088';
 
 async function settings(page) {
@@ -20,7 +21,7 @@ async function change(page, action) {
   return response.request().postDataJSON();
 }
 
-async function checkConcurrentSettings(browser, width) {
+async function checkConcurrentSettings(browser, width, restartApi) {
   const context = await browser.newContext({ locale: 'en-GB', serviceWorkers: 'block',
     viewport: { width, height: 844 } });
   context.setDefaultTimeout(8000);
@@ -62,6 +63,56 @@ async function checkConcurrentSettings(browser, width) {
     await second.reload();
     await settings(second);
     assert.equal(await stars(second).inputValue(), '1');
+
+    await restartApi();
+    // Both tabs start with three explicit choices and GitLab preferred.
+    const preference = tab => tab.getByRole('combobox', { name: 'Preferred platform' });
+    for (const name of ['GitHub', 'GitLab', 'Codeberg']) {
+      await change(first, () => first.getByRole('button', { name, exact: true }).click());
+    }
+    await change(first, () => preference(first).selectOption('gitlab'));
+    for (const tab of [first, second]) {
+      await tab.reload();
+      await settings(tab);
+      assert.equal(await preference(tab).inputValue(), 'gitlab');
+    }
+    await change(second, () => preference(second).selectOption('github'));
+    const [selection] = await Promise.all([
+      change(first, () => lab.click()), first.waitForResponse('**/api/stats')
+    ]);
+    assert.equal(await preference(first).inputValue(), 'github');
+    await first.reload();
+    await settings(first);
+    assert.equal(await preference(first).inputValue(), 'github');
+    assert.deepEqual(selection, { platforms: ['github', 'codeberg'] });
+
+    // The second tab can still try to prefer GitLab. Once Settings reopens,
+    // the now-invalid edit must not leave an empty form to retry.
+    async function reopenAfterFailure(tab) {
+      await tab.getByRole('alert').waitFor();
+      await tab.locator('.logo').click();
+      await tab.getByRole('alert').getByRole('button', { name: 'Settings' }).click();
+      await tab.getByText('App Language', { exact: true }).waitFor();
+    }
+    await preference(second).selectOption('gitlab');
+    await reopenAfterFailure(second);
+    assert.equal(await preference(second).inputValue(), 'github');
+    assert.equal(await second.getByRole('button', { name: 'Retry' }).count(), 0);
+    assert.equal(await stars(second).inputValue(), '1');
+
+    // A failed deselection must only reset the original preference, even
+    // when a newer one is outside the failed subset on reopening Settings.
+    await change(first, () => all.click());
+    await first.route('**/api/preferences', route => route.fulfill({ status: 503 }), { times: 1 });
+    await lab.click();
+    await first.getByRole('alert').waitFor();
+    await change(second, () => preference(second).selectOption('codeberg'));
+    await reopenAfterFailure(first);
+    const restored = await change(first, () => all.click());
+    assert.deepEqual(restored, { platforms: null, clear_preferred_if: 'github' });
+    await first.reload();
+    await settings(first);
+    assert.equal(await preference(first).inputValue(), 'codeberg');
     console.log(`Concurrent settings and platform-only updates passed at ${width}px`);
   } finally {
     await context.close();
@@ -70,8 +121,9 @@ async function checkConcurrentSettings(browser, width) {
 
 export async function checkPlatforms(browser, db, startApi) {
   for (const width of [390, 1280]) {
-    await startApi(db, [github, gitlab]);
-    await checkConcurrentSettings(browser, width);
+    const restart = () => startApi(db, [github, gitlab, codeberg]);
+    await restart();
+    await checkConcurrentSettings(browser, width, restart);
     await startApi(db, [github, gitlab]);
     const page = await browser.newPage({ locale: 'en-GB', serviceWorkers: 'block', viewport: { width, height: 844 } });
     page.setDefaultTimeout(8000);
@@ -165,7 +217,7 @@ export async function checkPlatforms(browser, db, startApi) {
 }
 
 export async function checkPreference(browser, db, startApi) {
-  const sources = [github, gitlab, { platform: 'codeberg', seeds: [{ id: 'demo/tools' }] }];
+  const sources = [github, gitlab, codeberg];
   await startApi(db, sources);
   execFileSync('sqlite3', [db, `
     WITH RECURSIVE nums(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM nums WHERE n<300)

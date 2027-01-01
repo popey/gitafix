@@ -118,6 +118,7 @@ func (feed Feed) UpdatePreferences(w http.ResponseWriter, r *http.Request) {
 	}
 	var req struct {
 		PreferredPlatform json.RawMessage `json:"preferred_platform"`
+		ClearPreferredIf  json.RawMessage `json:"clear_preferred_if"`
 		Platforms         json.RawMessage `json:"platforms"`
 		*Filters
 	}
@@ -159,6 +160,15 @@ func (feed Feed) UpdatePreferences(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "Invalid preferred platform", http.StatusBadRequest)
 			return
 		}
+	}
+
+	// A failed deselection followed by reselecting the same platform must
+	// not clear a different preference saved by another tab.
+	var clearIf string
+	if req.ClearPreferredIf != nil && (req.Platforms == nil || req.PreferredPlatform != nil ||
+		json.Unmarshal(req.ClearPreferredIf, &clearIf) != nil || clearIf == "") {
+		http.Error(w, "Invalid conditional preference reset", http.StatusBadRequest)
+		return
 	}
 
 	// A platforms-only request must not replace eligibility settings or
@@ -293,11 +303,14 @@ func (feed Feed) UpdatePreferences(w http.ResponseWriter, r *http.Request) {
 		ON CONFLICT(user_id) DO UPDATE SET
 			`+filterUpdates+`
 			platforms = CASE WHEN ? THEN excluded.platforms ELSE user_preferences.platforms END,
-			preferred_platform = CASE WHEN ? THEN excluded.preferred_platform ELSE user_preferences.preferred_platform END,
+			preferred_platform = CASE
+				WHEN ? THEN excluded.preferred_platform
+				WHEN user_preferences.preferred_platform = ? THEN ''
+				ELSE user_preferences.preferred_platform END,
 			updated_at = excluded.updated_at
 		RETURNING platforms, preferred_platform
 	`, userID, githubUsername, languagesJSON, humanLanguagesJSON, frameworksJSON, orgsJSON, req.IssueAgePreference, req.MinRepoStars, tagWeightsJSON, time.Now(),
-		selection, preferred, req.Platforms != nil, req.PreferredPlatform != nil).Scan(&stored, &bias)
+		selection, preferred, req.Platforms != nil, req.PreferredPlatform != nil, clearIf).Scan(&stored, &bias)
 	if err == nil && stored.Valid && bias != "" {
 		var ids []string
 		err = json.Unmarshal([]byte(stored.String), &ids)
@@ -307,6 +320,7 @@ func (feed Feed) UpdatePreferences(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			_, err = tx.ExecContext(r.Context(), "UPDATE user_preferences SET preferred_platform='' WHERE user_id=?", userID)
+			bias = ""
 		}
 	}
 	if err == nil {
@@ -334,5 +348,5 @@ func (feed Feed) UpdatePreferences(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]bool{"success": true})
+	json.NewEncoder(w).Encode(map[string]any{"success": true, "preferred_platform": bias})
 }
