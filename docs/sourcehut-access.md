@@ -14,7 +14,9 @@ Use only a public tracker approved for this check. Follow the
 and [todo.sr.ht schema](https://docs.sourcehut.org/todo.sr.ht/).
 Use a separate read-only grant. Never put secrets in a URL, shell history,
 test, screenshot or issue comment. The following are query documents for
-an authorised GraphQL client. Do not run them in CI.
+an authorised GraphQL client. Do not run them in CI. At every step,
+including Identify, stop on HTTP failure, GraphQL errors, incomplete
+data, non-public visibility or any mismatch with the approved tracker.
 
 1. Have the operator verify the full mapping between the approved owner,
    tracker name and opaque tracker resource ID (RID). A supplied RID alone
@@ -34,8 +36,7 @@ an authorised GraphQL client. Do not run them in CI.
 2. With TRACKERS read access alone, check
    `query Check($rid: ID!) { tracker(rid: $rid) { rid name visibility } }`.
    Require the RID and tracker name from the verified mapping and
-   `PUBLIC`. Stop on a mismatch, missing fields, any
-   GraphQL errors, `UNLISTED` or `PRIVATE`. Do not fetch ticket data
+   `PUBLIC`. Reject `UNLISTED` and `PRIVATE`. Do not fetch ticket data
    until this check succeeds.
 3. For a known public ticket, verify the minimum combined read scopes
    TRACKERS and TICKETS. The schema declares these scopes. Their
