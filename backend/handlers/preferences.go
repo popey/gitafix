@@ -6,12 +6,27 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"slices"
 	"time"
 
 	"gitafix/database"
 	"gitafix/github"
 	"gitafix/models"
+	"gitafix/sources"
 )
+
+// ResetDisabledPreferences runs before serving, even for readers who never
+// visit while the source is off. A later re-enable must not restore the bias.
+func ResetDisabledPreferences(platforms []sources.Platform) error {
+	ids := make([]string, 0, len(platforms))
+	for _, p := range platforms {
+		ids = append(ids, p.ID)
+	}
+	enabled, _ := json.Marshal(ids)
+	_, err := database.DB.Exec(`UPDATE user_preferences SET preferred_platform=''
+    WHERE preferred_platform<>'' AND preferred_platform NOT IN (SELECT value FROM json_each(?))`, string(enabled))
+	return err
+}
 
 func GetPreferences(w http.ResponseWriter, r *http.Request) {
 	userID := accountID(r)
@@ -23,7 +38,7 @@ func GetPreferences(w http.ResponseWriter, r *http.Request) {
 		SELECT COALESCE(languages, '[]'), COALESCE(human_languages, '["en"]'),
 			COALESCE(frameworks, '[]'), COALESCE(organizations, '[]'),
 			COALESCE(issue_age_preference, 0), COALESCE(min_repo_stars, 0),
-			COALESCE(tag_weights, '{}'), platforms
+			COALESCE(tag_weights, '{}'), platforms, preferred_platform
 		FROM user_preferences WHERE user_id = ?
 	`, userID).Scan(
 		&languagesJSON,
@@ -32,7 +47,7 @@ func GetPreferences(w http.ResponseWriter, r *http.Request) {
 		&orgsJSON,
 		&prefs.IssueAgePreference,
 		&prefs.MinRepoStars,
-		&tagWeightsJSON, &selection,
+		&tagWeightsJSON, &selection, &prefs.PreferredPlatform,
 	)
 
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -102,7 +117,9 @@ func (feed Feed) UpdatePreferences(w http.ResponseWriter, r *http.Request) {
 		TagWeights         map[string]float64 `json:"tag_weights"`
 	}
 	var req struct {
-		Platforms json.RawMessage `json:"platforms"`
+		PreferredPlatform json.RawMessage `json:"preferred_platform"`
+		ClearPreferredIf  json.RawMessage `json:"clear_preferred_if"`
+		Platforms         json.RawMessage `json:"platforms"`
 		*Filters
 	}
 
@@ -136,9 +153,27 @@ func (feed Feed) UpdatePreferences(w http.ResponseWriter, r *http.Request) {
 		selection = string(data)
 	}
 
+	var preferred string
+	if req.PreferredPlatform != nil {
+		if string(req.PreferredPlatform) == "null" || json.Unmarshal(req.PreferredPlatform, &preferred) != nil ||
+			(preferred != "" && !slices.ContainsFunc(feed.Platforms, func(p sources.Platform) bool { return p.ID == preferred })) {
+			http.Error(w, "Invalid preferred platform", http.StatusBadRequest)
+			return
+		}
+	}
+
+	// A failed deselection followed by reselecting the same platform must
+	// not clear a different preference saved by another tab.
+	var clearIf string
+	if req.ClearPreferredIf != nil && (req.Platforms == nil || req.PreferredPlatform != nil ||
+		json.Unmarshal(req.ClearPreferredIf, &clearIf) != nil || clearIf == "") {
+		http.Error(w, "Invalid conditional preference reset", http.StatusBadRequest)
+		return
+	}
+
 	// A platforms-only request must not replace eligibility settings or
 	// GitHub enrichment. Older clients keep their full-form semantics.
-	platformsOnly := req.Filters == nil && req.Platforms != nil
+	platformsOnly := req.Filters == nil && (req.Platforms != nil || req.PreferredPlatform != nil)
 	if req.Filters == nil {
 		req.Filters = &Filters{}
 	}
@@ -239,6 +274,14 @@ func (feed Feed) UpdatePreferences(w http.ResponseWriter, r *http.Request) {
 		githubUsername = req.GitHubUsername
 	}
 
+	// Validate against the resulting selection in the same write transaction.
+	// Either field may be omitted, including by older clients.
+	tx, err := database.DB.BeginTx(r.Context(), nil)
+	if err != nil {
+		http.Error(w, "Failed to update preferences", 500)
+		return
+	}
+	defer tx.Rollback()
 	filterUpdates := `
 			github_username = excluded.github_username,
 			languages = excluded.languages,
@@ -252,14 +295,37 @@ func (feed Feed) UpdatePreferences(w http.ResponseWriter, r *http.Request) {
 	if platformsOnly {
 		filterUpdates = ""
 	}
-	_, err := database.DB.Exec(`
-		INSERT INTO user_preferences (user_id, github_username, languages, human_languages, frameworks, organizations, issue_age_preference, min_repo_stars, tag_weights, updated_at, platforms)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	var stored sql.NullString
+	var bias string
+	err = tx.QueryRowContext(r.Context(), `
+		INSERT INTO user_preferences (user_id, github_username, languages, human_languages, frameworks, organizations, issue_age_preference, min_repo_stars, tag_weights, updated_at, platforms, preferred_platform)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(user_id) DO UPDATE SET
 			`+filterUpdates+`
 			platforms = CASE WHEN ? THEN excluded.platforms ELSE user_preferences.platforms END,
+			preferred_platform = CASE
+				WHEN ? THEN excluded.preferred_platform
+				WHEN user_preferences.preferred_platform = ? THEN ''
+				ELSE user_preferences.preferred_platform END,
 			updated_at = excluded.updated_at
-	`, userID, githubUsername, languagesJSON, humanLanguagesJSON, frameworksJSON, orgsJSON, req.IssueAgePreference, req.MinRepoStars, tagWeightsJSON, time.Now(), selection, req.Platforms != nil)
+		RETURNING platforms, preferred_platform
+	`, userID, githubUsername, languagesJSON, humanLanguagesJSON, frameworksJSON, orgsJSON, req.IssueAgePreference, req.MinRepoStars, tagWeightsJSON, time.Now(),
+		selection, preferred, req.Platforms != nil, req.PreferredPlatform != nil, clearIf).Scan(&stored, &bias)
+	if err == nil && stored.Valid && bias != "" {
+		var ids []string
+		err = json.Unmarshal([]byte(stored.String), &ids)
+		if err == nil && !slices.Contains(ids, bias) {
+			if req.PreferredPlatform != nil {
+				http.Error(w, "Preferred platform must be selected", http.StatusBadRequest)
+				return
+			}
+			_, err = tx.ExecContext(r.Context(), "UPDATE user_preferences SET preferred_platform='' WHERE user_id=?", userID)
+			bias = ""
+		}
+	}
+	if err == nil {
+		err = tx.Commit()
+	}
 
 	if err != nil {
 		http.Error(w, "Failed to update preferences", http.StatusInternalServerError)
@@ -282,5 +348,5 @@ func (feed Feed) UpdatePreferences(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]bool{"success": true})
+	json.NewEncoder(w).Encode(map[string]any{"success": true, "preferred_platform": bias})
 }

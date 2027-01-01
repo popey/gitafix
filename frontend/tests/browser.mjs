@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import { preview } from 'vite';
 import { checkMixedPlatforms } from './mixed-platform.mjs';
-import { checkPlatforms } from './platforms.mjs';
+import { checkPlatforms, checkPreference } from './platforms.mjs';
 
 const dir = mkdtempSync(join(tmpdir(), 'gitafix-test-'));
 const binary = join(dir, 'gitafix');
@@ -336,6 +336,7 @@ try {
   }
   await checkMixedPlatforms(browser, join(dir, 'mixed.db'), startApi);
   await checkPlatforms(browser, join(dir, 'mixed.db'), startApi);
+  await checkPreference(browser, join(dir, 'preference.db'), startApi);
 } finally {
   await browser?.close();
   await server?.close();

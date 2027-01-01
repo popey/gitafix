@@ -19,6 +19,9 @@
   let platforms = [];
   let selected = null;
   let platformEdited = false;
+  let preferred = '';
+  let preferenceEdited = false;
+  let pendingReset = '';
   let filtersEdited = false;
   $: activePlatforms = platforms.filter(p => selected === null || selected.includes(p.id));
   $: unavailable = selected !== null && activePlatforms.length < selected.length;
@@ -83,11 +86,20 @@
         getStats(),
         getConfig()
       ]);
-      preferences = { ...prefsResult, ...$failedFilters };
-      platformEdited = $failedFilters?.platforms !== undefined;
-      filtersEdited = $failedFilters?.languages !== undefined;
+      const failed = $failedFilters?.preferences;
+      preferences = { ...prefsResult, ...failed };
+      platformEdited = failed?.platforms !== undefined;
+      filtersEdited = failed?.languages !== undefined;
+      pendingReset = $failedFilters?.pendingReset || '';
       platforms = configResult.platforms || [];
       selected = preferences.platforms ?? null;
+      // Another tab or a source change may have made a failed choice invalid.
+      // Discard only that edit. Never retry an empty legacy form.
+      const eligible = id => !id || (platforms.some(p => p.id === id) && (!selected || selected.includes(id)));
+      preferenceEdited = failed?.preferred_platform !== undefined && eligible(failed.preferred_platform);
+      preferred = preferenceEdited ? failed.preferred_platform : prefsResult.preferred_platform || '';
+      if (!eligible(preferred) || preferred === pendingReset) preferred = '';
+      if (failed && !platformEdited && !filtersEdited && !preferenceEdited) $failedFilters = null;
       stats = statsResult;
       validLanguages = languageOptions(configResult.languages || []);
       languages = selectedLanguageIds(preferences.languages || [], validLanguages);
@@ -161,7 +173,21 @@
       const ids = selected === null ? [] : activePlatforms.map(p => p.id);
       selected = ids.includes(id) ? ids.filter(value => value !== id) : [...ids, id];
     }
+    if (preferred && selected && !selected.includes(preferred)) {
+      // Let the server validate its current preference. Remember the old ID
+      // in case the reader reselects it before a save succeeds.
+      pendingReset = preferred;
+      preferred = '';
+      preferenceEdited = false;
+    }
     platformEdited = true;
+    submitPreferences();
+  }
+
+  function changePreference(event) {
+    pendingReset = '';
+    preferred = event.target.value;
+    preferenceEdited = true;
     submitPreferences();
   }
 
@@ -173,7 +199,10 @@
   async function submitPreferences() {
     refreshing = true;
     const request = ++revision;
+    const reselected = pendingReset && (!selected || selected.includes(pendingReset));
     const saved = await saveFilters({
+      ...(reselected && { clear_preferred_if: pendingReset }),
+      ...(preferenceEdited && { preferred_platform: preferred }),
       ...(platformEdited && { platforms: selected }),
       // Only include the full form when it has unsaved edits. A different
       // tab may have changed these filters since this one loaded.
@@ -187,9 +216,11 @@
         min_repo_stars: minRepoStars,
         tag_weights: preferences?.tag_weights || {}
       })
-    });
+    }, pendingReset);
     if (!saved || request !== revision) return;
-    filtersEdited = platformEdited = false;
+    preferred = saved.preferred_platform ?? preferred;
+    pendingReset = '';
+    filtersEdited = platformEdited = preferenceEdited = false;
     try {
       const result = await getStats();
       if (request === revision) stats = result;
@@ -362,6 +393,19 @@
             {/each}
           {/if}
         </div>
+        {#if activePlatforms.length >= 2}
+          <div class="filter-item preference">
+            <label for="preferred-platform">{$t('profile.preferredPlatform')}</label>
+            <select id="preferred-platform" value={preferred} aria-describedby="preference-hint"
+              on:change={changePreference}>
+              <option value="">{$t('profile.noPreference')}</option>
+              {#each activePlatforms as platform}
+                <option value={platform.id}>{platform.label}</option>
+              {/each}
+            </select>
+            <p class="hint" id="preference-hint">{$t('profile.preferenceHint')}</p>
+          </div>
+        {/if}
       </section>
     {/if}
 
@@ -905,6 +949,14 @@
     display: grid;
     grid-template-columns: repeat(2, 1fr);
     gap: 16px;
+  }
+
+  .preference {
+    margin-top: 16px;
+  }
+
+  .preference select {
+    max-width: 100%;
   }
 
   .filter-item {

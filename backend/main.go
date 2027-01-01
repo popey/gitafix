@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"net/netip"
 	"os"
@@ -84,13 +85,6 @@ func main() {
 		return
 	}
 
-	if !*serveOnly {
-		go jobs.Run(context.Background(), 10*time.Minute, 6*time.Hour)
-		// Start hourly stats report generator
-		dataDir := filepath.Dir(dbPath)
-		reports.StartReportScheduler(dataDir)
-	}
-
 	var deadline time.Time
 	if raw := os.Getenv("LEGACY_MIGRATION_UNTIL"); raw != "" {
 		var err error
@@ -112,11 +106,37 @@ func main() {
 	if port == "" {
 		port = "5010"
 	}
-	server := &http.Server{Addr: ":" + port, Handler: newRouter(deadline, proxy, jobs, sources.Platforms(clients)),
+	platforms := sources.Platforms(clients)
+	listener, err := listenAPI(":"+port, platforms)
+	if err != nil {
+		log.Fatal(err)
+	}
+	if !*serveOnly {
+		go jobs.Run(context.Background(), 10*time.Minute, 6*time.Hour)
+		// Start hourly stats report generator
+		dataDir := filepath.Dir(dbPath)
+		reports.StartReportScheduler(dataDir)
+	}
+
+	server := &http.Server{Handler: newRouter(deadline, proxy, jobs, platforms),
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second,
 		WriteTimeout: 60 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32 << 10}
 	log.Printf("Starting gitafix server on port %s", port)
-	log.Fatal(server.ListenAndServe())
+	log.Fatal(server.Serve(listener))
+}
+
+// A process that cannot take over the port must not clear preferences
+// belonging to readers of the running service.
+func listenAPI(addr string, platforms []sources.Platform) (net.Listener, error) {
+	listener, err := net.Listen("tcp", addr)
+	if err != nil {
+		return nil, err
+	}
+	if err := handlers.ResetDisabledPreferences(platforms); err != nil {
+		listener.Close()
+		return nil, fmt.Errorf("reset disabled platform preferences: %w", err)
+	}
+	return listener, nil
 }
 
 func issueWorkers(clients map[string]*sources.Client, serveOnly bool) *workers.Workers {

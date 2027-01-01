@@ -1,7 +1,9 @@
 import { strict as assert } from 'node:assert';
+import { execFileSync } from 'node:child_process';
 
 const github = { platform: 'github' };
 const gitlab = { platform: 'gitlab', seeds: [{ id: '42' }] };
+const codeberg = { platform: 'codeberg', seeds: [{ id: 'demo/tools' }] };
 const origin = 'http://127.0.0.1:18088';
 
 async function settings(page) {
@@ -19,7 +21,7 @@ async function change(page, action) {
   return response.request().postDataJSON();
 }
 
-async function checkConcurrentSettings(browser, width) {
+async function checkConcurrentSettings(browser, width, restartApi) {
   const context = await browser.newContext({ locale: 'en-GB', serviceWorkers: 'block',
     viewport: { width, height: 844 } });
   context.setDefaultTimeout(8000);
@@ -61,6 +63,56 @@ async function checkConcurrentSettings(browser, width) {
     await second.reload();
     await settings(second);
     assert.equal(await stars(second).inputValue(), '1');
+
+    await restartApi();
+    // Both tabs start with three explicit choices and GitLab preferred.
+    const preference = tab => tab.getByRole('combobox', { name: 'Preferred platform' });
+    for (const name of ['GitHub', 'GitLab', 'Codeberg']) {
+      await change(first, () => first.getByRole('button', { name, exact: true }).click());
+    }
+    await change(first, () => preference(first).selectOption('gitlab'));
+    for (const tab of [first, second]) {
+      await tab.reload();
+      await settings(tab);
+      assert.equal(await preference(tab).inputValue(), 'gitlab');
+    }
+    await change(second, () => preference(second).selectOption('github'));
+    const [selection] = await Promise.all([
+      change(first, () => lab.click()), first.waitForResponse('**/api/stats')
+    ]);
+    assert.equal(await preference(first).inputValue(), 'github');
+    await first.reload();
+    await settings(first);
+    assert.equal(await preference(first).inputValue(), 'github');
+    assert.deepEqual(selection, { platforms: ['github', 'codeberg'] });
+
+    // The second tab can still try to prefer GitLab. Once Settings reopens,
+    // the now-invalid edit must not leave an empty form to retry.
+    async function reopenAfterFailure(tab) {
+      await tab.getByRole('alert').waitFor();
+      await tab.locator('.logo').click();
+      await tab.getByRole('alert').getByRole('button', { name: 'Settings' }).click();
+      await tab.getByText('App Language', { exact: true }).waitFor();
+    }
+    await preference(second).selectOption('gitlab');
+    await reopenAfterFailure(second);
+    assert.equal(await preference(second).inputValue(), 'github');
+    assert.equal(await second.getByRole('button', { name: 'Retry' }).count(), 0);
+    assert.equal(await stars(second).inputValue(), '1');
+
+    // A failed deselection must only reset the original preference, even
+    // when a newer one is outside the failed subset on reopening Settings.
+    await change(first, () => all.click());
+    await first.route('**/api/preferences', route => route.fulfill({ status: 503 }), { times: 1 });
+    await lab.click();
+    await first.getByRole('alert').waitFor();
+    await change(second, () => preference(second).selectOption('codeberg'));
+    await reopenAfterFailure(first);
+    const restored = await change(first, () => all.click());
+    assert.deepEqual(restored, { platforms: null, clear_preferred_if: 'github' });
+    await first.reload();
+    await settings(first);
+    assert.equal(await preference(first).inputValue(), 'codeberg');
     console.log(`Concurrent settings and platform-only updates passed at ${width}px`);
   } finally {
     await context.close();
@@ -69,8 +121,9 @@ async function checkConcurrentSettings(browser, width) {
 
 export async function checkPlatforms(browser, db, startApi) {
   for (const width of [390, 1280]) {
-    await startApi(db, [github, gitlab]);
-    await checkConcurrentSettings(browser, width);
+    const restart = () => startApi(db, [github, gitlab, codeberg]);
+    await restart();
+    await checkConcurrentSettings(browser, width, restart);
     await startApi(db, [github, gitlab]);
     const page = await browser.newPage({ locale: 'en-GB', serviceWorkers: 'block', viewport: { width, height: 844 } });
     page.setDefaultTimeout(8000);
@@ -154,6 +207,123 @@ export async function checkPlatforms(browser, db, startApi) {
       assert.equal(await page.locator('.modal .issue-link').getAttribute('href'),
         'https://github.com/example/api/issues/1');
       console.log(`Platform selection, reload, disabled source and saved link passed at ${width}px`);
+    } catch (error) {
+      console.error(await page.locator('body').innerText());
+      throw error;
+    } finally {
+      await page.close();
+    }
+  }
+}
+
+export async function checkPreference(browser, db, startApi) {
+  const sources = [github, gitlab, codeberg];
+  await startApi(db, sources);
+  execFileSync('sqlite3', [db, `
+    WITH RECURSIVE nums(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM nums WHERE n<300)
+    INSERT INTO issues (github_id,repo,title,description,url,repo_stars,created_at,beginner_score)
+    SELECT n,'demo/repo'||n,'Update examples','Refresh the introductory examples',
+      'https://github.com/demo/repo'||n||'/issues/1',20,CURRENT_TIMESTAMP,3 FROM nums;
+    INSERT INTO issues (platform,host,external_id,project_id,repo,title,description,url,created_at,beginner_score)
+    VALUES ('gitlab','gitlab.com','1','42','demo/tools','Add a tutorial','Add a tutorial for beginners',
+      'https://gitlab.com/demo/tools/-/issues/1',CURRENT_TIMESTAMP,0);`]);
+  for (const width of [390, 1280]) {
+    await startApi(db, sources);
+    const page = await browser.newPage({ locale: 'en-GB', serviceWorkers: 'block', viewport: { width, height: 844 } });
+    page.setDefaultTimeout(8000);
+    await page.route('**/*', route => new URL(route.request().url()).origin === origin
+      ? route.continue() : route.abort());
+    await page.addInitScript(() => localStorage.setItem('gitafix_onboarding_complete', 'true'));
+    const select = page.getByRole('combobox', { name: 'Preferred platform' });
+    const card = page.locator('.card .source-host');
+    const prefer = id => change(page, () => select.selectOption(id));
+    const logo = page.locator('.logo');
+    const lab = page.getByRole('button', { name: 'GitLab', exact: true });
+    try {
+      await page.goto(origin);
+      assert.equal(await card.innerText(), 'github.com');
+      await settings(page);
+      assert.equal(await select.inputValue(), '');
+      assert.deepEqual(await select.locator('option').allTextContents(),
+        ['No preference', 'GitHub', 'GitLab', 'Codeberg']);
+      // Rapid switches and retries must not overwrite unrelated settings.
+      const writes = [];
+      const resume = Promise.withResolvers();
+      await page.route('**/api/preferences', async route => {
+        writes.push(route.request().postDataJSON());
+        if (writes.length === 1) await resume.promise;
+        if (writes.length === 2) return route.fulfill({ status: 503 });
+        return route.continue();
+      }, { times: 3 });
+      await select.selectOption('codeberg');
+      await select.selectOption('github');
+      resume.resolve();
+      await page.getByRole('alert').waitFor();
+      await change(page, () => page.getByRole('button', { name: 'Retry' }).click());
+      assert.deepEqual(writes, ['codeberg', 'github', 'github'].map(preferred_platform => ({ preferred_platform })));
+      await logo.click();
+      assert.equal(await card.innerText(), 'github.com');
+
+      // Hold a GitHub-first response while changing only the ordering.
+      const release = Promise.withResolvers();
+      const delayed = Promise.withResolvers();
+      await page.route('**/api/issues?*', async route => {
+        const response = await route.fetch();
+        delayed.resolve();
+        await release.promise;
+        await route.fulfill({ response });
+      }, { times: 1 });
+      await page.reload();
+      await delayed.promise;
+      await settings(page);
+      assert.equal(await select.inputValue(), 'github');
+      await change(page, () => select.press('ArrowDown'));
+      assert.equal(await select.inputValue(), 'gitlab');
+      assert.ok(await select.evaluate(el => el.getBoundingClientRect().right <= innerWidth));
+      if (process.env.SCREENSHOT_DIR) {
+        await page.screenshot({ path: `${process.env.SCREENSHOT_DIR}/preference-${width}.png` });
+      }
+      await Promise.all([page.waitForResponse('**/api/issues?*'), Promise.resolve().then(release.resolve)]);
+      await logo.click();
+      assert.equal(await card.innerText(), 'gitlab.com');
+      await page.reload();
+      assert.equal(await card.innerText(), 'gitlab.com');
+      await settings(page);
+      assert.equal(await select.inputValue(), 'gitlab');
+      // Deselecting the preferred source resets the bias even if that
+      // write fails and the reader immediately switches back to All.
+      await page.route('**/api/preferences', route => route.fulfill({ status: 503 }), { times: 1 });
+      await page.getByRole('button', { name: 'GitHub', exact: true }).click();
+      await page.getByRole('alert').waitFor();
+      assert.equal(await select.count(), 0);
+      await change(page, () => page.getByRole('button', { name: 'All enabled platforms' }).click());
+      await page.reload();
+      await card.waitFor();
+      await settings(page);
+      assert.equal(await select.inputValue(), '');
+      // Finish the stats refresh before restarting the disposable API.
+      await Promise.all([page.waitForResponse('**/api/stats'), prefer('gitlab')]);
+      await startApi(db);
+      await page.reload();
+      assert.equal(await card.innerText(), 'github.com');
+      await settings(page);
+      assert.equal(await select.count(), 0);
+      await startApi(db, sources);
+      await page.reload();
+      assert.equal(await card.innerText(), 'github.com');
+      await settings(page);
+      assert.equal(await select.inputValue(), '');
+      await prefer('gitlab');
+      await logo.click();
+      assert.equal(await card.innerText(), 'gitlab.com');
+      await Promise.all([page.waitForResponse('**/api/swipe'), page.keyboard.press('ArrowLeft')]);
+      await page.reload();
+      assert.equal(await card.innerText(), 'github.com');
+      await settings(page);
+      await change(page, () => lab.click());
+      await logo.click();
+      await page.locator('.card-stack .empty').waitFor();
+      console.log(`Platform preference, switching, persistence and exhaustion passed at ${width}px`);
     } catch (error) {
       console.error(await page.locator('body').innerText());
       throw error;
