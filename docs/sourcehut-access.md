@@ -16,10 +16,11 @@ Use a separate read-only grant. Never put secrets in a URL, shell history,
 test, screenshot or issue comment. The following are query documents for
 an authorised GraphQL client. Do not run them in CI.
 
-1. Ask the operator for the opaque tracker resource ID (RID). A path or
-   Git repository ID is insufficient. The top-level `trackers` query lists
-   the caller's own trackers. If the RID is unknown, use the specific
-   user and tracker names from the approved public page. This requires
+1. Have the operator verify the full mapping between the approved owner,
+   tracker name and opaque tracker resource ID (RID). A supplied RID alone
+   cannot establish that association. The top-level `trackers` query lists
+   the caller's own trackers. If the mapping is unverified, run Identify
+   with the owner and tracker names from the approved public page. This requires
    additional PROFILE read access as well as TRACKERS read access.
 
    ```graphql
@@ -32,7 +33,8 @@ an authorised GraphQL client. Do not run them in CI.
 
 2. With TRACKERS read access alone, check
    `query Check($rid: ID!) { tracker(rid: $rid) { rid name visibility } }`.
-   Require the exact RID and `PUBLIC`. Stop on missing fields, any
+   Require the RID and tracker name from the verified mapping and
+   `PUBLIC`. Stop on a mismatch, missing fields, any
    GraphQL errors, `UNLISTED` or `PRIVATE`. Do not fetch ticket data
    until this check succeeds.
 3. For a known public ticket, verify the minimum combined read scopes
@@ -57,6 +59,8 @@ an authorised GraphQL client. Do not run them in CI.
 
 ## Import rules to test after verification
 
+- Give two owners identically named trackers, each with ticket 1.
+  Supply the other owner's RID and assert the client stops before Read.
 - Bound `tickets(cursor:)` by page and candidate counts. Stop on a null
   cursor, reject repeated cursors and verify visibility on every page.
   Scope ticket identity to RID and ticket number. Two trackers can both
