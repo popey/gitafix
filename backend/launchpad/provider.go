@@ -124,8 +124,8 @@ func (p provider) details(ctx context.Context, link string, cache map[string]ent
 	if e, ok := cache[link]; ok && time.Now().Before(e.expires) {
 		return e.bug, nil
 	}
-	b := bug{started: time.Now().UTC()}
-	if _, err := issues.GetPublicJSON(ctx, p.client, link, &b); err != nil {
+	var b bug
+	if _, err := issues.GetPublicJSONWithStart(ctx, p.client, link, &b, &b.started); err != nil {
 		return bug{}, err
 	}
 	if b.ID <= 0 || api+"bugs/"+strconv.FormatInt(b.ID, 10) != link || b.Self != link {

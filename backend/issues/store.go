@@ -100,12 +100,31 @@ func (s Source) hideLookup(ctx context.Context, key string, lastID int64, lookup
 	if s.Platform != "launchpad" || s.Host != "launchpad.net" || key == "" || lookupStarted.IsZero() {
 		return ErrIncomplete
 	}
-	started := lookupStarted.UTC().Format(checkLayout)
-	_, err := database.DB.ExecContext(ctx, `UPDATE issues SET state='unavailable', last_checked_at=?
+	tx, err := database.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	// A task can close while the private read is in flight. Retain the
+	// latest withdrawal independently of how many open tasks remain.
+	var latest string
+	err = tx.QueryRowContext(ctx, `INSERT INTO issue_lookup_withdrawals
+		(platform,host,lookup_key,withdrawn_at) VALUES (?,?,?,?)
+		ON CONFLICT(platform,host,lookup_key) DO UPDATE SET
+			withdrawn_at=MAX(withdrawn_at,excluded.withdrawn_at)
+		RETURNING withdrawn_at`, s.Platform, s.Host, key, lookupStarted.UTC().Format(checkLayout)).Scan(&latest)
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `UPDATE issues SET state='unavailable', last_checked_at=?
 		WHERE platform=? AND host=? AND lookup_key=? AND state='open'
-		AND ((last_checked_at IS NULL AND id<=?) OR last_checked_at<?)`,
-		started, s.Platform, s.Host, key, lastID, started)
-	return err
+		AND ((last_checked_at IS NULL AND id<=?) OR last_checked_at<=?)`,
+		latest, s.Platform, s.Host, key, lastID, latest)
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (c Cached) unavailable(ctx context.Context, wholeProject bool, started time.Time) (bool, error) {
@@ -238,10 +257,9 @@ func (c *change) write(ctx context.Context, tx *sql.Tx) error {
 	// and reopened tasks, wait for a fresh read after a withdrawal.
 	if publicTask && cached.State != Open {
 		var withdrawn bool
-		err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM issues
-			WHERE platform=? AND host=? AND lookup_key=? AND state='unavailable'
-			AND last_checked_at>=?)`, item.Platform, item.Host, item.LookupKey,
-			checkedAt).Scan(&withdrawn)
+		err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM issue_lookup_withdrawals
+			WHERE platform=? AND host=? AND lookup_key=? AND withdrawn_at>=?)`,
+			item.Platform, item.Host, item.LookupKey, checkedAt).Scan(&withdrawn)
 		if err != nil {
 			return err
 		}

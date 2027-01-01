@@ -5,9 +5,11 @@ import (
 	"io"
 	"net/http"
 	"net/netip"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"gitafix/database"
@@ -79,9 +81,14 @@ func (s *lpServer) RoundTrip(r *http.Request) (*http.Response, error) {
 
 func launchpadClients(t *testing.T, api *lpServer) map[string]*sources.Client {
 	t.Helper()
+	return launchpadClientsWithBudget(t, api, 120)
+}
+
+func launchpadClientsWithBudget(t *testing.T, api *lpServer, limit int) map[string]*sources.Client {
+	t.Helper()
 	clients, err := sources.Load(func(k string) string {
 		if k == "ISSUE_SOURCES" {
-			return `[{"platform":"launchpad","seeds":[{"id":"example"},{"id":"ubuntu/+source/example"}],"label_aliases":{"bitesize":"beginner"}}]`
+			return fmt.Sprintf(`[{"platform":"launchpad","requests_per_minute":%d,"seeds":[{"id":"example"},{"id":"ubuntu/+source/example"}],"label_aliases":{"bitesize":"beginner"}}]`, limit)
 		}
 		return ""
 	}, api)
@@ -91,8 +98,49 @@ func launchpadClients(t *testing.T, api *lpServer) map[string]*sources.Client {
 	return clients
 }
 
+func TestLaunchpadPrivacyAfterBudgetWait(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		if err := database.Initialize(filepath.Join(t.TempDir(), "launchpad.db")); err != nil {
+			t.Fatal(err)
+		}
+		defer database.Close()
+		if err := database.RunMigrations(); err != nil {
+			t.Fatal(err)
+		}
+		fast := launchpad.Job(launchpadClients(t, &lpServer{t: t})["launchpad"])
+		if result := fast.Discover(t.Context()); result.Err != nil || result.Added != 2 {
+			t.Fatal(result)
+		}
+		time.Sleep(time.Second)
+		// Two search pages use the full minute's budget. While the bug
+		// request waits, a separate client confirms the package is public.
+		client := launchpadClientsWithBudget(t, &lpServer{t: t, private: true}, 2)["launchpad"]
+		page := launchpad.Job(client).Pages[0]
+		done := make(chan error, 1)
+		go func() {
+			_, err := issues.Import(t.Context(), page.Provider, page.Limit)
+			done <- err
+		}()
+		synctest.Wait()
+		if client.BudgetDelay() == 0 {
+			t.Fatal("expected the bug request to be waiting for capacity")
+		}
+		time.Sleep(time.Second)
+		if err := issues.RecheckURL(t.Context(), fast.Provider, "https://bugs.launchpad.net/ubuntu/+source/example/+bug/42"); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		var count int
+		if err := database.DB.QueryRow("SELECT count(*) FROM issues WHERE state='unavailable'").Scan(&count); err != nil || count != 2 {
+			t.Fatalf("withdrawn %d tasks, want 2, error %v", count, err)
+		}
+	})
+}
+
 func TestLaunchpadPrivateRecheckDuringDiscovery(t *testing.T) {
-	for _, order := range []string{"before insert", "after insert"} {
+	for _, order := range []string{"before insert", "after insert", "after closure"} {
 		t.Run(order, func(t *testing.T) {
 			testAPI(t)
 			api := &lpServer{t: t}
@@ -112,20 +160,37 @@ func TestLaunchpadPrivateRecheckDuringDiscovery(t *testing.T) {
 			if order == "after insert" {
 				api.onPrivate = func() { importTarget(1, 1) }
 			}
-			if err := issues.RecheckURL(t.Context(), job.Provider, "https://bugs.launchpad.net/example/+bug/42"); err != nil {
+			const project = "https://bugs.launchpad.net/example/+bug/42"
+			if order == "after closure" {
+				// A second client commits Fix Released before the private
+				// response arrives, leaving no open rows to retire.
+				api.onPrivate = func() {
+					other := launchpad.Job(launchpadClients(t, &lpServer{t: t})["launchpad"])
+					if err := issues.RecheckURL(t.Context(), other.Provider, project); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			if err := issues.RecheckURL(t.Context(), job.Provider, project); err != nil {
 				t.Fatal(err)
 			}
-			if order == "before insert" {
+			if order != "after insert" {
 				importTarget(1, 0)
 			}
 			var count int
 			if err := database.DB.QueryRow("SELECT count(*) FROM issues WHERE state='open'").Scan(&count); err != nil || count != 0 {
 				t.Fatalf("still open: %d, error %v", count, err)
 			}
+			if order == "after closure" {
+				var state string
+				if err := database.DB.QueryRow("SELECT state FROM issues WHERE url=?", project).Scan(&state); err != nil || state != "closed" {
+					t.Fatal(state, err)
+				}
+			}
 			// A new sweep gets fresh evidence that the bug is public again.
 			api.private = false
 			ctx = job.DiscoveryContext(t.Context())
-			if order == "before insert" {
+			if order != "after insert" {
 				importTarget(1, 1)
 			} else {
 				importTarget(1, 0)

@@ -288,8 +288,10 @@ a task and check its target-specific `bugs.launchpad.net` link on reload.
 When one task reaches Fix Released, its save is retained as closed.
 Another target for the same bug can still be open. If Launchpad confirms
 the bug is private, all open tasks for it leave discovery and saves remain.
-If a task becomes unavailable during a scan, a new target sharing its
-cached bug may wait for a fresh public read on the next scan.
+The database keeps the latest confirmed withdrawal time for each affected
+source and bug link in `issue_lookup_withdrawals`. This prevents older
+public responses from republishing a task even if the last task has closed.
+A later public read can restore eligible tasks.
 
 #### Other source settings
 
