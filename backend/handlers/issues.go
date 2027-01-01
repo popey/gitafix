@@ -39,16 +39,16 @@ func (feed Feed) GetIssues(w http.ResponseWriter, r *http.Request) {
 	// Update user's last active timestamp
 	github.UpdateUserLastActive(userID)
 
-	filter, params, githubUsername, err := feed.issueFilter(r.Context(), userID)
+	filter, params, ranking, err := feed.issueFilter(r.Context(), userID)
 	if err != nil {
 		http.Error(w, "Preferences unavailable", 500)
 		return
 	}
-	if githubUsername != "" {
-		go maybeRefreshGitHubActivity(userID, githubUsername)
+	if ranking.username != "" {
+		go maybeRefreshGitHubActivity(userID, ranking.username)
 	}
 	args := append([]any{userID, userID, userID}, params...)
-	args = append(args, userID, userID, limit+1)
+	args = append(args, userID, userID)
 
 	// Rank narrow rows before applying LIMIT. Fetch full descriptions only
 	// for the winners, with one extra match for the pagination flag.
@@ -91,15 +91,46 @@ func (feed Feed) GetIssues(w http.ResponseWriter, r *http.Request) {
             FROM issues i
             ` + filter + unswiped + `
         ), ranked AS (
-            SELECT id,score,fresh,shuffle,ROW_NUMBER() OVER (
+            SELECT id,platform,score,fresh,shuffle,ROW_NUMBER() OVER (
                 PARTITION BY platform,host,project_id ORDER BY score DESC, fresh DESC, shuffle
             ) AS position FROM matches
-        ), batch AS (
-            SELECT * FROM ranked ORDER BY position, score DESC, fresh DESC, shuffle LIMIT ?
-        )
+        )`
+	order := "position, score DESC, fresh DESC, shuffle"
+	if len(ranking.platforms) > 1 && slices.Contains(ranking.platforms, ranking.preferred) {
+		// First take one issue per project. Within each round, interleave
+		// platforms in their normal rank order. The preferred queue starts
+		// first and advances twice as fast, with no reserved empty slots.
+		lead := ranking.preferred
+		if limit < len(ranking.platforms) {
+			// Very small clients cannot fit every platform. Rotate the lead
+			// after swipes, giving the preferred source one extra turn.
+			var swipes int
+			if err := database.DB.QueryRowContext(r.Context(),
+				"SELECT COUNT(*) FROM swipe_history WHERE user_id=?", userID).Scan(&swipes); err != nil {
+				http.Error(w, "Swipe history unavailable", 500)
+				return
+			}
+			turns := append(ranking.platforms, lead)
+			lead = turns[(swipes/limit+len(turns)-1)%len(turns)]
+		}
+		query += `, mixed AS (
+            SELECT *, platform=? AS preferred, platform=? AS leads,
+                ROW_NUMBER() OVER (
+                    PARTITION BY platform,position ORDER BY score DESC,fresh DESC,shuffle
+                ) - 1 AS source_rank
+            FROM ranked
+        )`
+		args = append(args, ranking.preferred, lead)
+		order = "position, source_rank*(2-preferred), leads DESC, preferred DESC, score DESC, fresh DESC, shuffle"
+		query += `, batch AS (SELECT * FROM mixed ORDER BY ` + order + ` LIMIT ?)`
+	} else {
+		query += `, batch AS (SELECT * FROM ranked ORDER BY ` + order + ` LIMIT ?)`
+	}
+	args = append(args, limit+1)
+	query += `
         SELECT ` + issueColumns + `, b.fresh
         FROM batch b JOIN issues i ON i.id=b.id
-        ORDER BY b.position,b.score DESC,b.fresh DESC,b.shuffle`
+        ORDER BY ` + order
 
 	issues, stale, err := selectIssues(r, query, args)
 	if err == nil && feed.Workers.RefreshStale(r.Context(), issues[:min(limit, len(issues))], stale) {

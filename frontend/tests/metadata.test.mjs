@@ -29,7 +29,8 @@ test('all locales explain the programming language, star and platform filters', 
     if (!file.endsWith('.json')) continue;
     const { profile } = JSON.parse(await readFile(new URL(file, locales), 'utf8'));
     for (const key of ['programmingLanguagesHint', 'projectStars', 'starHint',
-      'platforms', 'platformHint', 'allPlatforms', 'platformUnavailable']) {
+      'platforms', 'platformHint', 'allPlatforms', 'platformUnavailable',
+      'preferredPlatform', 'noPreference', 'preferenceHint']) {
       assert.ok(profile[key]?.trim(), `${file} missing ${key}`);
     }
   }

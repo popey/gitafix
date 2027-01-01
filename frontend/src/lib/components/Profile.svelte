@@ -19,6 +19,9 @@
   let platforms = [];
   let selected = null;
   let platformEdited = false;
+  let preferred = '';
+  let preferenceEdited = false;
+  let filtersEdited = false;
   $: activePlatforms = platforms.filter(p => selected === null || selected.includes(p.id));
   $: unavailable = selected !== null && activePlatforms.length < selected.length;
   let showDeleteConfirm = false;
@@ -86,6 +89,13 @@
       platformEdited = $failedFilters?.platforms !== undefined;
       platforms = configResult.platforms || [];
       selected = preferences.platforms ?? null;
+      preferred = preferences.preferred_platform || '';
+      preferenceEdited = $failedFilters?.preferred_platform !== undefined;
+      filtersEdited = $failedFilters?.languages !== undefined;
+      // A failed edit may outlive a server configuration change.
+      if (!platforms.some(p => p.id === preferred && (!selected || selected.includes(p.id)))) {
+        preferred = '';
+      }
       stats = statsResult;
       validLanguages = languageOptions(configResult.languages || []);
       languages = selectedLanguageIds(preferences.languages || [], validLanguages);
@@ -159,14 +169,30 @@
       const ids = selected === null ? [] : activePlatforms.map(p => p.id);
       selected = ids.includes(id) ? ids.filter(value => value !== id) : [...ids, id];
     }
+    if (preferred && selected && !selected.includes(preferred)) {
+      preferred = '';
+      preferenceEdited = true;
+    }
     platformEdited = true;
     savePreferences();
   }
 
-  async function savePreferences() {
+  function changePreference(event) {
+    preferred = event.target.value;
+    preferenceEdited = true;
+    submitPreferences();
+  }
+
+  function savePreferences() {
+    filtersEdited = true;
+    return submitPreferences();
+  }
+
+  async function submitPreferences() {
     refreshing = true;
     const request = ++revision;
-    const saved = await saveFilters({
+    const saved = await saveFilters(!filtersEdited ? { preferred_platform: preferred } : {
+      ...(preferenceEdited && { preferred_platform: preferred }),
       ...(platformEdited && { platforms: selected }),
       github_username: $userPreferences.githubUsername || '',
       languages,
@@ -178,6 +204,7 @@
       tag_weights: preferences?.tag_weights || {}
     });
     if (!saved || request !== revision) return;
+    filtersEdited = platformEdited = preferenceEdited = false;
     try {
       const result = await getStats();
       if (request === revision) stats = result;
@@ -323,7 +350,7 @@
   {:else if activeTab === 'settings'}
     {#if $failedFilters}
       <p role="alert">{$t('onboarding.saveFailed')}</p>
-      <button on:click={savePreferences}>{$t('common.retry')}</button>
+      <button on:click={submitPreferences}>{$t('common.retry')}</button>
     {/if}
     {#if platforms.length > 1 || unavailable}
       <section class="section" aria-labelledby="platforms">
@@ -350,6 +377,19 @@
             {/each}
           {/if}
         </div>
+        {#if activePlatforms.length >= 2}
+          <div class="filter-item preference">
+            <label for="preferred-platform">{$t('profile.preferredPlatform')}</label>
+            <select id="preferred-platform" value={preferred} aria-describedby="preference-hint"
+              on:change={changePreference}>
+              <option value="">{$t('profile.noPreference')}</option>
+              {#each activePlatforms as platform}
+                <option value={platform.id}>{platform.label}</option>
+              {/each}
+            </select>
+            <p class="hint" id="preference-hint">{$t('profile.preferenceHint')}</p>
+          </div>
+        {/if}
       </section>
     {/if}
 
@@ -893,6 +933,14 @@
     display: grid;
     grid-template-columns: repeat(2, 1fr);
     gap: 16px;
+  }
+
+  .preference {
+    margin-top: 16px;
+  }
+
+  .preference select {
+    max-width: 100%;
   }
 
   .filter-item {

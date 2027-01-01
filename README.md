@@ -296,6 +296,16 @@ remain accessible.
 enabled IDs. Send `null` to follow all enabled platforms. Omitting the field
 preserves the existing choice. Invalid IDs and empty arrays return HTTP 400.
 
+With two or more selected platforms available, **Preferred platform**
+can bring one platform's matching cards forward. **No preference** keeps
+the usual ranking. To see only one platform, select it alone. Removing
+the preferred platform from the selection or disabling it on the server
+clears the preference, even if the platform is later restored.
+
+Send `preferred_platform` with a selected, enabled ID or the empty string
+for neutral. A preference-only request leaves other settings untouched.
+Existing clients can omit the field.
+
 ### Favorites & Blocks
 
 While viewing an issue's details:
@@ -360,6 +370,16 @@ Issues are scored based on label quality:
 The highest matching score wins. Imports ignore case and treat spaces,
 hyphens and underscores alike. A source can map its own label to one of
 these categories through `label_aliases`. Cards retain the original labels.
+
+### Preferred platform
+
+When a reader has a preference, the server mixes eligible platforms before
+limiting the batch. Within each round of distinct projects, each platform
+keeps its score, freshness and shuffle order. The preferred platform leads
+and gets more turns when it has enough distinct projects. Other platforms
+fill gaps as soon as one runs out. Very small batches rotate the lead as
+the reader swipes. There is no fixed ratio. Library order and counts do
+not use this preference.
 
 ### Known Repos Boost
 

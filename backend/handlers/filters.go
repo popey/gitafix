@@ -12,26 +12,32 @@ import (
 	"gitafix/database"
 )
 
+type rankingPreferences struct {
+	username, preferred string
+	platforms           []string
+}
+
 // Use the same definition of a match for discovery and the profile counters
 // and lists. The caller aliases issues as i.
-func (feed Feed) issueFilter(ctx context.Context, userID string) (string, []any, string, error) {
-	var langs, humans, username string
+func (feed Feed) issueFilter(ctx context.Context, userID string) (string, []any, rankingPreferences, error) {
+	var langs, humans string
+	var ranking rankingPreferences
 	var selection sql.NullString
 	var age, stars int
 	err := database.DB.QueryRowContext(ctx, `
   SELECT COALESCE(languages,'[]'),COALESCE(human_languages,'[]'),
-    COALESCE(issue_age_preference,0),COALESCE(min_repo_stars,0),COALESCE(github_username,''),platforms
-  FROM user_preferences WHERE user_id=?`, userID).Scan(&langs, &humans, &age, &stars, &username, &selection)
+    COALESCE(issue_age_preference,0),COALESCE(min_repo_stars,0),COALESCE(github_username,''),platforms,preferred_platform
+  FROM user_preferences WHERE user_id=?`, userID).Scan(&langs, &humans, &age, &stars, &ranking.username, &selection, &ranking.preferred)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return "", nil, "", err
+		return "", nil, rankingPreferences{}, err
 	}
 	var languages, human []string
 	if err == nil {
 		if err := json.Unmarshal([]byte(langs), &languages); err != nil {
-			return "", nil, "", err
+			return "", nil, rankingPreferences{}, err
 		}
 		if err := json.Unmarshal([]byte(humans), &human); err != nil {
-			return "", nil, "", err
+			return "", nil, rankingPreferences{}, err
 		}
 	}
 	if len(human) == 0 {
@@ -48,7 +54,7 @@ func (feed Feed) issueFilter(ctx context.Context, userID string) (string, []any,
 	var selected []string
 	if selection.Valid {
 		if err := json.Unmarshal([]byte(selection.String), &selected); err != nil {
-			return "", nil, "", err
+			return "", nil, rankingPreferences{}, err
 		}
 	}
 	// Intersect at read time. An unavailable explicit selection stays empty
@@ -59,6 +65,7 @@ func (feed Feed) issueFilter(ctx context.Context, userID string) (string, []any,
 		if !selection.Valid || slices.Contains(selected, p.ID) {
 			placeholders = append(placeholders, "?")
 			args = append(args, p.ID)
+			ranking.platforms = append(ranking.platforms, p.ID)
 		}
 	}
 	// An index on (platform, host, ...) can force a full sort of the
@@ -92,7 +99,7 @@ func (feed Feed) issueFilter(ctx context.Context, userID string) (string, []any,
 	for _, l := range human {
 		args = append(args, l)
 	}
-	return filter, args, username, nil
+	return filter, args, ranking, nil
 }
 
 const unswiped = ` AND i.id NOT IN (SELECT issue_id FROM swipe_history WHERE user_id=?)

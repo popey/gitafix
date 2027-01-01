@@ -84,6 +84,10 @@ func main() {
 		return
 	}
 
+	platforms := sources.Platforms(clients)
+	if err := handlers.ResetDisabledPreferences(platforms); err != nil {
+		log.Fatal("Failed to reset disabled platform preferences")
+	}
 	if !*serveOnly {
 		go jobs.Run(context.Background(), 10*time.Minute, 6*time.Hour)
 		// Start hourly stats report generator
@@ -112,7 +116,7 @@ func main() {
 	if port == "" {
 		port = "5010"
 	}
-	server := &http.Server{Addr: ":" + port, Handler: newRouter(deadline, proxy, jobs, sources.Platforms(clients)),
+	server := &http.Server{Addr: ":" + port, Handler: newRouter(deadline, proxy, jobs, platforms),
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second,
 		WriteTimeout: 60 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32 << 10}
 	log.Printf("Starting gitafix server on port %s", port)

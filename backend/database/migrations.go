@@ -185,6 +185,7 @@ func migrate(tx *sql.Tx) error {
 		`ALTER TABLE user_preferences ADD COLUMN min_repo_stars INTEGER DEFAULT 0`,
 		// NULL follows all enabled platforms, including future additions.
 		`ALTER TABLE user_preferences ADD COLUMN platforms TEXT`,
+		`ALTER TABLE user_preferences ADD COLUMN preferred_platform TEXT NOT NULL DEFAULT ''`,
 		// Track when user last visited/used the app (for deciding whether to refresh GitHub data)
 		`ALTER TABLE user_preferences ADD COLUMN last_active_at TIMESTAMP`,
 		// User favorites - repos/orgs the user wants to see more of

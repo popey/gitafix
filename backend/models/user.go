@@ -10,6 +10,7 @@ type User struct {
 }
 
 type UserPreferences struct {
+	PreferredPlatform  string             `json:"preferred_platform"`
 	Platforms          []string           `json:"platforms"`
 	GitHubUsername     string             `json:"github_username,omitempty"`
 	Languages          []string           `json:"languages"`       // Programming languages
