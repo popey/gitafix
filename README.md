@@ -319,7 +319,9 @@ curl -fsS http://127.0.0.1:18088/api/config
 
 2. Add GitLab to the restore. Run the following and reload. Expect
    both names in config, no seeds or secrets. Serve-only skips workers
-   but still runs migrations and clears disabled platform preferences.
+   but still runs migrations. Disabling a platform clears its ranking
+   preference (`preferred_platform`) while retaining the discovery filter
+   (`platforms`).
 
    ```sh
    export ISSUE_SOURCES='[{"platform":"github"},{"platform":"gitlab","seeds":[{"id":"42"}]}]'
@@ -355,19 +357,29 @@ live_stack() {
 live_stack up -d --no-build --wait
 ```
 
-- Verify GitHub, then add one approved public seed on one more platform
-  using the source settings above. Repeat `live_stack up -d --no-build --wait`.
-  Inspect `source_worker_status` in `$DATA_DIR/gitafix.db` for enabled
-  rows, discovery success and validation progress. Allow for quotas and
+- Verify GitHub, then add one approved public GitLab.com project using
+  the GitLab example above. Repeat `live_stack up -d --no-build --wait`.
+  After worker registration run the following. Expect an enabled row for
+  GitHub and one for GitLab.com. Check discovery success and validation
+  progress for both sources. Allow for quotas and
   the six-hour schedule on populated sources. See [monitoring](#monitoring-and-off-site-copies).
+
+  ```sh
+  sqlite3 -readonly "$DATA_DIR/gitafix.db" \
+    'SELECT platform,host,enabled,discovery_success,validation_progress FROM source_worker_status;'
+  ```
+
 - Check actual labels, language and public destinations. An empty poll
   cannot demonstrate card quality. Repeat the save and block checks
-  across platforms. Set `url` to the exact open saved link and run
+  across platforms, saving one issue from each. Set `url` to the exact
+  open saved link and run
   `live_stack exec -T backend ./gitafix -recheck "$url"`. This writes
   to the trial database. Verify `last_checked_at`, state, link and save.
-- Remove the added source, repeat startup and confirm worker disablement,
-  restricted feed and retained saves. Run `live_stack down`. Remove only
-  the disposable files after checking their paths.
+- Select GitLab alone. Remove GitLab from the configuration, repeat
+  startup and rerun the query. Only GitHub should remain. Check that
+  the restricted feed is empty and both saves are still available.
+  Run `live_stack down`. Remove only the disposable files after checking
+  their paths.
 
 ## Usage
 
