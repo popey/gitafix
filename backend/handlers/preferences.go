@@ -91,8 +91,7 @@ var validMinRepoStars = map[int]bool{0: true, 1: true, 10: true, 100: true, 1000
 var validIssueAgePreference = map[int]bool{0: true, 7: true, 30: true, 90: true, 365: true}
 
 func (feed Feed) UpdatePreferences(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Platforms          json.RawMessage    `json:"platforms"`
+	type Filters struct {
 		GitHubUsername     string             `json:"github_username"`
 		Languages          []string           `json:"languages"`
 		HumanLanguages     []string           `json:"human_languages"`
@@ -101,6 +100,10 @@ func (feed Feed) UpdatePreferences(w http.ResponseWriter, r *http.Request) {
 		IssueAgePreference int                `json:"issue_age_preference"`
 		MinRepoStars       int                `json:"min_repo_stars"`
 		TagWeights         map[string]float64 `json:"tag_weights"`
+	}
+	var req struct {
+		Platforms json.RawMessage `json:"platforms"`
+		*Filters
 	}
 
 	if !decodeBody(w, r, &req) {
@@ -131,6 +134,13 @@ func (feed Feed) UpdatePreferences(w http.ResponseWriter, r *http.Request) {
 		}
 		data, _ := json.Marshal(ids)
 		selection = string(data)
+	}
+
+	// A platforms-only request must not replace eligibility settings or
+	// GitHub enrichment. Older clients keep their full-form semantics.
+	platformsOnly := req.Filters == nil && req.Platforms != nil
+	if req.Filters == nil {
+		req.Filters = &Filters{}
 	}
 
 	// Validate min_repo_stars (must be one of the valid options)
@@ -229,10 +239,7 @@ func (feed Feed) UpdatePreferences(w http.ResponseWriter, r *http.Request) {
 		githubUsername = req.GitHubUsername
 	}
 
-	_, err := database.DB.Exec(`
-		INSERT INTO user_preferences (user_id, github_username, languages, human_languages, frameworks, organizations, issue_age_preference, min_repo_stars, tag_weights, updated_at, platforms)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(user_id) DO UPDATE SET
+	filterUpdates := `
 			github_username = excluded.github_username,
 			languages = excluded.languages,
 			human_languages = excluded.human_languages,
@@ -241,6 +248,15 @@ func (feed Feed) UpdatePreferences(w http.ResponseWriter, r *http.Request) {
 			issue_age_preference = excluded.issue_age_preference,
 			min_repo_stars = excluded.min_repo_stars,
 			tag_weights = excluded.tag_weights,
+`
+	if platformsOnly {
+		filterUpdates = ""
+	}
+	_, err := database.DB.Exec(`
+		INSERT INTO user_preferences (user_id, github_username, languages, human_languages, frameworks, organizations, issue_age_preference, min_repo_stars, tag_weights, updated_at, platforms)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(user_id) DO UPDATE SET
+			`+filterUpdates+`
 			platforms = CASE WHEN ? THEN excluded.platforms ELSE user_preferences.platforms END,
 			updated_at = excluded.updated_at
 	`, userID, githubUsername, languagesJSON, humanLanguagesJSON, frameworksJSON, orgsJSON, req.IssueAgePreference, req.MinRepoStars, tagWeightsJSON, time.Now(), selection, req.Platforms != nil)

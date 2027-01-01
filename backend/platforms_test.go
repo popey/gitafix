@@ -126,3 +126,38 @@ func TestUnreadablePlatformSelection(t *testing.T) {
 		}
 	}
 }
+
+func TestPlatformsOnlyPreservesFilters(t *testing.T) {
+	h := testAPI(t)
+	reader := call(t, h, nil, "POST", "session", "{}", 204).Result().Cookies()[0]
+	call(t, h, reader, "POST", "preferences", `{
+		"languages":["Go"],"human_languages":["es"],"min_repo_stars":100,
+		"issue_age_preference":7,"frameworks":["demo"],"organizations":["example"],
+		"tag_weights":{"beginner":2}}`, 200)
+	// Seed private enrichment without triggering an outbound lookup.
+	if _, err := database.DB.Exec("UPDATE user_preferences SET github_username='sample-reader'"); err != nil {
+		t.Fatal(err)
+	}
+	for _, selection := range []string{`["gitlab"]`, "null"} {
+		call(t, h, reader, "POST", "preferences", `{"platforms":`+selection+`}`, 200)
+		var username string
+		if err := database.DB.QueryRow("SELECT COALESCE(github_username,'') FROM user_preferences").Scan(&username); err != nil || username != "sample-reader" {
+			t.Fatal("private username lost", err)
+		}
+		p := decodeResponse[models.UserPreferences](t, call(t, h, reader, "GET", "preferences", "", 200))
+		if p.GitHubUsername != "" || !slices.Equal(p.Languages, []string{"Go"}) || !slices.Equal(p.HumanLanguages, []string{"es"}) ||
+			p.MinRepoStars != 100 || p.IssueAgePreference != 7 || !slices.Equal(p.Frameworks, []string{"demo"}) ||
+			!slices.Equal(p.Organizations, []string{"example"}) || p.TagWeights["beginner"] != 2 {
+			t.Fatal("platform edit changed other preferences")
+		}
+		if selection == "null" && p.Platforms != nil || selection != "null" && !slices.Equal(p.Platforms, []string{"gitlab"}) {
+			t.Fatal(p.Platforms)
+		}
+	}
+	// A legacy full-form write can still clear values.
+	call(t, h, reader, "POST", "preferences", "{}", 200)
+	p := decodeResponse[models.UserPreferences](t, call(t, h, reader, "GET", "preferences", "", 200))
+	if len(p.Languages) != 0 || p.MinRepoStars != 0 {
+		t.Fatal("legacy replacement changed")
+	}
+}
