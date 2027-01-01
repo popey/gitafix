@@ -161,9 +161,9 @@ func (feed Feed) UpdatePreferences(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// A preference-only request must not replace eligibility settings or
+	// A platforms-only request must not replace eligibility settings or
 	// GitHub enrichment. Older clients keep their full-form semantics.
-	preferenceOnly := req.Filters == nil && req.PreferredPlatform != nil
+	platformsOnly := req.Filters == nil && (req.Platforms != nil || req.PreferredPlatform != nil)
 	if req.Filters == nil {
 		req.Filters = &Filters{}
 	}
@@ -282,7 +282,7 @@ func (feed Feed) UpdatePreferences(w http.ResponseWriter, r *http.Request) {
 			min_repo_stars = excluded.min_repo_stars,
 			tag_weights = excluded.tag_weights,
 `
-	if preferenceOnly {
+	if platformsOnly {
 		filterUpdates = ""
 	}
 	var stored sql.NullString

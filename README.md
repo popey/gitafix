@@ -294,7 +294,8 @@ remain accessible.
 
 `POST /api/preferences` accepts `platforms` as a nonempty array of distinct
 enabled IDs. Send `null` to follow all enabled platforms. Omitting the field
-preserves the existing choice. Invalid IDs and empty arrays return HTTP 400.
+preserves the existing choice. Sending only `platforms` leaves other settings
+and GitHub enrichment untouched. Invalid IDs and empty arrays return HTTP 400.
 
 With two or more selected platforms available, **Preferred platform**
 can bring one platform's matching cards forward. **No preference** keeps
