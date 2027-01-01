@@ -81,7 +81,8 @@ async function checkDiscovery(page, mobile) {
 export async function checkMixedPlatforms(browser, db, startApi) {
   execFileSync('go', ['test', '-C', '../backend', '-run', '^TestMixedPlatformDiscovery$', '-count=1',
     '.', '-args', '-mixed-db', db], { stdio: 'inherit' });
-  await startApi(db);
+  await startApi(db, [{ platform: 'github' }, { platform: 'gitlab', seeds: [{ id: '42' }] },
+    { platform: 'sourcehut', seeds: [{ id: 'bugs' }] }]);
   for (const width of [1280, 390]) {
     const mobile = width === 390;
     const page = await browser.newPage({ locale: 'en-GB', serviceWorkers: 'block',

@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
 import { preview } from 'vite';
 import { checkMixedPlatforms } from './mixed-platform.mjs';
+import { checkPlatforms } from './platforms.mjs';
 
 const dir = mkdtempSync(join(tmpdir(), 'gitafix-test-'));
 const binary = join(dir, 'gitafix');
@@ -61,7 +62,7 @@ async function checkSourceActions(page) {
     ('launchpad','launchpad.net','1','47','','','${path}','Independent tracker','Go',
      '${description}',NULL,'[]','${url}',CURRENT_TIMESTAMP);`);
   sql("UPDATE issues SET project_url='https://gitlab.com/org/sub/api' WHERE platform='gitlab' AND project_id='47'");
-  await page.locator('.card-stack .empty button').click();
+  await page.getByRole('button', { name: 'Retry' }).click();
 
   // The labels rank First card ahead of Nested project. Skipping in detail
   // view replaces the original opener while the dialog stays open.
@@ -146,14 +147,16 @@ async function checkSiteStats(page) {
 
 let api, server, browser;
 
-async function startApi(database = db) {
+async function startApi(database = db, sources) {
   // Reset the per-IP request budget between suites sharing one loopback address.
   if (api) {
     const stopped = once(api, 'exit');
     api.kill();
     await stopped;
   }
-  api = spawn(binary, ['-serve-only'], { env: { ...env, DATABASE_PATH: database }, stdio: 'inherit' });
+  const settings = sources ? { ISSUE_SOURCES: JSON.stringify(sources),
+    SOURCEHUT_TOKEN: sources.some(s => s.platform === 'sourcehut') ? 'offline-fixture' : '' } : {};
+  api = spawn(binary, ['-serve-only'], { env: { ...env, ...settings, DATABASE_PATH: database }, stdio: 'inherit' });
   for (let i = 0; i < 50; i++) {
     if (api.exitCode !== null) throw new Error('Test API stopped');
     if (await fetch('http://127.0.0.1:15010/api/health').then(r => r.ok).catch(() => false)) return;
@@ -172,7 +175,8 @@ try {
        (7,'Missing project','example/removed','https://github.com/example/removed/issues/1','unavailable',CURRENT_TIMESTAMP);
        INSERT INTO issues (github_id,title,repo,language,description,repo_stars,tags,url,created_at)
        VALUES (1,'A friendly issue','example/demo','Go','Helpful **formatting** and ![image](https://example.org/image.png) [ok](https://example.org/docs) [no](http://example.org/)',20,'[]','https://github.com/example/demo/issues/1',CURRENT_TIMESTAMP);`);
-  await startApi();
+  await startApi(db, [{ platform: 'github' }, { platform: 'gitlab', seeds: [{ id: '1' }] },
+    { platform: 'launchpad', seeds: [{ id: 'demo' }] }]);
   server = await preview({ preview: { host: '127.0.0.1', port: 18088, strictPort: true,
     proxy: { '/api': { target: 'http://127.0.0.1:15010' } } } });
   browser = await chromium.launch();
@@ -242,7 +246,7 @@ try {
         sql(`INSERT INTO issues (github_id,title,repo,language,description,repo_stars,tags,url,created_at) VALUES
           (2,'Dominant issue','busy/repo','Go','This issue should be blocked',20,'["good first issue"]','https://github.com/busy/repo/issues/1',CURRENT_TIMESTAMP),
           (3,'Replacement issue','other/project','Go','This issue should be shown after blocking',20,'[]','https://github.com/other/project/issues/1',CURRENT_TIMESTAMP);`);
-        await page.locator('.card-stack .empty button').click();
+        await page.getByRole('button', { name: 'Retry' }).click();
         for (const [title, index] of [['Dominant issue', 0], ['Replacement issue', 1]]) {
           await page.locator('.card').filter({hasText: title}).waitFor();
           await page.keyboard.press('ArrowUp');
@@ -331,6 +335,7 @@ try {
     console.log(`Preference failure, retry and reload passed at ${width}px`);
   }
   await checkMixedPlatforms(browser, join(dir, 'mixed.db'), startApi);
+  await checkPlatforms(browser, join(dir, 'mixed.db'), startApi);
 } finally {
   await browser?.close();
   await server?.close();

@@ -241,7 +241,7 @@ func TestGitLabPartialAndInteractive(t *testing.T) {
 		t.Fatal(err)
 	}
 	jobs := issueWorkers(clients, false)
-	h := newRouter(time.Time{}, netip.Addr{}, jobs)
+	h := newRouter(time.Time{}, netip.Addr{}, jobs, sources.Platforms(clients))
 	user := call(t, h, nil, "POST", "session", "{}", 204).Result().Cookies()[0]
 	feed := func() []models.Issue {
 		return decodeResponse[models.IssuesResponse](t, call(t, h, user, "GET", "issues", "", 200)).Issues
@@ -255,7 +255,7 @@ func TestGitLabPartialAndInteractive(t *testing.T) {
 	}
 	call(t, h, user, "POST", "swipe", fmt.Sprintf(`{"issue_id":%d,"direction":"right"}`, rows[0].ID), 200)
 	user = call(t, h, nil, "POST", "session", "{}", 204).Result().Cookies()[0]
-	h = newRouter(time.Time{}, netip.Addr{}, issueWorkers(api.clients(labSeeds), false))
+	h = newRouter(time.Time{}, netip.Addr{}, issueWorkers(api.clients(labSeeds), false), sources.Platforms(clients))
 	api.queue = []labResponse{labProject(12, "demo"), {target: "/12/issues/1", body: strings.Replace(hit, `"opened"`, `"closed","closed_at":"2026-02-01T00:00:00Z"`, 1)}}
 	if got := feed(); len(got) != 0 {
 		t.Fatal(got)

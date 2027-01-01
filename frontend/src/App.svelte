@@ -111,6 +111,7 @@
   }
 
   let listType;
+  let pageRequest = 0;
   let page = 0;
   let more = false;
 
@@ -122,23 +123,25 @@
   }
 
   async function loadPage(number) {
-    const type = listType;
+    const request = ++pageRequest;
     issueListLoading = true;
     try {
-      const response = await getLibrary(type, number);
-      if (type !== listType) return;
+      const response = await getLibrary(listType, number);
+      if (request !== pageRequest) return;
       page = number;
       more = response.has_more;
       issueListItems = response.issues;
     } catch {
+      if (request !== pageRequest) return;
       issueListItems = [];
       more = false;
     } finally {
-      issueListLoading = false;
+      if (request === pageRequest) issueListLoading = false;
     }
   }
 
   function closeIssueList() {
+    pageRequest++;
     showIssueList = false;
     issueListItems = [];
   }
@@ -209,8 +212,8 @@
           </svg>
         </button>
         <button
-          class:active={$view === 'profile'}
-          on:click={() => view.set($view === 'profile' ? 'swipe' : 'profile')}
+          class:active={$view === 'profile' || $view === 'settings'}
+          on:click={() => view.set($view === 'profile' || $view === 'settings' ? 'swipe' : 'profile')}
           aria-label={$t('nav.profile')}
         >
           <svg viewBox="0 0 24 24" fill="currentColor" width="20" height="20">
@@ -225,8 +228,8 @@
         <CardStack onShowDetails={handleShowDetails} />
       {:else if $view === 'saved'}
         <SavedList onShowDetails={handleShowSavedDetails} />
-      {:else if $view === 'profile'}
-        <Profile on:showIssueList={handleShowIssueList} on:showSiteStats={handleShowSiteStats} />
+      {:else if $view === 'profile' || $view === 'settings'}
+        <Profile settings={$view === 'settings'} on:showIssueList={handleShowIssueList} on:showSiteStats={handleShowSiteStats} />
       {:else if $view === 'about'}
         <About />
       {:else if $view === 'stats'}

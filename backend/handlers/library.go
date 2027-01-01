@@ -12,7 +12,7 @@ import (
 )
 
 // Library returns only the metadata shown in the Profile browser.
-func Library(w http.ResponseWriter, r *http.Request) {
+func (feed Feed) Library(w http.ResponseWriter, r *http.Request) {
 	id := accountID(r)
 	page := 0
 	if raw := r.URL.Query().Get("page"); raw != "" {
@@ -40,7 +40,7 @@ func Library(w http.ResponseWriter, r *http.Request) {
 		args = append(args, id)
 		order = "s.timestamp"
 	case "available", "filtered":
-		filter, params, _, err := issueFilter(r.Context(), id)
+		filter, params, _, err := feed.issueFilter(r.Context(), id)
 		if err != nil {
 			http.Error(w, "Preferences unavailable", 500)
 			return

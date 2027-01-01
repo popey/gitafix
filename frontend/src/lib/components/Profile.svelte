@@ -1,9 +1,9 @@
 <script>
   import { createEventDispatcher, onMount } from 'svelte';
-  import { getPreferences, updatePreferences, getStats, getConfig, deleteAccount } from '../api/client.js';
+  import { getPreferences, getStats, getConfig, deleteAccount } from '../api/client.js';
   import { languageOptions, selectedLanguageIds } from '../languages.js';
   import { userPreferences } from '../stores/user.js';
-  import { resetIssues } from '../stores/issues.js';
+  import { resetIssues, saveFilters, filtersReady, failedFilters } from '../stores/issues.js';
   import { favorites, blocks, targetLabel } from '../stores/favorites.js';
   import { t, locale, locales, setLocale } from '../i18n/index.js';
 
@@ -12,9 +12,18 @@
   let preferences = null;
   let stats = null;
   let loading = true;
-  let saving = false;
+  export let settings = false;
+  let revision = 0;
+  let refreshing = false;
+  $: countsPending = refreshing || !!$failedFilters;
+  let platforms = [];
+  let selected = null;
+  let platformEdited = false;
+  let filtersEdited = false;
+  $: activePlatforms = platforms.filter(p => selected === null || selected.includes(p.id));
+  $: unavailable = selected !== null && activePlatforms.length < selected.length;
   let showDeleteConfirm = false;
-  let activeTab = 'stats'; // 'stats' | 'settings'
+  let activeTab = settings ? 'settings' : 'stats'; // 'stats' | 'settings'
 
   let languageInput = '';
   let languageError = '';
@@ -67,13 +76,18 @@
 
   onMount(async () => {
     try {
+      await filtersReady();
       // Fetch preferences, stats, and config in parallel
       const [prefsResult, statsResult, configResult] = await Promise.all([
         getPreferences(),
         getStats(),
         getConfig()
       ]);
-      preferences = prefsResult;
+      preferences = { ...prefsResult, ...$failedFilters };
+      platformEdited = $failedFilters?.platforms !== undefined;
+      filtersEdited = $failedFilters?.languages !== undefined;
+      platforms = configResult.platforms || [];
+      selected = preferences.platforms ?? null;
       stats = statsResult;
       validLanguages = languageOptions(configResult.languages || []);
       languages = selectedLanguageIds(preferences.languages || [], validLanguages);
@@ -140,10 +154,30 @@
     savePreferences();
   }
 
-  async function savePreferences() {
-    saving = true;
-    try {
-      await updatePreferences({
+  function choosePlatform(id) {
+    if (id === null) {
+      selected = null;
+    } else {
+      const ids = selected === null ? [] : activePlatforms.map(p => p.id);
+      selected = ids.includes(id) ? ids.filter(value => value !== id) : [...ids, id];
+    }
+    platformEdited = true;
+    submitPreferences();
+  }
+
+  function savePreferences() {
+    filtersEdited = true;
+    return submitPreferences();
+  }
+
+  async function submitPreferences() {
+    refreshing = true;
+    const request = ++revision;
+    const saved = await saveFilters({
+      ...(platformEdited && { platforms: selected }),
+      // Only include the full form when it has unsaved edits. A different
+      // tab may have changed these filters since this one loaded.
+      ...(filtersEdited && {
         github_username: $userPreferences.githubUsername || '',
         languages,
         human_languages: humanLanguages,
@@ -152,15 +186,22 @@
         issue_age_preference: issueAgePreference,
         min_repo_stars: minRepoStars,
         tag_weights: preferences?.tag_weights || {}
-      });
-      // Clear issue queue so new filters take effect
-      resetIssues();
-      // Refresh stats to show updated filter counts
-      stats = await getStats();
+      })
+    });
+    if (!saved || request !== revision) return;
+    filtersEdited = platformEdited = false;
+    try {
+      const result = await getStats();
+      if (request === revision) stats = result;
     } catch (e) {
-      console.error('Failed to save preferences:', e);
+      if (request === revision) {
+        // The write succeeded. Keep the lists usable without stale counts.
+        stats.remaining.available = null;
+        stats.remaining.filtered = null;
+      }
+      console.error('Failed to refresh stats:', e);
     } finally {
-      saving = false;
+      if (request === revision) refreshing = false;
     }
   }
 
@@ -289,8 +330,41 @@
 
   {#if loading}
     <div class="loading">{$t('profile.loading')}</div>
+  {:else if !preferences}
+    <button on:click={() => location.reload()}>{$t('common.retry')}</button>
   {:else if activeTab === 'settings'}
-    <!-- Settings Tab Content -->
+    {#if $failedFilters}
+      <p role="alert">{$t('onboarding.saveFailed')}</p>
+      <button on:click={submitPreferences}>{$t('common.retry')}</button>
+    {/if}
+    {#if platforms.length > 1 || unavailable}
+      <section class="section" aria-labelledby="platforms">
+        <h3 id="platforms">{$t('profile.platforms')}</h3>
+        {#if unavailable}
+          <p class="hint">{$t('profile.platformUnavailable')}</p>
+        {/if}
+        {#if platforms.length > 1}
+          <p class="hint">{$t('profile.platformHint')}</p>
+        {/if}
+        <div class="human-lang-chips">
+          <button class="human-lang-chip" class:selected={selected === null}
+            aria-pressed={selected === null} on:click={() => choosePlatform(null)}>
+            {$t('profile.allPlatforms')}
+          </button>
+          {#if platforms.length > 1}
+            {#each platforms as platform}
+              {@const chosen = selected?.includes(platform.id) ?? false}
+              <button class="human-lang-chip" class:selected={chosen} aria-pressed={chosen}
+                disabled={chosen && activePlatforms.length === 1}
+                on:click={() => choosePlatform(platform.id)}>
+                {platform.label}
+              </button>
+            {/each}
+          {/if}
+        </div>
+      </section>
+    {/if}
+
     <section class="section">
       <h3>{$t('profile.appLanguage')}</h3>
       <p class="hint">{$t('profile.appLanguageHint')}</p>
@@ -542,12 +616,12 @@
       <h3>{$t('profile.issuePool')}</h3>
       <p class="hint">{$t('profile.issuePoolHint')}</p>
       <div class="stats-grid stats-grid-3">
-        <button class="stat stat-clickable" on:click={() => handleShowIssueList('available')}>
-          <span class="stat-value">{stats?.remaining?.available ?? '-'}</span>
+        <button class="stat stat-clickable" disabled={countsPending} on:click={() => handleShowIssueList('available')}>
+          <span class="stat-value">{countsPending ? '-' : stats?.remaining?.available ?? '-'}</span>
           <span class="stat-label">{$t('profile.availableToSwipe')}</span>
         </button>
-        <button class="stat stat-clickable" on:click={() => handleShowIssueList('filtered')}>
-          <span class="stat-value">{stats?.remaining?.filtered ?? '-'}</span>
+        <button class="stat stat-clickable" disabled={countsPending} on:click={() => handleShowIssueList('filtered')}>
+          <span class="stat-value">{countsPending ? '-' : stats?.remaining?.filtered ?? '-'}</span>
           <span class="stat-label">{$t('profile.matchFilters')}</span>
         </button>
         <button class="stat stat-clickable" on:click={() => handleShowIssueList('all')}>
@@ -814,6 +888,11 @@
   .human-lang-chip:hover {
     border-color: var(--text-muted);
     color: var(--text-primary);
+  }
+
+  #platforms ~ .human-lang-chips .selected {
+    background: var(--text-primary);
+    color: var(--bg-primary);
   }
 
   .human-lang-chip.selected {

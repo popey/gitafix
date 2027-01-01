@@ -150,3 +150,23 @@ func (cfg settings) validate(service service) error {
 func validText(s string) bool {
 	return s != "" && len(s) <= 100 && strings.TrimSpace(s) == s && strings.IndexFunc(s, unicode.IsControl) < 0
 }
+
+// Platform is the public part of a configured source. Keep clients and
+// operator-supplied settings out of the response, even in serve-only mode.
+type Platform struct {
+	ID    string `json:"id"`
+	Label string `json:"label"`
+}
+
+func Platforms(clients map[string]*Client) []Platform {
+	enabled := make([]Platform, 0, len(clients))
+	for _, p := range []Platform{
+		{"github", "GitHub"}, {"gitlab", "GitLab"}, {"codeberg", "Codeberg"},
+		{"launchpad", "Launchpad"}, {"sourcehut", "SourceHut"},
+	} {
+		if clients[p.ID] != nil {
+			enabled = append(enabled, p)
+		}
+	}
+	return enabled
+}

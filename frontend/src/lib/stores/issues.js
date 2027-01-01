@@ -1,5 +1,5 @@
 import { writable, derived, get } from 'svelte/store';
-import { getIssues, recordSwipe, undoSwipe } from '../api/client.js';
+import { getIssues, recordSwipe, undoSwipe, updatePreferences } from '../api/client.js';
 
 export const issues = writable([]);
 export const currentIndex = writable(0);
@@ -25,6 +25,31 @@ const PRELOAD_THRESHOLD = 4;
 let generation = 0;
 let swipeGeneration = 0;
 
+// Profile may unmount before a save finishes. Serialize edits across
+// remounts, and invalidate preloads immediately, before sending the POST.
+let pendingSave;
+export const failedFilters = writable(null);
+
+export function saveFilters(preferences) {
+  resetIssues();
+  failedFilters.set(null);
+  const send = () => updatePreferences(preferences);
+  const request = pendingSave = (pendingSave ? pendingSave.then(send) : send())
+    .then(() => true, () => false)
+    .then(ok => {
+      if (pendingSave === request) {
+        pendingSave = undefined;
+        failedFilters.set(ok ? null : preferences);
+      }
+      return ok;
+    });
+  return request;
+}
+
+export function filtersReady() {
+  return pendingSave;
+}
+
 export async function fetchIssues() {
   if (get(loading)) return;
   const request = generation;
@@ -32,6 +57,8 @@ export async function fetchIssues() {
   error.set(null);
 
   try {
+    if (pendingSave) await pendingSave;
+    if (generation !== request || get(failedFilters)) return;
     const response = await getIssues(BATCH_SIZE);
     if (generation !== request) return;
     // Dedupe by issue ID to avoid showing same issue twice

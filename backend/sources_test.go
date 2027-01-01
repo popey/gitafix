@@ -33,7 +33,8 @@ func TestPrivateSourceSettings(t *testing.T) {
 	}
 	github.SetClient(clients["github"])
 	t.Cleanup(func() { github.SetClient(nil) })
-	h := testAPI(t)
+	testAPI(t)
+	h := newRouter(time.Time{}, netip.Addr{}, nil, sources.Platforms(clients))
 	cookie := call(t, h, nil, "POST", "session", "{}", 204).Result().Cookies()[0]
 	for _, resp := range []string{call(t, h, nil, "GET", "config", "", 200).Body.String(), call(t, h, cookie, "GET", "github/user/demo/profile", "", 502).Body.String()} {
 		if strings.Contains(resp, "private-") || strings.Contains(resp, "seeds") || strings.Contains(resp, "label_aliases") {
@@ -96,7 +97,7 @@ func TestRefreshReappliesFeedFilters(t *testing.T) {
 		t.Fatal("missing stale card")
 	}
 	p := new(feedProvider)
-	active := newRouter(time.Time{}, netip.Addr{}, workers.New(workers.Job{Provider: p, Interactive: true}))
+	active := newRouter(time.Time{}, netip.Addr{}, workers.New(workers.Job{Provider: p, Interactive: true}), []sources.Platform{{ID: "gitlab"}})
 	if response := call(t, active, cookie, "GET", "issues", "", 200).Body.String(); p.checks != 1 || !strings.Contains(response, `"issues":[]`) {
 		t.Fatalf("updated description no longer qualifies, response %s after %d checks", response, p.checks)
 	}

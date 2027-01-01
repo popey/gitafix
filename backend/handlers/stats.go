@@ -30,7 +30,7 @@ type IssueCounts struct {
 }
 
 // GetStats returns user statistics and remaining issue counts
-func GetStats(w http.ResponseWriter, r *http.Request) {
+func (feed Feed) GetStats(w http.ResponseWriter, r *http.Request) {
 	userID := accountID(r)
 
 	var stats StatsResponse
@@ -64,7 +64,7 @@ func GetStats(w http.ResponseWriter, r *http.Request) {
 		log.Printf("Error counting saved issues: %v", err)
 	}
 
-	filter, args, _, err := issueFilter(r.Context(), userID)
+	filter, args, _, err := feed.issueFilter(r.Context(), userID)
 	if err != nil {
 		http.Error(w, "Preferences unavailable", 500)
 		return

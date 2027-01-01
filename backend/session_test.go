@@ -13,6 +13,7 @@ import (
 
 	"gitafix/database"
 	"gitafix/models"
+	"gitafix/sources"
 )
 
 func testAPI(t *testing.T) http.Handler {
@@ -26,7 +27,7 @@ func testAPI(t *testing.T) http.Handler {
 			t.Fatal(err)
 		}
 	}
-	return newRouter(time.Now().Add(time.Hour), netip.Addr{}, nil)
+	return newRouter(time.Now().Add(time.Hour), netip.Addr{}, nil, []sources.Platform{{ID: "github"}, {ID: "gitlab"}, {ID: "sourcehut"}, {ID: "tracker"}})
 }
 
 func call(t *testing.T, h http.Handler, c *http.Cookie, method, path, body string, status int) *httptest.ResponseRecorder {
@@ -97,7 +98,7 @@ func TestLegacyMigration(t *testing.T) {
 	if _, err := database.DB.Exec("INSERT INTO user_preferences(user_id,languages) VALUES(?,?)", id, `["Python"]`); err != nil {
 		t.Fatal(err)
 	}
-	call(t, newRouter(time.Time{}, netip.Addr{}, nil), nil, "POST", "session", body, 409)
+	call(t, newRouter(time.Time{}, netip.Addr{}, nil, nil), nil, "POST", "session", body, 409)
 	c := call(t, h, nil, "POST", "session", body, 204).Result().Cookies()[0]
 	call(t, h, nil, "POST", "session", body, 409)
 	if !strings.Contains(call(t, h, c, "GET", "preferences", "", 200).Body.String(), "Python") {
