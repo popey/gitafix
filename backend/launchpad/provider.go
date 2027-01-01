@@ -4,6 +4,7 @@ package launchpad
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strconv"
 	"strings"
 	"time"
@@ -15,6 +16,8 @@ import (
 
 const api = "https://api.launchpad.net/devel/"
 const web = "https://bugs.launchpad.net/"
+
+var errPrivate = errors.New("Launchpad bug is no longer public")
 
 type provider struct {
 	client  *sources.Client
@@ -62,6 +65,7 @@ type task struct {
 }
 
 type bug struct {
+	started     time.Time
 	ID          int64
 	Self        string    `json:"self_link"`
 	Created     time.Time `json:"date_created"`
@@ -120,15 +124,27 @@ func (p provider) details(ctx context.Context, link string, cache map[string]ent
 	if e, ok := cache[link]; ok && time.Now().Before(e.expires) {
 		return e.bug, nil
 	}
-	var b bug
+	b := bug{started: time.Now().UTC()}
 	if _, err := issues.GetPublicJSON(ctx, p.client, link, &b); err != nil {
 		return bug{}, err
 	}
-	if b.ID <= 0 || api+"bugs/"+strconv.FormatInt(b.ID, 10) != link || b.Self != link || b.Private == nil || b.Visibility == "" {
+	if b.ID <= 0 || api+"bugs/"+strconv.FormatInt(b.ID, 10) != link || b.Self != link {
 		return bug{}, issues.ErrIncomplete
 	}
-	if *b.Private || b.Visibility != "Public" {
+	if b.Private != nil && *b.Private {
+		return bug{started: b.started}, errPrivate
+	}
+	switch b.Visibility {
+	case "Public":
+		if b.Private == nil {
+			return bug{}, issues.ErrIncomplete
+		}
+	case "Private", "Private Security", "Proprietary", "Embargoed":
+		return bug{started: b.started}, errPrivate
+	case "Public Security":
 		return bug{}, issues.ErrMissing
+	default:
+		return bug{}, issues.ErrIncomplete
 	}
 	if len(b.Duplicate) == 0 {
 		return bug{}, issues.ErrIncomplete
@@ -170,7 +186,7 @@ func (p provider) convert(t task, b bug, state issues.State) issues.Issue {
 		body += "\n\n" + note
 	}
 	return issues.Issue{Reference: p.reference(t), Title: b.Title, Body: body, Tags: tags, CreatedAt: b.Created, ClosedAt: t.Closed,
-		State: state, LanguageHint: p.seed.LanguageHint, LabelAliases: p.aliases}
+		State: state, LookupStarted: b.started, LanguageHint: p.seed.LanguageHint, LabelAliases: p.aliases}
 }
 
 func (p provider) Lookup(ctx context.Context, ref issues.Reference) (issues.Issue, error) {
@@ -204,6 +220,9 @@ func (p provider) Lookup(ctx context.Context, ref issues.Reference) (issues.Issu
 	}
 	// A task state alone cannot confirm public access to the bug text.
 	b, err := p.details(ctx, t.Bug, nil)
+	if err == errPrivate {
+		return issues.Issue{Reference: ref, State: issues.LookupUnavailable, LookupStarted: b.started}, nil
+	}
 	if err == issues.ErrMissing {
 		return missing, nil
 	}

@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"gitafix/database"
+	"gitafix/issues"
 	"gitafix/launchpad"
 	"gitafix/models"
 	"gitafix/sources"
@@ -24,9 +26,12 @@ func lpTask(target, status string) string {
 }
 
 type lpServer struct {
-	t       *testing.T
-	reads   int
-	private bool
+	t               *testing.T
+	reads           int
+	private         bool
+	privateAt       int
+	onPrivate       func()
+	onPackageSearch func()
 }
 
 func (s *lpServer) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -46,6 +51,9 @@ func (s *lpServer) RoundTrip(r *http.Request) (*http.Response, error) {
 		case "":
 			body = fmt.Sprintf(`{"start":0,"entries":[%s],"next_collection_link":"%s&memo=1&ws.start=1"}`, hit, r.URL)
 		case "1":
+			if r.URL.Path == "/devel/ubuntu/+source/example" && s.onPackageSearch != nil {
+				s.onPackageSearch()
+			}
 			body = fmt.Sprintf(`{"start":1,"entries":[%s]}`, hit)
 		default:
 			s.t.Fatal("unexpected page")
@@ -53,8 +61,11 @@ func (s *lpServer) RoundTrip(r *http.Request) (*http.Response, error) {
 	case "/devel/bugs/42":
 		s.reads++
 		body = lpBug
-		if s.private {
+		if s.private || s.reads == s.privateAt {
 			body = strings.ReplaceAll(body, "false", "true")
+			if s.onPrivate != nil {
+				s.onPrivate()
+			}
 		}
 	case "/devel/example/+bug/42":
 		body = lpTask("example", "Fix Released")
@@ -66,9 +77,8 @@ func (s *lpServer) RoundTrip(r *http.Request) (*http.Response, error) {
 	return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(body))}, nil
 }
 
-func TestLaunchpadTargets(t *testing.T) {
-	testAPI(t)
-	api := &lpServer{t: t}
+func launchpadClients(t *testing.T, api *lpServer) map[string]*sources.Client {
+	t.Helper()
 	clients, err := sources.Load(func(k string) string {
 		if k == "ISSUE_SOURCES" {
 			return `[{"platform":"launchpad","seeds":[{"id":"example"},{"id":"ubuntu/+source/example"}],"label_aliases":{"bitesize":"beginner"}}]`
@@ -78,6 +88,59 @@ func TestLaunchpadTargets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return clients
+}
+
+func TestLaunchpadPrivateRecheckDuringDiscovery(t *testing.T) {
+	for _, order := range []string{"before insert", "after insert"} {
+		t.Run(order, func(t *testing.T) {
+			testAPI(t)
+			api := &lpServer{t: t}
+			job := launchpad.Job(launchpadClients(t, api)["launchpad"])
+			ctx := job.DiscoveryContext(t.Context())
+			importTarget := func(i, want int) {
+				t.Helper()
+				page := job.Pages[i]
+				if added, err := issues.Import(ctx, page.Provider, page.Limit); err != nil || added != want {
+					t.Fatalf("target %d added %d, want %d, error %v", i, added, want, err)
+				}
+			}
+			importTarget(0, 1)
+			// The second target is new, so it can reuse the first public bug
+			// read. Confirm privacy either side of its attempted insert.
+			api.private = true
+			if order == "after insert" {
+				api.onPrivate = func() { importTarget(1, 1) }
+			}
+			if err := issues.RecheckURL(t.Context(), job.Provider, "https://bugs.launchpad.net/example/+bug/42"); err != nil {
+				t.Fatal(err)
+			}
+			if order == "before insert" {
+				importTarget(1, 0)
+			}
+			var count int
+			if err := database.DB.QueryRow("SELECT count(*) FROM issues WHERE state='open'").Scan(&count); err != nil || count != 0 {
+				t.Fatalf("still open: %d, error %v", count, err)
+			}
+			// A new sweep gets fresh evidence that the bug is public again.
+			api.private = false
+			ctx = job.DiscoveryContext(t.Context())
+			if order == "before insert" {
+				importTarget(1, 1)
+			} else {
+				importTarget(1, 0)
+			}
+			if err := database.DB.QueryRow("SELECT count(*) FROM issues WHERE state='open'").Scan(&count); err != nil || count != 1 {
+				t.Fatalf("reopened: %d, error %v", count, err)
+			}
+		})
+	}
+}
+
+func TestLaunchpadTargets(t *testing.T) {
+	testAPI(t)
+	api := &lpServer{t: t}
+	clients := launchpadClients(t, api)
 	job := launchpad.Job(clients["launchpad"])
 	for i, want := range []int{2, 0} {
 		if result := job.Discover(t.Context()); result.Err != nil || result.Added != want || api.reads != 2*i+1 {
@@ -101,25 +164,70 @@ func TestLaunchpadTargets(t *testing.T) {
 		t.Fatal(err)
 	}
 	jobs := issueWorkers(clients, false)
-	check := func(url, want string) {
+	reader := call(t, h, nil, "POST", "session", "{}", 204).Result().Cookies()[0]
+	checkFeed := func(want int) {
 		t.Helper()
-		if err := jobs.RecheckURL(t.Context(), url); err != nil {
-			t.Fatal(err)
+		items := decodeResponse[models.IssuesResponse](t, call(t, h, reader, "GET", "issues", "", 200)).Issues
+		if len(items) != want {
+			t.Fatalf("second reader sees %d tasks, want %d", len(items), want)
+		}
+	}
+	check := func(url, projectState, packageState string) {
+		t.Helper()
+		if url != "" {
+			if err := jobs.RecheckURL(t.Context(), url); err != nil {
+				t.Fatal(err)
+			}
 		}
 		rows := decodeResponse[models.SavedIssuesResponse](t, call(t, h, cookie, "GET", "saved", "", 200)).SavedIssues
 		got := map[string]string{}
 		for _, r := range rows {
 			got[r.Issue.URL] = r.Issue.State
 		}
-		if len(rows) != 2 || got[project] != "closed" || got[pkg] != want {
+		if len(rows) != 2 || got[project] != projectState || got[pkg] != packageState {
 			t.Fatal(got)
 		}
 	}
-	check(project, "open")
-	check(pkg, "open")
+	// The first target refreshes while public, then the second sees a
+	// private bug in the same sweep. Neither may stay in discovery.
+	checkFeed(2)
+	// A public recheck during pagination still predates the private
+	// bug request. The page start alone cannot order these observations.
+	api.onPackageSearch = func() {
+		api.onPackageSearch = nil
+		if err := jobs.RecheckURL(t.Context(), pkg); err != nil {
+			t.Fatal(err)
+		}
+		api.privateAt = api.reads + 1
+	}
+	discover := func() {
+		t.Helper()
+		if result := job.Discover(t.Context()); result.Err != nil || result.Added != 0 {
+			t.Fatal(result)
+		}
+	}
+	discover()
+	checkFeed(0)
+	check("", "unavailable", "unavailable")
+
+	// A fresh public import restores the same saved rows. A bug-level
+	// privacy change on a single URL recheck must also retire both.
+	discover()
+	checkFeed(2)
 	api.private = true
-	check(pkg, "unavailable")
-	if api.reads != 6 {
+	check(pkg, "unavailable", "unavailable")
+	checkFeed(0)
+
+	// A completed task only closes that target.
+	api.private = false
+	discover()
+	check(project, "closed", "open")
+	checkFeed(1)
+	check(pkg, "closed", "open")
+	api.private = true
+	check(pkg, "closed", "unavailable")
+	checkFeed(0)
+	if api.reads != 14 {
 		t.Fatal(api.reads)
 	}
 }

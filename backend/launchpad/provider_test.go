@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"gitafix/issues"
 	"gitafix/sources"
@@ -89,6 +90,7 @@ func TestDiscovery(t *testing.T) {
 		{strings.ReplaceAll(list, "/app", "/other")},
 		{list, "404"}, {list, strings.Replace(details, "false", "true", 1)},
 		{list, strings.Replace(details, "Public", "Private Security", 1)},
+		{list, strings.Replace(details, "Public", "Public Security", 1)},
 		{list, strings.Replace(details, "null", `"https://api.launchpad.net/devel/bugs/2"`, 1)},
 		{list, strings.Replace(details, "easy", "other", 1)},
 	} {
@@ -117,7 +119,12 @@ func TestLookup(t *testing.T) {
 		t.Fatal(hits, err)
 	}
 	ref := hits[0].Reference
-	for _, tc := range [][]string{{"404"}, {hit, "404"}, {hit, strings.Replace(details, "false", "true", 1)}, {strings.Replace(hit, "Confirmed", "In Progress", 1), details}} {
+	for _, private := range []string{strings.Replace(details, "false", "true", 1), strings.Replace(details, "Public", "Private Security", 1)} {
+		if item, err := fixture(t, hit, private).Lookup(t.Context(), ref); err != nil || item.State != issues.LookupUnavailable || item.Reference != ref {
+			t.Fatal(item, err)
+		}
+	}
+	for _, tc := range [][]string{{"404"}, {hit, "404"}, {strings.Replace(hit, "Confirmed", "In Progress", 1), details}} {
 		if item, err := fixture(t, tc...).Lookup(t.Context(), ref); err != nil || item.State != issues.Unavailable || item.Reference != ref {
 			t.Fatal(item, err)
 		}
@@ -146,6 +153,7 @@ func TestIncompleteRefresh(t *testing.T) {
 	}
 	ref := hits[0].Reference
 	for _, body := range []string{
+		strings.Replace(details, "Public", "invalid", 1),
 		strings.Replace(details, `"description":"Please update the tutorial.",`, "", 1),
 		strings.Replace(details, `"Please update the tutorial."`, "null", 1),
 		strings.Replace(details, `"easy"`, "null", 1),
@@ -211,6 +219,33 @@ func TestFreshVisibilitySupersedesCachedBug(t *testing.T) {
 		got, err := p.Discover(ctx, q)
 		if err != nil || (len(got) == 1) != (target == "app") {
 			t.Fatal(target, got, err)
+		}
+	}
+}
+
+func TestVisibilityWithdrawal(t *testing.T) {
+	const identity = `{"id":1,"self_link":"https://api.launchpad.net/devel/bugs/1",`
+	// Either signal can confirm the loss of visibility, even when the
+	// rest of the record is redacted. Storage failures must propagate.
+	q := issues.Discovery{Limit: 10, HideLookup: func(key string, started time.Time) error {
+		if key != api+"bugs/1" || started.IsZero() {
+			t.Fatal(key)
+		}
+		return context.Canceled
+	}}
+	for _, body := range []string{identity + `"private":true}`, identity + `"information_type":"Private Security"}`} {
+		if _, err := fixture(t, list, body).Discover(t.Context(), q); err != context.Canceled {
+			t.Fatal(body, err)
+		}
+	}
+	q.HideLookup = func(string, time.Time) error {
+		t.Fatal("unconfirmed withdrawal")
+		return nil
+	}
+	for _, body := range []string{"403", "timeout", "429", identity + `"private":false}`,
+		strings.Replace(identity, `"id":1`, `"id":2`, 1) + `"private":true}`} {
+		if _, err := fixture(t, list, body).Discover(t.Context(), q); err == nil {
+			t.Fatal(body)
 		}
 	}
 }

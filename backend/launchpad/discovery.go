@@ -124,6 +124,14 @@ func (p provider) Discover(ctx context.Context, q issues.Discovery) ([]issues.Is
 			}
 		}
 		b, err := p.details(ctx, t.Bug, cache)
+		if err == errPrivate {
+			if q.HideLookup != nil {
+				if err := q.HideLookup(t.Bug, b.started); err != nil {
+					return nil, err
+				}
+			}
+			continue
+		}
 		if err == issues.ErrMissing {
 			continue
 		}

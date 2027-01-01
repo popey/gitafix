@@ -286,7 +286,10 @@ The task API link identifies the issue, the target link identifies its
 project, and the bug link is the lookup key. In a disposable trial, save
 a task and check its target-specific `bugs.launchpad.net` link on reload.
 When one task reaches Fix Released, its save is retained as closed.
-Another target for the same bug can still be open.
+Another target for the same bug can still be open. If Launchpad confirms
+the bug is private, all open tasks for it leave discovery and saves remain.
+If a task becomes unavailable during a scan, a new target sharing its
+cached bug may wait for a fresh public read on the next scan.
 
 #### Other source settings
 
