@@ -89,6 +89,13 @@ jobs:
           command -v sqlite3 || (sudo apt-get update && sudo apt-get install -y sqlite3)
           npx playwright install --with-deps chromium
       - run: npm run test:browser
+        env:
+          SCREENSHOT_DIR: ${{ runner.temp }}/platform-screenshots
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: platform-screenshots
+          path: ${{ runner.temp }}/platform-screenshots/*.png
+          if-no-files-found: error
       - run: npm audit --audit-level=high
 
   containers:

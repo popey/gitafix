@@ -11,6 +11,7 @@ import (
 
 	"gitafix/database"
 	"gitafix/models"
+	"gitafix/sources"
 
 	"github.com/go-chi/chi/v5"
 )
@@ -143,7 +144,7 @@ func callGetIssues(t *testing.T, userID string, limit int) models.IssuesResponse
 	t.Helper()
 
 	router := chi.NewRouter()
-	router.Get("/api/issues", Feed{}.GetIssues)
+	router.Get("/api/issues", Feed{Platforms: []sources.Platform{{ID: "github"}}}.GetIssues)
 
 	url := fmt.Sprintf("/api/issues?limit=%d", limit)
 	req := httptest.NewRequest("GET", url, nil).WithContext(context.WithValue(context.Background(), accountKey{}, userID))
@@ -689,7 +690,7 @@ func TestGetIssuesRejectsInvalidUserID(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/api/issues?user_id=test-user-100", nil)
 	w := httptest.NewRecorder()
 	req.Header.Set("X-Gitafix", "1")
-	SameOrigin(http.HandlerFunc(Feed{}.GetIssues)).ServeHTTP(w, req)
+	SameOrigin(http.HandlerFunc(Feed{Platforms: []sources.Platform{{ID: "github"}}}.GetIssues)).ServeHTTP(w, req)
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("Expected status 400, got %d", w.Code)
 	}

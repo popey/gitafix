@@ -155,8 +155,11 @@ array replaces the default. Use `[]` to stop
 all outbound source requests, including profile lookups, without deleting
 cached issues or saves. `-serve-only` also suppresses these requests.
 
-Set this in the backend environment or a private Compose `.env`. Keep all
-operator settings out of the public `config.json` and `/api/config`.
+Set this in the backend environment or a private Compose `.env`. Keep
+operator settings out of the public `config.json`. Only platform IDs and
+display names from the configured sources appear in `/api/config`. This
+also applies in `-serve-only` mode, which serves cached issues without
+contacting providers. With `[]`, discovery is empty.
 
 ```dotenv
 ISSUE_SOURCES='[{"platform":"github","requests_per_minute":300,"timeout_seconds":20}]'
@@ -277,6 +280,21 @@ In detail view, Skip/Save advances to the next issue instead of closing, so you 
 - **Reset Account** - Start fresh with a new anonymous ID and clean slate
 
 All settings auto-save when changed.
+
+### Issue platforms
+
+In **Profile → Settings**, follow all enabled platforms (the default) or
+select one or more by name. The default includes future additions. Choosing
+each platform individually keeps the list fixed. No linked account is
+needed. A platform with no matches contributes no cards. A disabled platform
+stays selected but contributes nothing until enabled again. With one source,
+the picker is hidden. If a choice becomes unavailable, Settings offers a
+reset to all enabled platforms. Saves, swipe history and the full catalogue
+remain accessible.
+
+`POST /api/preferences` accepts `platforms` as a nonempty array of distinct
+enabled IDs. Send `null` to follow all enabled platforms. Omitting the field
+preserves the existing choice. Invalid IDs and empty arrays return HTTP 400.
 
 ### Favorites & Blocks
 

@@ -1,7 +1,8 @@
 <script>
   import { onMount, onDestroy } from 'svelte';
   import SwipeCard from './SwipeCard.svelte';
-  import { issues, currentIndex, loading, error, fetchIssues, swipe, currentIssue, remainingCount } from '../stores/issues.js';
+  import { issues, currentIndex, loading, error, fetchIssues, swipe, failedFilters } from '../stores/issues.js';
+  import { view } from '../stores/user.js';
   import { showToast } from '../stores/toast.js';
   import { t } from '../i18n/index.js';
 
@@ -131,6 +132,11 @@
       <div class="spinner"></div>
       <p>{$t('cardStack.loadingIssues')}</p>
     </div>
+  {:else if $failedFilters}
+    <div class="error" role="alert">
+      <p>{$t('onboarding.saveFailed')}</p>
+      <button on:click={() => view.set('settings')}>{$t('profileTabs.settings')}</button>
+    </div>
   {:else if $error && !currentCard}
     <div class="error">
       <p>{$t('cardStack.failedToLoad')}</p>
@@ -140,6 +146,7 @@
     <div class="empty">
       <p>{$t('cardStack.noMoreIssues')}</p>
       <p class="hint">{$t('cardStack.checkBackLater')}</p>
+      <button on:click={() => view.set('settings')}>{$t('profileTabs.settings')}</button>
       <button on:click={() => fetchIssues()}>{$t('common.retry')}</button>
     </div>
   {:else}
@@ -216,7 +223,8 @@
     to { transform: rotate(360deg); }
   }
 
-  .error button {
+  .empty button, .error button {
+    margin-inline: 4px;
     margin-top: 16px;
     padding: 10px 20px;
     background: var(--text-primary);

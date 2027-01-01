@@ -112,7 +112,7 @@ func main() {
 	if port == "" {
 		port = "5010"
 	}
-	server := &http.Server{Addr: ":" + port, Handler: newRouter(deadline, proxy, jobs),
+	server := &http.Server{Addr: ":" + port, Handler: newRouter(deadline, proxy, jobs, sources.Platforms(clients)),
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second,
 		WriteTimeout: 60 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 32 << 10}
 	log.Printf("Starting gitafix server on port %s", port)
@@ -135,20 +135,21 @@ func issueWorkers(clients map[string]*sources.Client, serveOnly bool) *workers.W
 	return workers.New(jobs...)
 }
 
-func newRouter(deadline time.Time, proxy netip.Addr, jobs *workers.Workers) http.Handler {
+func newRouter(deadline time.Time, proxy netip.Addr, jobs *workers.Workers, platforms []sources.Platform) http.Handler {
+	feed := handlers.Feed{Workers: jobs, Platforms: platforms}
 	r := chi.NewRouter()
 	r.Use(middleware.Recoverer)
 	r.Get("/api/health", handlers.HealthCheck)
 	r.Route("/api", func(r chi.Router) {
 		r.Use(appmiddleware.NewRateLimiter(100, time.Minute, proxy).Limit)
-		r.Get("/config", handlers.GetConfig)
+		r.Get("/config", feed.GetConfig)
 		r.Group(func(r chi.Router) {
 			r.Use(handlers.SameOrigin)
 			r.Post("/session", handlers.StartSession(deadline))
 			r.Group(func(r chi.Router) {
 				r.Use(handlers.RequireSession)
 				r.Get("/session", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) })
-				r.Get("/issues", handlers.Feed{Workers: jobs}.GetIssues)
+				r.Get("/issues", feed.GetIssues)
 				r.Post("/swipe", handlers.RecordSwipe)
 				r.Post("/swipe/undo", handlers.UndoSwipe)
 				r.Post("/saved", handlers.SaveIssue)
@@ -156,14 +157,14 @@ func newRouter(deadline time.Time, proxy netip.Addr, jobs *workers.Workers) http
 				r.Delete("/saved", handlers.DeleteSavedIssue)
 				r.Get("/saved/ranked", handlers.GetRankedSavedIssues)
 				r.Get("/preferences", handlers.GetPreferences)
-				r.Post("/preferences", handlers.UpdatePreferences)
+				r.Post("/preferences", feed.UpdatePreferences)
 				r.Post("/user/delete", handlers.DeleteUser)
 
 				// GitHub profile lookup
 				r.Get("/github/user/{username}/profile", handlers.GetGitHubUserProfile)
 
 				// User stats
-				r.Get("/stats", handlers.GetStats)
+				r.Get("/stats", feed.GetStats)
 
 				// Favorites (repos/orgs user wants to see more of)
 				r.Get("/favorites", handlers.Favorites.List)
@@ -178,7 +179,7 @@ func newRouter(deadline time.Time, proxy netip.Addr, jobs *workers.Workers) http
 				// Issue flags (user reports - admin-only visibility in reports)
 				r.Post("/issues/{issueID}/flag", handlers.FlagIssue)
 
-				r.Get("/library/{list}", handlers.Library)
+				r.Get("/library/{list}", feed.Library)
 				r.Get("/site-stats", handlers.GetAdminStats)
 			})
 		})

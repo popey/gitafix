@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { get } from 'svelte/store';
 import { blocks, favorites, hasTarget, issueTarget, targetLabel } from '../src/lib/stores/favorites.js';
 import {
-  currentIssue, error, issues, lastSwipe, loading, remainingCount,
+  currentIssue, error, fetchIssues, failedFilters, saveFilters, issues, lastSwipe, loading, remainingCount,
   resetIssues, swipe, undoLastSwipe
 } from '../src/lib/stores/issues.js';
 
@@ -251,4 +251,43 @@ test('a delayed initial list cannot undo a block or favourite', async t => {
     await initial;
     assert.deepEqual(get(list), [existing, target]);
   }
+});
+
+test('filter writes serialize, invalidate preloads and gate a remounted feed', async t => {
+  const next = mockApi(t);
+  const stale = fetchIssues();
+  const previous = next(feed);
+  const first = saveFilters({ platforms: ['github'] });
+  const saving = next('/api/preferences');
+  const second = saveFilters({ platforms: ['gitlab'] });
+  const replacement = fetchIssues();
+  await finishFeed(previous, cards(1));
+  await stale;
+  assert.equal(get(currentIssue), null);
+  assert.equal(get(loading), true);
+  saving.reply({});
+  await first;
+  const last = next('/api/preferences');
+  assert.deepEqual(last.body.platforms, ['gitlab']);
+  last.reply({});
+  await second;
+  await finishFeed(next(feed), cards(2));
+  await replacement;
+  assert.equal(get(currentIssue).id, 2);
+});
+
+test('failed filter change keeps cards hidden until a successful retry', async t => {
+  const next = mockApi(t);
+  const selection = { platforms: ['gitlab'] };
+  issues.set(cards(1));
+  const saving = saveFilters(selection);
+  next('/api/preferences').reply({}, 503);
+  assert.equal(await saving, false);
+  await fetchIssues();
+  assert.deepEqual(get(failedFilters), selection);
+  assert.equal(get(currentIssue), null);
+  const retry = saveFilters(selection);
+  next('/api/preferences').reply({});
+  assert.equal(await retry, true);
+  assert.equal(get(failedFilters), null);
 });

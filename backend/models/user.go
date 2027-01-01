@@ -10,6 +10,7 @@ type User struct {
 }
 
 type UserPreferences struct {
+	Platforms          []string           `json:"platforms"`
 	GitHubUsername     string             `json:"github_username,omitempty"`
 	Languages          []string           `json:"languages"`       // Programming languages
 	HumanLanguages     []string           `json:"human_languages"` // Written/spoken languages for issue filtering (ISO 639-1 codes)

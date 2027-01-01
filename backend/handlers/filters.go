@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 
 	"gitafix/config"
@@ -13,13 +14,14 @@ import (
 
 // Use the same definition of a match for discovery and the profile counters
 // and lists. The caller aliases issues as i.
-func issueFilter(ctx context.Context, userID string) (string, []any, string, error) {
+func (feed Feed) issueFilter(ctx context.Context, userID string) (string, []any, string, error) {
 	var langs, humans, username string
+	var selection sql.NullString
 	var age, stars int
 	err := database.DB.QueryRowContext(ctx, `
   SELECT COALESCE(languages,'[]'),COALESCE(human_languages,'[]'),
-    COALESCE(issue_age_preference,0),COALESCE(min_repo_stars,0),COALESCE(github_username,'')
-  FROM user_preferences WHERE user_id=?`, userID).Scan(&langs, &humans, &age, &stars, &username)
+    COALESCE(issue_age_preference,0),COALESCE(min_repo_stars,0),COALESCE(github_username,''),platforms
+  FROM user_preferences WHERE user_id=?`, userID).Scan(&langs, &humans, &age, &stars, &username, &selection)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return "", nil, "", err
 	}
@@ -43,6 +45,31 @@ func issueFilter(ctx context.Context, userID string) (string, []any, string, err
    AND b.platform=i.platform AND b.host=i.host AND b.target_id=i.namespace_id)
  `
 	args := []any{userID, userID}
+	var selected []string
+	if selection.Valid {
+		if err := json.Unmarshal([]byte(selection.String), &selected); err != nil {
+			return "", nil, "", err
+		}
+	}
+	// Intersect at read time. An unavailable explicit selection stays empty
+	// until the reader changes it or the source returns.
+	var placeholders []string
+	column := "i.platform"
+	for _, p := range feed.Platforms {
+		if !selection.Valid || slices.Contains(selected, p.ID) {
+			placeholders = append(placeholders, "?")
+			args = append(args, p.ID)
+		}
+	}
+	// An index on (platform, host, ...) can force a full sort of the
+	// catalogue for a date-ordered library page. For broad selections,
+	// unary + lets SQLite use the date or language index instead. Keep
+	// the platform index available for narrow single-source searches.
+	if !selection.Valid || len(placeholders) > 1 || slices.Contains(selected, "github") {
+		column = "+i.platform"
+	}
+	// SQLite defines IN () as false.
+	filter += " AND " + column + " IN (" + strings.Join(placeholders, ",") + ") "
 	if stars > 0 {
 		// A missing count cannot satisfy an explicit minimum.
 		filter += " AND i.repo_stars>=? "

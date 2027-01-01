@@ -23,12 +23,13 @@ test('project metrics hide missing counts and keep known zeroes', async () => {
   assert.doesNotMatch(forks, /fa-star|fa-users/);
 });
 
-test('all locales explain the programming language and star filters', async () => {
+test('all locales explain the programming language, star and platform filters', async () => {
   const locales = new URL('../src/lib/i18n/locales/', import.meta.url);
   for (const file of await readdir(locales)) {
     if (!file.endsWith('.json')) continue;
     const { profile } = JSON.parse(await readFile(new URL(file, locales), 'utf8'));
-    for (const key of ['programmingLanguagesHint', 'projectStars', 'starHint']) {
+    for (const key of ['programmingLanguagesHint', 'projectStars', 'starHint',
+      'platforms', 'platformHint', 'allPlatforms', 'platformUnavailable']) {
       assert.ok(profile[key]?.trim(), `${file} missing ${key}`);
     }
   }

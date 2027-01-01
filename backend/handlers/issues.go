@@ -10,10 +10,14 @@ import (
 	"gitafix/database"
 	"gitafix/github"
 	"gitafix/models"
+	"gitafix/sources"
 	"gitafix/workers"
 )
 
-type Feed struct{ Workers *workers.Workers }
+type Feed struct {
+	Workers   *workers.Workers
+	Platforms []sources.Platform
+}
 
 func (feed Feed) GetIssues(w http.ResponseWriter, r *http.Request) {
 	limitStr := r.URL.Query().Get("limit")
@@ -35,7 +39,7 @@ func (feed Feed) GetIssues(w http.ResponseWriter, r *http.Request) {
 	// Update user's last active timestamp
 	github.UpdateUserLastActive(userID)
 
-	filter, params, githubUsername, err := issueFilter(r.Context(), userID)
+	filter, params, githubUsername, err := feed.issueFilter(r.Context(), userID)
 	if err != nil {
 		http.Error(w, "Preferences unavailable", 500)
 		return

@@ -1,7 +1,9 @@
 package handlers
 
 import (
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"log"
 	"net/http"
 	"time"
@@ -14,10 +16,14 @@ import (
 func GetPreferences(w http.ResponseWriter, r *http.Request) {
 	userID := accountID(r)
 	var prefs models.UserPreferences
+	var selection sql.NullString
 	var languagesJSON, humanLanguagesJSON, frameworksJSON, orgsJSON, tagWeightsJSON string
 
 	err := database.DB.QueryRow(`
-		SELECT languages, COALESCE(human_languages, '["en"]'), frameworks, organizations, issue_age_preference, COALESCE(min_repo_stars, 0), tag_weights
+		SELECT COALESCE(languages, '[]'), COALESCE(human_languages, '["en"]'),
+			COALESCE(frameworks, '[]'), COALESCE(organizations, '[]'),
+			COALESCE(issue_age_preference, 0), COALESCE(min_repo_stars, 0),
+			COALESCE(tag_weights, '{}'), platforms
 		FROM user_preferences WHERE user_id = ?
 	`, userID).Scan(
 		&languagesJSON,
@@ -26,10 +32,18 @@ func GetPreferences(w http.ResponseWriter, r *http.Request) {
 		&orgsJSON,
 		&prefs.IssueAgePreference,
 		&prefs.MinRepoStars,
-		&tagWeightsJSON,
+		&tagWeightsJSON, &selection,
 	)
 
-	if err != nil {
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		http.Error(w, "Preferences unavailable", 500)
+		return
+	}
+	if selection.Valid && json.Unmarshal([]byte(selection.String), &prefs.Platforms) != nil {
+		http.Error(w, "Preferences unavailable", 500)
+		return
+	}
+	if errors.Is(err, sql.ErrNoRows) {
 		// Return default preferences if not found
 		prefs = models.UserPreferences{
 			GitHubUsername:     "", // Never expose in response
@@ -76,8 +90,9 @@ func GetPreferences(w http.ResponseWriter, r *http.Request) {
 var validMinRepoStars = map[int]bool{0: true, 1: true, 10: true, 100: true, 1000: true, 10000: true}
 var validIssueAgePreference = map[int]bool{0: true, 7: true, 30: true, 90: true, 365: true}
 
-func UpdatePreferences(w http.ResponseWriter, r *http.Request) {
+func (feed Feed) UpdatePreferences(w http.ResponseWriter, r *http.Request) {
 	var req struct {
+		Platforms          json.RawMessage    `json:"platforms"`
 		GitHubUsername     string             `json:"github_username"`
 		Languages          []string           `json:"languages"`
 		HumanLanguages     []string           `json:"human_languages"`
@@ -93,6 +108,30 @@ func UpdatePreferences(w http.ResponseWriter, r *http.Request) {
 	}
 
 	userID := accountID(r)
+
+	// Omission preserves the saved choice for older clients. Only an
+	// explicit null switches back to following all enabled platforms.
+	var selection any
+	if req.Platforms != nil && string(req.Platforms) != "null" {
+		var ids []string
+		if json.Unmarshal(req.Platforms, &ids) != nil || len(ids) == 0 || len(ids) > len(feed.Platforms) {
+			http.Error(w, "Invalid platforms", http.StatusBadRequest)
+			return
+		}
+		available := make(map[string]bool)
+		for _, p := range feed.Platforms {
+			available[p.ID] = true
+		}
+		for _, id := range ids {
+			if !available[id] {
+				http.Error(w, "Unknown or duplicate platform", http.StatusBadRequest)
+				return
+			}
+			delete(available, id)
+		}
+		data, _ := json.Marshal(ids)
+		selection = string(data)
+	}
 
 	// Validate min_repo_stars (must be one of the valid options)
 	if !validMinRepoStars[req.MinRepoStars] {
@@ -191,8 +230,8 @@ func UpdatePreferences(w http.ResponseWriter, r *http.Request) {
 	}
 
 	_, err := database.DB.Exec(`
-		INSERT INTO user_preferences (user_id, github_username, languages, human_languages, frameworks, organizations, issue_age_preference, min_repo_stars, tag_weights, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO user_preferences (user_id, github_username, languages, human_languages, frameworks, organizations, issue_age_preference, min_repo_stars, tag_weights, updated_at, platforms)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(user_id) DO UPDATE SET
 			github_username = excluded.github_username,
 			languages = excluded.languages,
@@ -202,8 +241,9 @@ func UpdatePreferences(w http.ResponseWriter, r *http.Request) {
 			issue_age_preference = excluded.issue_age_preference,
 			min_repo_stars = excluded.min_repo_stars,
 			tag_weights = excluded.tag_weights,
+			platforms = CASE WHEN ? THEN excluded.platforms ELSE user_preferences.platforms END,
 			updated_at = excluded.updated_at
-	`, userID, githubUsername, languagesJSON, humanLanguagesJSON, frameworksJSON, orgsJSON, req.IssueAgePreference, req.MinRepoStars, tagWeightsJSON, time.Now())
+	`, userID, githubUsername, languagesJSON, humanLanguagesJSON, frameworksJSON, orgsJSON, req.IssueAgePreference, req.MinRepoStars, tagWeightsJSON, time.Now(), selection, req.Platforms != nil)
 
 	if err != nil {
 		http.Error(w, "Failed to update preferences", http.StatusInternalServerError)
