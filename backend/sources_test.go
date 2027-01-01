@@ -46,7 +46,7 @@ func TestServeOnlyAndUnimplementedSources(t *testing.T) {
 	clients, err := sources.Load(func(name string) string {
 		switch name {
 		case "ISSUE_SOURCES":
-			return `[{"platform":"github"},{"platform":"gitlab","seeds":[{"id":"1"}]}]`
+			return `[{"platform":"github"},{"platform":"gitlab","seeds":[{"id":"1"}]},{"platform":"codeberg","seeds":[{"id":"example/tools"}]}]`
 		case "GITHUB_TOKEN":
 			return "example"
 		}
@@ -59,6 +59,7 @@ func TestServeOnlyAndUnimplementedSources(t *testing.T) {
 	for _, serveOnly := range []bool{true, false} {
 		if !serveOnly {
 			delete(clients, "github")
+			delete(clients, "gitlab")
 		}
 		jobs := issueWorkers(clients, serveOnly)
 		if err := jobs.RecheckURL(t.Context(), "https://github.com/example/demo/issues/1"); err != sources.ErrDisabled {

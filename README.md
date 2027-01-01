@@ -1,8 +1,8 @@
 # gitafix
 
-> Tinder for GitHub Issues - swipe to find your next open source contribution
+> Tinder for open source issues - swipe to find your next open source contribution
 
-gitafix helps developers discover beginner-friendly GitHub issues through a card-based swipe interface. Swipe right to save issues you want to tackle, left to skip. No decision paralysis - just quick binary choices.
+gitafix helps developers discover beginner-friendly issues from GitHub and optionally GitLab.com through a card-based swipe interface. Swipe right to save issues you want to tackle, left to skip. No decision paralysis - just quick binary choices.
 
 ## Features
 
@@ -21,7 +21,7 @@ gitafix helps developers discover beginner-friendly GitHub issues through a card
 **Backend:**
 - Go with Chi router
 - SQLite database
-- GitHub API integration
+- GitHub and GitLab.com REST APIs
 
 **Frontend:**
 - Svelte 5
@@ -107,7 +107,7 @@ returned as a string in `external_id`. Other sources omit `github_id`.
 Older databases lack repository and owner IDs. Gitafix gives those rows
 provisional, case-insensitive `path:` keys and resolves matching keys
 when GitHub supplies verified repository metadata. GitHub remains the
-only active source in this release.
+default source.
 
 The first startup rebuilds the issues table and indexes in a transaction.
 Rehearse on a private restore and allow space for the old and new tables,
@@ -150,8 +150,8 @@ read-only token limited to public data. Never grant private repository access.
 
 ### Private issue source settings
 
-GitHub is the only active importer. Leave `ISSUE_SOURCES` unset or empty for
-GitHub alone. An explicit JSON array replaces the default. Use `[]` to stop
+Leave `ISSUE_SOURCES` unset or empty for GitHub alone. An explicit JSON
+array replaces the default. Use `[]` to stop
 all outbound source requests, including profile lookups, without deleting
 cached issues or saves. `-serve-only` also suppresses these requests.
 
@@ -187,25 +187,59 @@ Restarting the server resets the in-memory position to the first page.
 Authenticated issue refreshes check repository visibility. PR activity searches
 use anonymous access because those results omit repository visibility.
 
-The backend validates settings for future importers at startup. Including
-one of these entries prepares a client but makes no requests until its
-adapter is available. Use one entry per platform with 1 to 100 distinct
-operator-approved seeds. GitHub retains its built-in label and language
-searches and accepts only the two budget settings.
+#### GitLab.com (opt-in)
+
+To keep GitHub and add GitLab.com, replace the example project ID with the
+numeric ID of a public project you approve. Use one GitLab entry with 1 to
+100 distinct IDs, each written as a JSON string. Omit the GitHub entry to
+run GitLab alone.
+
+```dotenv
+ISSUE_SOURCES='[{"platform":"github"},{"platform":"gitlab","seeds":[{"id":"123","language_hint":"Go"}],"label_aliases":{"first steps":"beginner"}}]'
+```
+
+All GitLab requests are anonymous, even if `GITLAB_TOKEN` is set. Leave it
+empty. There is no instance-wide issue search or support for self-managed
+hosts. Anonymous project details can omit archive status. Gitafix queries
+the [Projects API](https://docs.gitlab.com/api/projects/) for public,
+unarchived projects with the ID range restricted to the single seed. It
+skips identified forks. GitLab can omit the fork relationship from public
+responses, so check the project when choosing seeds.
+
+Each six-hour poll scans up to four pages of 25 recently updated, labelled
+[project issues](https://docs.gitlab.com/api/issues/#list-all-project-issues)
+per seed. Only open, non-confidential issues of type `issue` qualify.
+Gitafix matches beginner labels and aliases locally and keeps the first
+spelling of each equivalent label. Older issues on busy projects may fall
+outside the scan. Each scan shares one project lookup across its pages and
+fetches language percentages once when there are matches. The largest
+share supplies the project language, with ties broken by name. Allow up to
+six requests per project plus two per recheck. Scheduled scans wait for
+local capacity. At one request per minute, interactive checks are disabled.
+
+Rechecks use the numeric project ID and project-local issue number (IID).
+The GitLab issue ID identifies the saved row. A rename updates the checked
+link, including nested groups and both `/-/issues/` and `/-/work_items/`
+links. A move that creates a new issue ID leaves the original save and
+swipe history attached to the unavailable original. Discovery can import
+the new issue separately if its destination is configured. Removing a
+seed while keeping GitLab enabled retires its recommendations on recheck
+without contacting that project. Disabling the whole source leaves the
+cache intact.
+
+#### Other source settings
+
+The backend validates the following settings for future importers at
+startup. Including an entry prepares a client but makes no requests.
+Use one entry per platform with 1 to 100 distinct operator-approved seeds.
+GitHub retains its built-in label and language searches and accepts only
+the two budget settings.
 
 | Platform | Service | Example seed ID | Credential policy |
 | --- | --- | --- | --- |
-| `gitlab` | [GitLab.com](https://docs.gitlab.com/api/projects/) | `123` (numeric project ID as a string) | `GITLAB_TOKEN` |
 | `codeberg` | [Codeberg](https://forgejo.org/docs/latest/user/api/usage/) | `example/tools` | `CODEBERG_TOKEN` |
 | `launchpad` | [Launchpad](https://api.launchpad.net/devel/) | `example` or `ubuntu/+source/example` | Anonymous only |
 | `sourcehut` | [todo.sr.ht](https://docs.sourcehut.org/todo.sr.ht/) | Tracker resource ID | This configuration requires `SOURCEHUT_TOKEN` |
-
-For example, to validate a GitLab project, a language hint and a local
-beginner label alongside the default GitHub client, use the following value.
-
-```dotenv
-ISSUE_SOURCES='[{"platform":"github"},{"platform":"gitlab","seeds":[{"id":"123","language_hint":"Go"}],"label_aliases":{"easy":"beginner"}}]'
-```
 
 Language hints are optional per seed. Up to 50 label aliases may map to
 `good first issue`, `beginner` or `help wanted`. Service hosts are fixed.
@@ -282,7 +316,7 @@ logs may contain IP addresses and request details.
 
 Reset Account deletes the account and related rows from the live database
 before clearing local preferences. Backups, historical reports and independent
-caches of public GitHub data may outlast the account.
+caches of public issue data may outlast the account.
 
 ### Upgrading from device IDs
 
@@ -352,9 +386,10 @@ updating a link. If an issue is missing, it checks the repository separately
 before hiding other issues from that repository. Saves and swipe history
 remain intact. Public search results can restore an issue that reappears.
 
-With a GitHub token, the server also checks older GitHub recommendations
-when serving a batch. Interactive checks across all sources share a budget
-of 16 issues per minute and 1.5 seconds per request. A cached link may still
+When serving a batch, the server checks older GitLab recommendations and,
+with a GitHub token, older GitHub recommendations. Interactive checks
+across all sources share a budget of 16 issues per minute and 1.5 seconds
+per request. A cached link may still
 be stale between checks or during API outages. To recheck a specific cached
 open link on demand, run this command in the deployed Compose project.
 The link must match a single open issue from an enabled source. The CLI

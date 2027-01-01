@@ -14,6 +14,7 @@ import (
 	"gitafix/config"
 	"gitafix/database"
 	"gitafix/github"
+	"gitafix/gitlab"
 	"gitafix/handlers"
 	appmiddleware "gitafix/middleware"
 	"gitafix/reports"
@@ -127,6 +128,9 @@ func issueWorkers(clients map[string]*sources.Client, serveOnly bool) *workers.W
 	var jobs []workers.Job
 	if client := clients["github"]; client != nil {
 		jobs = append(jobs, github.Job(client))
+	}
+	if client := clients["gitlab"]; client != nil {
+		jobs = append(jobs, gitlab.Job(client))
 	}
 	return workers.New(jobs...)
 }
