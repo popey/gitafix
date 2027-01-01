@@ -251,6 +251,124 @@ Use anonymous access wherever possible and a distinct read-only credential
 for each service that needs one. Leave credentials out of URLs and the
 JSON settings. A credential never makes a private project eligible.
 
+### Rehearse a source rollout
+
+GitHub.com is the default. For each configured language, a scheduled sweep
+requests one page of up to 30 newest public open issues labelled
+`good first issue` and one of up to 20 labelled `help wanted`. Known
+repository searches are separate. GitLab.com is opt-in and scans up to
+100 labelled issues per approved project. See [source settings](#private-issue-source-settings)
+for both examples, limits and visibility checks. Use only public targets.
+A configured client or a name in Settings alone does not prove import works.
+
+**Offline checks.** CI uses synthetic responses and temporary SQLite
+databases for GitHub discovery, GitLab imports and rechecks, mixed feeds,
+saves, blocks and worker monitoring. Chromium tests the built UI at 390
+and 1280 px. Container smoke checks use `-serve-only`. None of these checks
+proves current provider access, quota or label quality. To repeat the
+core checks locally, start in a clean checkout and run the
+[testing commands](#testing), then run the following.
+
+```sh
+bash scripts/test-backup.sh
+python3 -B scripts/test_monitor.py
+docker compose build
+sh scripts/smoke.sh
+```
+
+**Disposable walkthrough.** Use a separate Compose project on free
+loopback ports, a clean environment without credentials or a local
+`.env`, and a synthetic database. Use a fresh browser profile. Keep the
+following shell open. The override prevents provider calls.
+
+```sh
+export APP_UID=$(id -u) APP_GID=$(id -g)
+trial=$(mktemp -d)
+export DATA_DIR="$trial/data" API_PORT=15015 WEB_PORT=18088 BIND_IP=127.0.0.1
+mkdir "$DATA_DIR"
+go test -C backend -run '^TestMixedPlatformDiscovery$' -count=1 . \
+  -args -mixed-db "$DATA_DIR/gitafix.db"
+echo 'services: {backend: {command: ["-serve-only"]}}' > "$trial/offline.yml"
+trial_stack() {
+  docker compose -p "trial-$$" -f docker-compose.yml -f "$trial/offline.yml" "$@"
+}
+export ISSUE_SOURCES='[{"platform":"github"}]'
+trial_stack up -d --no-build --wait
+curl -fsS http://127.0.0.1:18088/api/config
+```
+
+1. Confirm GitHub alone in config and check `/api/health`. In Chromium
+   at http://127.0.0.1:18088 choose Go and English. Save one GitHub
+   card, reload and inspect its link without visiting the synthetic URL.
+   Keep the same browser profile throughout this offline trial. Stop with
+   `trial_stack down`. Back up and restore into a **new** directory.
+   Expect `ok`, no foreign key errors and matching counts.
+
+   ```sh
+   sh scripts/backup.sh "$DATA_DIR/gitafix.db" "$trial/snapshots"
+   mkdir "$trial/restored"
+   snapshot=$(find "$trial/snapshots" -name '*.db' -print -quit)
+   sqlite3 "$trial/restored/gitafix.db" ".restore $snapshot"
+   for db in "$DATA_DIR/gitafix.db" "$trial/restored/gitafix.db"; do
+     sqlite3 -readonly "$db" 'PRAGMA integrity_check; PRAGMA foreign_key_check;
+       SELECT count(*) FROM users; SELECT count(*) FROM saved_issues;
+       SELECT count(*) FROM issues;'
+   done
+   export DATA_DIR="$trial/restored"
+   ```
+
+2. Add GitLab to the restore. Run the following and reload. Expect
+   both names in config, no seeds or secrets. Serve-only skips workers
+   but still runs migrations and clears disabled platform preferences.
+
+   ```sh
+   export ISSUE_SOURCES='[{"platform":"github"},{"platform":"gitlab","seeds":[{"id":"42"}]}]'
+   trial_stack up -d --no-build --wait
+   curl -fsS http://127.0.0.1:18088/api/config
+   ```
+
+3. Select GitLab alone in Settings, remove star and age minimums and
+   save a GitLab example. Check host, language, label and link on reload.
+   Follow all platforms, block GitLab's `example/api` and verify GitHub's
+   namesake remains. Unblock and restrict discovery to GitLab again.
+4. Run `export ISSUE_SOURCES='[{"platform":"github"}]'` and
+   `trial_stack up -d --no-build --wait`. Reload. The restricted feed stays
+   empty. Both saves and swipe history retain cached links, which may go
+   stale while disabled. Reset to all platforms and verify GitHub returns.
+5. Run `trial_stack down`, `export DATA_DIR="$trial/data"`, then
+   `trial_stack up -d --no-build --wait`. Check health, original counts
+   and only the pre-snapshot GitHub save. Finish with `trial_stack down`.
+   For a real rollback restore matching images and configuration too,
+   following the [upgrade procedure](#upgrading-issue-storage). Preserve
+   and reconcile later writes.
+
+**Explicit live smoke test, outside CI.** Only with permission, after
+stopping the offline stack, use a fresh directory and browser profile.
+Keep the same loopback and GitHub-only settings. This starts workers.
+
+```sh
+export DATA_DIR="$trial/live"
+mkdir "$DATA_DIR"
+live_stack() {
+  docker compose -p "live-$$" -f docker-compose.yml "$@"
+}
+live_stack up -d --no-build --wait
+```
+
+- Verify GitHub, then add one approved public seed on one more platform
+  using the source settings above. Repeat `live_stack up -d --no-build --wait`.
+  Inspect `source_worker_status` in `$DATA_DIR/gitafix.db` for enabled
+  rows, discovery success and validation progress. Allow for quotas and
+  the six-hour schedule on populated sources. See [monitoring](#monitoring-and-off-site-copies).
+- Check actual labels, language and public destinations. An empty poll
+  cannot demonstrate card quality. Repeat the save and block checks
+  across platforms. Set `url` to the exact open saved link and run
+  `live_stack exec -T backend ./gitafix -recheck "$url"`. This writes
+  to the trial database. Verify `last_checked_at`, state, link and save.
+- Remove the added source, repeat startup and confirm worker disablement,
+  restricted feed and retained saves. Run `live_stack down`. Remove only
+  the disposable files after checking their paths.
+
 ## Usage
 
 1. **Onboarding** - First launch asks about your skills and preferred languages
