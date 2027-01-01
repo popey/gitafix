@@ -19,6 +19,7 @@
   let platforms = [];
   let selected = null;
   let platformEdited = false;
+  let filtersEdited = false;
   $: activePlatforms = platforms.filter(p => selected === null || selected.includes(p.id));
   $: unavailable = selected !== null && activePlatforms.length < selected.length;
   let showDeleteConfirm = false;
@@ -84,6 +85,7 @@
       ]);
       preferences = { ...prefsResult, ...$failedFilters };
       platformEdited = $failedFilters?.platforms !== undefined;
+      filtersEdited = $failedFilters?.languages !== undefined;
       platforms = configResult.platforms || [];
       selected = preferences.platforms ?? null;
       stats = statsResult;
@@ -160,24 +162,34 @@
       selected = ids.includes(id) ? ids.filter(value => value !== id) : [...ids, id];
     }
     platformEdited = true;
-    savePreferences();
+    submitPreferences();
   }
 
-  async function savePreferences() {
+  function savePreferences() {
+    filtersEdited = true;
+    return submitPreferences();
+  }
+
+  async function submitPreferences() {
     refreshing = true;
     const request = ++revision;
     const saved = await saveFilters({
       ...(platformEdited && { platforms: selected }),
-      github_username: $userPreferences.githubUsername || '',
-      languages,
-      human_languages: humanLanguages,
-      frameworks,
-      organizations: preferences?.organizations || [],
-      issue_age_preference: issueAgePreference,
-      min_repo_stars: minRepoStars,
-      tag_weights: preferences?.tag_weights || {}
+      // Only include the full form when it has unsaved edits. A different
+      // tab may have changed these filters since this one loaded.
+      ...(filtersEdited && {
+        github_username: $userPreferences.githubUsername || '',
+        languages,
+        human_languages: humanLanguages,
+        frameworks,
+        organizations: preferences?.organizations || [],
+        issue_age_preference: issueAgePreference,
+        min_repo_stars: minRepoStars,
+        tag_weights: preferences?.tag_weights || {}
+      })
     });
     if (!saved || request !== revision) return;
+    filtersEdited = platformEdited = false;
     try {
       const result = await getStats();
       if (request === revision) stats = result;
@@ -323,7 +335,7 @@
   {:else if activeTab === 'settings'}
     {#if $failedFilters}
       <p role="alert">{$t('onboarding.saveFailed')}</p>
-      <button on:click={savePreferences}>{$t('common.retry')}</button>
+      <button on:click={submitPreferences}>{$t('common.retry')}</button>
     {/if}
     {#if platforms.length > 1 || unavailable}
       <section class="section" aria-labelledby="platforms">
