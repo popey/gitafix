@@ -66,7 +66,8 @@ guarantee upstream capacity.
 
 | Fixture | Expected result |
 | --- | --- |
-| Two readers, identical handle and numeric IDs on two hosts, identical project path | A single opt-in makes requests only to its chosen host. Caches stay separate. Only the consenting reader and matching project get a boost. |
+| Two readers, identical handle and numeric IDs on two hosts, identical project path | Accept language suggestions for one reader on one host. Only that host receives requests. Caches stay separate. Neither reader gets a ranking boost. |
+| Same readers, now explicitly enable boosts for one reader on a supported host | Only that reader gets a boost, limited to the matching project ID on that host. Language-only GitLab suggestions remain neutral. |
 | Private or internal project, team, same-named Git and ticket resources | No derived relationship. No team suggestions or guessed tracker mapping. |
 | Empty list, 429, incomplete page, stale snapshot and later private response | Preserve manual choices, honour cooldown and suppress unverified boosts. |
 | Handle reuse, unlink or deletion during refresh, disabled provider | Discard late writes. No silent relink, cross-reader eviction or outbound call while disabled. |
