@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"gitafix/codeberg"
 	"gitafix/config"
 	"gitafix/database"
 	"gitafix/github"
@@ -151,6 +152,9 @@ func issueWorkers(clients map[string]*sources.Client, serveOnly bool) *workers.W
 	}
 	if client := clients["gitlab"]; client != nil {
 		jobs = append(jobs, gitlab.Job(client))
+	}
+	if client := clients["codeberg"]; client != nil {
+		jobs = append(jobs, codeberg.Job(client))
 	}
 	return workers.New(jobs...)
 }
