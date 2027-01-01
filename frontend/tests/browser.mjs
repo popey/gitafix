@@ -124,6 +124,9 @@ async function checkSourceActions(page) {
   assert.ok(await card.evaluate(el => el.scrollWidth <= el.clientWidth));
   await card.press('Enter');
   await checkProjectLink(page, 'Launchpad', url);
+  if (process.env.SCREENSHOT_DIR) {
+    await page.screenshot({ path: `${process.env.SCREENSHOT_DIR}/launchpad-${page.viewportSize().width}.png` });
+  }
   assert.ok((await page.locator('.modal .issue-link').getAttribute('aria-label')).includes(path));
   assert.equal(await page.locator('.modal .description').innerText(), description);
   assert.equal(await page.locator('.modal .stats-inline, .modal img, .modal strong').count(), 0);

@@ -24,11 +24,14 @@ type Page struct {
 }
 
 type Job struct {
-	Provider    issues.Provider
-	Pages       []Page
-	Interactive bool
-	Limited     func() bool          // Keep the adapter's quota reserve for other uses.
-	BudgetDelay func() time.Duration // Time until the next search can start, before attempting a page.
+	// DiscoveryContext scopes adapter caches to one serial run of pages.
+	// Lookups, other runs and resumed sweeps never share these values.
+	DiscoveryContext func(context.Context) context.Context
+	Provider         issues.Provider
+	Pages            []Page
+	Interactive      bool
+	Limited          func() bool          // Keep the adapter's quota reserve for other uses.
+	BudgetDelay      func() time.Duration // Time until the next search can start, before attempting a page.
 }
 
 type Workers struct {
@@ -146,6 +149,9 @@ func (j Job) discover(ctx context.Context, sweep *discoverySweep) (Result, time.
 		if page.Provider.Source() != j.Provider.Source() || page.Limit < 1 || page.Limit > 100 {
 			return Result{Err: issues.ErrIncomplete}, 0
 		}
+	}
+	if j.DiscoveryContext != nil {
+		ctx = j.DiscoveryContext(ctx)
 	}
 	for sweep.next < len(j.Pages) {
 		if ctx.Err() != nil {

@@ -18,6 +18,7 @@ import (
 	"gitafix/github"
 	"gitafix/gitlab"
 	"gitafix/handlers"
+	"gitafix/launchpad"
 	appmiddleware "gitafix/middleware"
 	"gitafix/reports"
 	"gitafix/sources"
@@ -155,6 +156,9 @@ func issueWorkers(clients map[string]*sources.Client, serveOnly bool) *workers.W
 	}
 	if client := clients["codeberg"]; client != nil {
 		jobs = append(jobs, codeberg.Job(client))
+	}
+	if client := clients["launchpad"]; client != nil {
+		jobs = append(jobs, launchpad.Job(client))
 	}
 	return workers.New(jobs...)
 }
