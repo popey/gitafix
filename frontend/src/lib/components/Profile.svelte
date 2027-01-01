@@ -174,7 +174,7 @@
       preferenceEdited = true;
     }
     platformEdited = true;
-    savePreferences();
+    submitPreferences();
   }
 
   function changePreference(event) {
@@ -191,17 +191,21 @@
   async function submitPreferences() {
     refreshing = true;
     const request = ++revision;
-    const saved = await saveFilters(!filtersEdited ? { preferred_platform: preferred } : {
+    const saved = await saveFilters({
       ...(preferenceEdited && { preferred_platform: preferred }),
       ...(platformEdited && { platforms: selected }),
-      github_username: $userPreferences.githubUsername || '',
-      languages,
-      human_languages: humanLanguages,
-      frameworks,
-      organizations: preferences?.organizations || [],
-      issue_age_preference: issueAgePreference,
-      min_repo_stars: minRepoStars,
-      tag_weights: preferences?.tag_weights || {}
+      // Only include the full form when it has unsaved edits. A different
+      // tab may have changed these filters since this one loaded.
+      ...(filtersEdited && {
+        github_username: $userPreferences.githubUsername || '',
+        languages,
+        human_languages: humanLanguages,
+        frameworks,
+        organizations: preferences?.organizations || [],
+        issue_age_preference: issueAgePreference,
+        min_repo_stars: minRepoStars,
+        tag_weights: preferences?.tag_weights || {}
+      })
     });
     if (!saved || request !== revision) return;
     filtersEdited = platformEdited = preferenceEdited = false;

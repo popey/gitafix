@@ -17,10 +17,61 @@ async function change(page, action) {
     action()
   ]);
   assert.equal(response.status(), 200);
+  return response.request().postDataJSON();
+}
+
+async function checkConcurrentSettings(browser, width) {
+  const context = await browser.newContext({ locale: 'en-GB', serviceWorkers: 'block',
+    viewport: { width, height: 844 } });
+  context.setDefaultTimeout(8000);
+  await context.route('**/*', route => new URL(route.request().url()).origin === origin
+    ? route.continue() : route.abort());
+  await context.addInitScript(() => localStorage.setItem('gitafix_onboarding_complete', 'true'));
+  try {
+    // Open sequentially so the second tab inherits the first tab's session.
+    const first = await context.newPage();
+    const second = await context.newPage();
+    for (const tab of [first, second]) {
+      await tab.goto(origin);
+      await settings(tab);
+    }
+    const stars = tab => tab.locator('#vibrancy');
+    const lab = first.getByRole('button', { name: 'GitLab', exact: true });
+    const all = first.getByRole('button', { name: 'All enabled platforms' });
+    await change(second, () => stars(second).selectOption('10'));
+    assert.equal(await stars(first).inputValue(), '0');
+    await change(first, () => lab.click());
+    await first.reload();
+    await settings(first);
+    assert.equal(await stars(first).inputValue(), '10');
+    assert.equal(await lab.getAttribute('aria-pressed'), 'true');
+
+    // Keep a failed filter edit and a subsequent platform change together.
+    await first.route('**/api/preferences', route => route.fulfill({ status: 503 }), { times: 1 });
+    await stars(first).selectOption('1');
+    await first.getByRole('alert').waitFor();
+    const [combined] = await Promise.all([
+      change(first, () => all.click()), first.waitForResponse('**/api/stats')
+    ]);
+    assert.equal(combined.min_repo_stars, 1);
+    assert.equal(combined.platforms, null);
+    const alone = await change(first, () => lab.click());
+    assert.deepEqual(alone, { platforms: ['gitlab'] });
+    const reset = await change(first, () => all.click());
+    assert.deepEqual(reset, { platforms: null });
+    await second.reload();
+    await settings(second);
+    assert.equal(await stars(second).inputValue(), '1');
+    console.log(`Concurrent settings and platform-only updates passed at ${width}px`);
+  } finally {
+    await context.close();
+  }
 }
 
 export async function checkPlatforms(browser, db, startApi) {
   for (const width of [390, 1280]) {
+    await startApi(db, [github, gitlab]);
+    await checkConcurrentSettings(browser, width);
     await startApi(db, [github, gitlab]);
     const page = await browser.newPage({ locale: 'en-GB', serviceWorkers: 'block', viewport: { width, height: 844 } });
     page.setDefaultTimeout(8000);
@@ -78,7 +129,8 @@ export async function checkPlatforms(browser, db, startApi) {
       release.resolve();
       await page.getByRole('alert').getByRole('button', { name: 'Settings' }).click();
       assert.equal(await lab.getAttribute('aria-pressed'), 'true');
-      await change(page, () => page.getByRole('button', { name: 'Retry' }).click());
+      const retry = await change(page, () => page.getByRole('button', { name: 'Retry' }).click());
+      assert.deepEqual(retry, { platforms: ['gitlab'] });
       assert.equal(await lab.isDisabled(), true);
       assert.ok(await platforms.evaluate(el => el.scrollWidth <= el.clientWidth));
       if (process.env.SCREENSHOT_DIR) {
