@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"net"
 	"net/http"
 	"slices"
 	"testing"
@@ -192,4 +193,52 @@ func TestPreferredMixedBatches(t *testing.T) {
 	if len(seen) != 3 {
 		t.Fatal("starved platform", seen)
 	}
+}
+
+func TestPlatformResetRequiresListener(t *testing.T) {
+	h := testAPI(t)
+	reader := call(t, h, nil, "POST", "session", "{}", 204).Result().Cookies()[0]
+	call(t, h, reader, "POST", "preferences", `{"preferred_platform":"gitlab"}`, 200)
+	check := func(want string) {
+		t.Helper()
+		p := decodeResponse[models.UserPreferences](t, call(t, h, reader, "GET", "preferences", "", 200))
+		if p.PreferredPlatform != want {
+			t.Fatalf("got %q, want %q", p.PreferredPlatform, want)
+		}
+	}
+	busy, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer busy.Close()
+	githubOnly := []sources.Platform{{ID: "github"}}
+	if l, err := listenAPI(busy.Addr().String(), githubOnly); err == nil {
+		l.Close()
+		t.Fatal("second listener bound the occupied port")
+	}
+	check("gitlab")
+	// The reset itself can fail after binding. Do not serve or leave the
+	// port occupied if the preference write could not be committed.
+	if _, err := database.DB.Exec(`CREATE TRIGGER reject_reset BEFORE UPDATE OF preferred_platform ON user_preferences
+		BEGIN SELECT RAISE(ABORT,'reset failed'); END`); err != nil {
+		t.Fatal(err)
+	}
+	addr := busy.Addr().String()
+	if err := busy.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if l, err := listenAPI(addr, githubOnly); err == nil {
+		l.Close()
+		t.Fatal("started despite failed preference reset")
+	}
+	check("gitlab")
+	if _, err := database.DB.Exec("DROP TRIGGER reject_reset"); err != nil {
+		t.Fatal(err)
+	}
+	listener, err := listenAPI(addr, githubOnly)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	check("")
 }
