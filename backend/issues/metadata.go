@@ -1,6 +1,9 @@
 package issues
 
-import "strings"
+import (
+	"maps"
+	"strings"
+)
 
 // Match whole labels, including namespaced labels like "difficulty: beginner".
 // Separators and case can vary between a provider and operator settings.
@@ -8,6 +11,19 @@ var separators = strings.NewReplacer("-", " ", "_", " ")
 
 func labelKey(label string) string {
 	return strings.Join(strings.Fields(separators.Replace(strings.ToLower(label))), " ")
+}
+
+// SameLabels compares the normalized sets without changing display order
+// or spelling on a card.
+func SameLabels(a, b []string) bool {
+	keys := func(tags []string) map[string]bool {
+		set := make(map[string]bool, len(tags))
+		for _, tag := range tags {
+			set[labelKey(tag)] = true
+		}
+		return set
+	}
+	return maps.Equal(keys(a), keys(b))
 }
 
 func labelScore(key string) int {

@@ -68,6 +68,19 @@ func TestPages(t *testing.T) {
 	if err != nil || len(got) != 1 || got[0].ExternalID != "123" || *got[0].Stars != 0 || *got[0].Forks != 8 || *got[0].Comments != 2 || got[0].Project.ID != "11" || got[0].Project.NamespaceID != "3" {
 		t.Fatal(got, err)
 	}
+	// Both labels qualify, but their scores differ. Page order must
+	// never decide which score is written to the catalogue.
+	for _, labels := range [][2]string{{"good first issue", "help wanted"}, {"help wanted", "good first issue"}} {
+		a := reply{body: strings.Replace(rows.body, "quick_win", labels[0], 1), link: link(2)}
+		b := reply{body: strings.Replace(rows.body, "quick_win", labels[1], 1)}
+		if got, err := fixture(t, reply{body: repo}, a, b).Discover(t.Context(), q); err != issues.ErrIncomplete || len(got) != 0 {
+			t.Errorf("accepted conflicting labels %v: %v, %v", labels, got, err)
+		}
+	}
+	equivalent := reply{body: strings.Replace(rows.body, "quick_win", "QUICK-WIN", 1)}
+	if got, err := fixture(t, reply{body: repo}, first, equivalent).Discover(t.Context(), q); err != nil || len(got) != 1 || got[0].Tags[0] != "quick_win" {
+		t.Fatal(got, err)
+	}
 	pages := []reply{{body: repo}}
 	for i := 1; i <= 4; i++ {
 		pages = append(pages, reply{body: rows.body, link: link(i + 1)})

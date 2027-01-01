@@ -68,6 +68,7 @@ func (p provider) Discover(ctx context.Context, q issues.Discovery) ([]issues.Is
 	type observation struct {
 		number   int64
 		eligible bool
+		tags     []string
 	}
 	ids := map[int64]observation{}
 	numbers := map[int64]int64{}
@@ -92,9 +93,13 @@ func (p provider) Discover(ctx context.Context, q issues.Discovery) ([]issues.Is
 					return nil, err
 				}
 			}
-			now := observation{hit.Number, match && item.State == issues.Open}
+			now := observation{hit.Number, match && item.State == issues.Open, item.Tags}
 			prev, seen := ids[hit.ID]
-			if (seen && prev != now) || (numbers[hit.Number] != 0 && numbers[hit.Number] != hit.ID) {
+			if seen && (prev.number != now.number || prev.eligible != now.eligible ||
+				(now.eligible && !issues.SameLabels(prev.tags, now.tags))) {
+				return nil, issues.ErrIncomplete
+			}
+			if numbers[hit.Number] != 0 && numbers[hit.Number] != hit.ID {
 				return nil, issues.ErrIncomplete
 			}
 			ids[hit.ID], numbers[hit.Number] = now, hit.ID
