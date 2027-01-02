@@ -38,6 +38,9 @@ const (
 	Closed             State = "closed"
 	Unavailable        State = "unavailable"
 	ProjectUnavailable State = "project_unavailable"
+	// LookupUnavailable applies to all tasks sharing a confirmed non-public
+	// resource within one source, even across projects.
+	LookupUnavailable State = "lookup_unavailable"
 )
 
 type Issue struct {
@@ -48,6 +51,9 @@ type Issue struct {
 	Tags        []string
 	CreatedAt   time.Time
 	ClosedAt    *time.Time
+
+	// Shared resources retain the original request time on cache hits.
+	LookupStarted time.Time
 
 	// Adapters supply the seed hint and source-specific aliases separately
 	// from the provider's display labels. Discovery supplies the current
@@ -69,6 +75,9 @@ type Discovery struct {
 	// Partial records incomplete coverage when independently verified hits
 	// can still be committed. An error from Discover rejects the whole page.
 	Partial func(error)
+	// HideLookup withdraws recommendations immediately on confirmed loss
+	// of visibility. A later failure in this page must not lose that signal.
+	HideLookup func(lookupKey string, lookupStarted time.Time) error
 }
 
 // Discover returns public open issues. Lookup either confirms a state for
@@ -128,7 +137,12 @@ func ImportPage(ctx context.Context, p Provider, limit int) (added int, written 
 		return c.Project, nil
 	}
 	var partial error
-	batch, err := p.Discover(ctx, Discovery{Limit: limit, CachedProject: current, Partial: func(err error) { partial = err }})
+	batch, err := p.Discover(ctx, Discovery{
+		Limit: limit, CachedProject: current, Partial: func(err error) { partial = err },
+		HideLookup: func(key string, lookupStarted time.Time) error {
+			return source.hideLookup(ctx, key, lastID, lookupStarted)
+		},
+	})
 	if err != nil {
 		return 0, false, err
 	}
@@ -185,9 +199,13 @@ func Refresh(ctx context.Context, p Provider, cached Cached) (bool, error) {
 	if item.Source != cached.Source || item.ExternalID != cached.ExternalID {
 		return false, ErrIncomplete
 	}
-	if item.State == Unavailable || item.State == ProjectUnavailable {
+	if item.State == Unavailable || item.State == ProjectUnavailable || item.State == LookupUnavailable {
 		if item.Reference != cached.Reference {
 			return false, ErrIncomplete
+		}
+		if item.State == LookupUnavailable {
+			err := cached.Source.hideLookup(ctx, cached.LookupKey, cached.lastID, item.LookupStarted)
+			return err == nil, err
 		}
 		return cached.unavailable(ctx, item.State == ProjectUnavailable, started)
 	}

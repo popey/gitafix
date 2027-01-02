@@ -19,6 +19,12 @@ var ErrMissing = errors.New("source resource unavailable")
 // GetPublicJSON reads a bounded anonymous response. Wait for local capacity between requests, including on a one-request
 // budget. Never wait out an upstream throttle or extend a caller's deadline.
 func GetPublicJSON(ctx context.Context, client *sources.Client, url string, dst any) (http.Header, error) {
+	return GetPublicJSONWithStart(ctx, client, url, dst, nil)
+}
+
+// GetPublicJSONWithStart optionally records the request time after waiting
+// for local capacity, so separate clients can order visibility checks.
+func GetPublicJSONWithStart(ctx context.Context, client *sources.Client, url string, dst any, started *time.Time) (http.Header, error) {
 	if delay := client.BudgetDelay(); delay > 0 && !client.Paused() {
 		if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) <= delay {
 			return nil, sources.ErrBudget
@@ -28,6 +34,9 @@ func GetPublicJSON(ctx context.Context, client *sources.Client, url string, dst 
 			return nil, ctx.Err()
 		case <-time.After(delay):
 		}
+	}
+	if started != nil {
+		*started = time.Now().UTC()
 	}
 	resp, err := client.GetAnonymous(ctx, url)
 	if err != nil {

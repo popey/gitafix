@@ -8,6 +8,7 @@
 !github/*.go
 !gitlab/*.go
 !issues/*.go
+!launchpad/*.go
 !handlers/*.go
 !middleware/*.go
 !models/*.go

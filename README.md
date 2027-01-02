@@ -2,7 +2,7 @@
 
 > Tinder for open source issues - swipe to find your next open source contribution
 
-gitafix helps developers discover beginner-friendly issues from GitHub and optionally GitLab.com and Codeberg through a card-based swipe interface. Swipe right to save issues you want to tackle, left to skip. No decision paralysis - just quick binary choices.
+gitafix helps developers discover beginner-friendly issues from GitHub and optionally GitLab.com, Codeberg and Launchpad through a card-based swipe interface. Swipe right to save issues you want to tackle, left to skip. No decision paralysis - just quick binary choices.
 
 ## Features
 
@@ -21,7 +21,7 @@ gitafix helps developers discover beginner-friendly issues from GitHub and optio
 **Backend:**
 - Go with Chi router
 - SQLite database
-- GitHub, GitLab.com and Codeberg REST APIs
+- GitHub, GitLab.com, Codeberg and Launchpad REST APIs
 
 **Frontend:**
 - Svelte 5
@@ -256,6 +256,43 @@ the same issue ID keeps its save and receives the new link on refresh.
 An unapproved path is retired on recheck. Disabling the platform leaves
 cached saves accessible.
 
+#### Launchpad (opt-in)
+
+Use public project names or Ubuntu source packages. The example keeps
+GitHub enabled and maps a local tag to the beginner category.
+
+```dotenv
+ISSUE_SOURCES='[{"platform":"github"},{"platform":"launchpad","seeds":[{"id":"example","language_hint":"Go"},{"id":"ubuntu/+source/example"}],"label_aliases":{"bitesize":"beginner"}}]'
+```
+
+Anonymous [task searches](https://api.launchpad.net/devel/#project-searchTasks)
+request up to two pages of ten Confirmed or Triaged tasks per target.
+Search tags are `good-first-issue`, `first-timers-only`, `beginner`, `easy`,
+`starter`, `help-wanted` and configured aliases. Use lowercase hyphenated
+Launchpad tags for aliases. Any one tag can match. Only the configured
+target qualifies. Series tasks, private bugs, duplicates, completed work
+and other statuses including In Progress and Fix Committed are excluded.
+
+The [bug](https://api.launchpad.net/devel/#bug) supplies the title,
+description and tags. A task can add a status explanation. Each scan
+needs up to 22 reads per target, including one bug read per task.
+A serial discovery run can reuse a public bug for up to one minute across
+targets for new tasks. Existing tasks and rechecks read the bug afresh.
+Interactive rechecks need a budget of at least two requests per minute. Repository metrics are
+unknown. Clear star and programming language filters to see unclassified
+tasks without hints.
+
+The task API link identifies the issue, the target link identifies its
+project, and the bug link is the lookup key. In a disposable trial, save
+a task and check its target-specific `bugs.launchpad.net` link on reload.
+When one task reaches Fix Released, its save is retained as closed.
+Another target for the same bug can still be open. If Launchpad confirms
+the bug is private, all open tasks for it leave discovery and saves remain.
+The database keeps the latest confirmed withdrawal time for each affected
+source and bug link in `issue_lookup_withdrawals`. This prevents older
+public responses from republishing a task even if the last task has closed.
+A later public read can restore eligible tasks.
+
 #### Other source settings
 
 The backend validates the following settings for future importers at
@@ -266,7 +303,6 @@ the two budget settings.
 
 | Platform | Service | Example seed ID | Credential policy |
 | --- | --- | --- | --- |
-| `launchpad` | [Launchpad](https://api.launchpad.net/devel/) | `example` or `ubuntu/+source/example` | Anonymous only |
 | `sourcehut` | [todo.sr.ht](https://docs.sourcehut.org/todo.sr.ht/) | Tracker resource ID | This configuration requires `SOURCEHUT_TOKEN` |
 
 Language hints are optional per seed. Up to 50 label aliases may map to
@@ -584,8 +620,9 @@ updating a link. If an issue is missing, it checks the repository separately
 before hiding other issues from that repository. Saves and swipe history
 remain intact. Public search results can restore an issue that reappears.
 
-When serving a batch, the server checks older GitLab and Codeberg recommendations and,
-with a GitHub token, older GitHub recommendations. Interactive checks
+When serving a batch, the server checks older GitLab, Codeberg and
+Launchpad recommendations and, with a GitHub token, older GitHub
+recommendations. Interactive checks
 across all sources share a budget of 16 issues per minute and 1.5 seconds
 per request. A cached link may still
 be stale between checks or during API outages. To recheck a specific cached

@@ -86,6 +86,15 @@ func migrateIssues(tx *sql.Tx) error {
 	}
 
 	_, err := tx.Exec(`
+        -- A shared bug can become private even when every task is closed.
+        CREATE TABLE IF NOT EXISTS issue_lookup_withdrawals (
+            platform TEXT NOT NULL,
+            host TEXT NOT NULL,
+            lookup_key TEXT NOT NULL,
+            withdrawn_at TEXT NOT NULL,
+            PRIMARY KEY (platform,host,lookup_key)
+        ) WITHOUT ROWID;
+
         CREATE UNIQUE INDEX IF NOT EXISTS idx_issue_source ON issues(platform,host,external_id);
         CREATE UNIQUE INDEX IF NOT EXISTS idx_issue_github ON issues(github_id) WHERE github_id IS NOT NULL;
         CREATE INDEX IF NOT EXISTS idx_issue_project ON issues(platform,host,project_id);
