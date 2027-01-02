@@ -253,32 +253,33 @@ func (c *change) write(ctx context.Context, tx *sql.Tx) error {
 	} else if cached.ID != 0 {
 		checkedAt = new(checkTime().Format(checkLayout))
 	}
-	// An open snapshot is already protected by checkedIssue. For new
-	// and reopened tasks, wait for a fresh read after a withdrawal.
+	// Keep the withdrawal check in the write itself. A separate SELECT
+	// would start a deferred SQLite read transaction that cannot wait
+	// for another writer when upgrading its lock. Open snapshots already
+	// have the checkedIssue guard.
+	visible := "1"
+	var visibilityArgs []any
 	if publicTask && cached.State != Open {
-		var withdrawn bool
-		err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM issue_lookup_withdrawals
-			WHERE platform=? AND host=? AND lookup_key=? AND withdrawn_at>=?)`,
-			item.Platform, item.Host, item.LookupKey, checkedAt).Scan(&withdrawn)
-		if err != nil {
-			return err
-		}
-		if withdrawn {
-			return sql.ErrNoRows
-		}
+		visible = `NOT EXISTS (SELECT 1 FROM issue_lookup_withdrawals
+			WHERE platform=? AND host=? AND lookup_key=? AND withdrawn_at>=?)`
+		visibilityArgs = []any{item.Platform, item.Host, item.LookupKey, checkedAt}
+	}
+	write := func(query string, args ...any) error {
+		return tx.QueryRowContext(ctx, query, append(args, visibilityArgs...)...).Scan(&c.language)
 	}
 	if cached.ID == 0 {
-		return tx.QueryRowContext(ctx, `
+		return write(`
             INSERT INTO issues (platform,host,external_id,github_id,project_id,namespace_id,namespace,project_url,
                 repo,lookup_key,url,title,description,repo_language,language_hint,language,tags,beginner_score,created_at,comment_count,repo_stars,
                 repo_description,detected_language,language_confidence,repo_contributors,repo_forks,last_checked_at)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,COALESCE(:lang,''),:hint,
-                COALESCE(NULLIF(?,''),NULLIF(:lang,''),:hint),COALESCE(?,'[]'),?,?,?,?,?,?,?,?,?,?)
+            SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,COALESCE(:lang,''),:hint,
+                COALESCE(NULLIF(?,''),NULLIF(:lang,''),:hint),COALESCE(?,'[]'),?,?,?,?,?,?,?,?,?,?
+            WHERE `+visible+`
             ON CONFLICT(platform,host,external_id) DO NOTHING RETURNING language`,
 			item.Platform, item.Host, item.ExternalID, item.GitHubID, p.ID, p.NamespaceID, p.Namespace, p.URL,
 			p.Name, item.LookupKey, item.URL, item.Title, item.Body, sql.Named("lang", item.ProjectLanguage), sql.Named("hint", c.hint),
 			c.task, c.tags, c.score,
-			item.CreatedAt, item.Comments, item.Stars, item.ProjectDescription, c.human, c.confidence, item.Contributors, item.Forks, checkedAt).Scan(&c.language)
+			item.CreatedAt, item.Comments, item.Stars, item.ProjectDescription, c.human, c.confidence, item.Contributors, item.Forks, checkedAt)
 	}
 	// A legacy path change alone cannot prove a transfer. Retain the
 	// language and contributor count until superseded or a transfer is
@@ -288,7 +289,7 @@ func (c *change) write(ctx context.Context, tx *sql.Tx) error {
 	// Legacy GitHub issues can have a separate task language. Do not
 	// promote a seed hint to repository metadata or take a language
 	// inherited from the previous project across a confirmed transfer.
-	return tx.QueryRowContext(ctx, `UPDATE issues SET
+	return write(`UPDATE issues SET
             state=?,closed_at=?,last_checked_at=?,
             repo=?,project_id=?,namespace_id=?,namespace=?,project_url=?,lookup_key=?,url=?,
             title=?,description=?,detected_language=?,language_confidence=?,
@@ -305,10 +306,10 @@ func (c *change) write(ctx context.Context, tx *sql.Tx) error {
             repo_description=COALESCE(?,CASE WHEN :same THEN repo_description END),
             repo_contributors=COALESCE(?,CASE WHEN :same OR :provisional THEN repo_contributors END),
             repo_forks=COALESCE(?,CASE WHEN :same THEN repo_forks END)
-            WHERE `+checkedIssue+` RETURNING language`,
+            WHERE `+checkedIssue+` AND `+visible+` RETURNING language`,
 		cached.args(item.State, item.ClosedAt, checkedAt, p.Name, p.ID, p.NamespaceID, p.Namespace, p.URL, item.LookupKey, item.URL,
 			item.Title, item.Body, c.human, c.confidence, sql.Named("lang", item.ProjectLanguage), sql.Named("same", sameProject), sql.Named("provisional", provisional),
-			sql.Named("hint", c.hint), c.task, c.tags, c.score, item.Comments, item.Stars, item.ProjectDescription, item.Contributors, item.Forks)...).Scan(&c.language)
+			sql.Named("hint", c.hint), c.task, c.tags, c.score, item.Comments, item.Stars, item.ProjectDescription, item.Contributors, item.Forks)...)
 }
 
 // PromoteProject resolves provisional GitHub IDs with the issue update or
