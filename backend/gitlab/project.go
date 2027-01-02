@@ -3,65 +3,18 @@ package gitlab
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
-	"time"
 
 	"gitafix/issues"
 	"gitafix/sources"
 )
 
 const projects = "https://gitlab.com/api/v4/projects"
-
-var errMissing = errors.New("GitLab resource unavailable")
-
-// Wait for local capacity between requests, including on a one-request
-// budget. Never wait out an upstream throttle or extend a caller's deadline.
-func (p provider) get(ctx context.Context, url string, dst any) (http.Header, error) {
-	if delay := p.client.BudgetDelay(); delay > 0 && !p.client.Paused() {
-		if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) <= delay {
-			return nil, sources.ErrBudget
-		}
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-time.After(delay):
-		}
-	}
-	resp, err := p.client.GetAnonymous(ctx, url)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	switch resp.StatusCode {
-	case http.StatusOK:
-	case http.StatusNotFound, http.StatusGone:
-		return nil, errMissing
-	case http.StatusForbidden, http.StatusServiceUnavailable:
-		if resp.Header.Get("Retry-After") != "" {
-			p.client.Pause(resp.Header)
-			return nil, sources.ErrBudget
-		}
-		fallthrough
-	default:
-		return nil, fmt.Errorf("GitLab API status %d", resp.StatusCode)
-	}
-
-	// Bound decompressed data and reject truncated or concatenated JSON.
-	const maxSize = 16 << 20
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxSize+1))
-	if err != nil || len(body) > maxSize || json.Unmarshal(body, dst) != nil {
-		return nil, issues.ErrIncomplete
-	}
-	return resp.Header, nil
-}
 
 type project struct {
 	ID        int64
@@ -140,10 +93,10 @@ func (p provider) metadata(ctx context.Context, id string) (project, error) {
 	}
 	url := fmt.Sprintf("%s?visibility=public&archived=false&id_after=%d&id_before=%d&per_page=1", projects, n-1, uint64(n)+1)
 	var rows []project
-	headers, err := p.get(ctx, url, &rows)
+	headers, err := issues.GetPublicJSON(ctx, p.client, url, &rows)
 	if err != nil {
 		// An error on the collection says nothing about an individual seed.
-		if err == errMissing {
+		if err == issues.ErrMissing {
 			return project{}, issues.ErrIncomplete
 		}
 		return project{}, err
@@ -152,14 +105,14 @@ func (p provider) metadata(ctx context.Context, id string) (project, error) {
 		return project{}, issues.ErrIncomplete
 	}
 	if len(rows) == 0 {
-		return project{}, errMissing
+		return project{}, issues.ErrMissing
 	}
 	m := rows[0]
 	if m.ID != n {
 		return project{}, issues.ErrIncomplete
 	}
 	if m.Visibility == "private" || m.Visibility == "internal" || m.Archived || m.Fork != nil {
-		return project{}, errMissing
+		return project{}, issues.ErrMissing
 	}
 	slash := strings.LastIndexByte(m.Path, '/')
 	if m.Visibility != "public" || slash <= 0 || m.Namespace.ID <= 0 || m.Namespace.Path != m.Path[:slash] ||
@@ -172,8 +125,8 @@ func (p provider) metadata(ctx context.Context, id string) (project, error) {
 
 func (p provider) language(ctx context.Context) (*string, error) {
 	var shares map[string]*float64
-	_, err := p.get(ctx, projects+"/"+p.seed.ID+"/languages", &shares)
-	if err == errMissing {
+	_, err := issues.GetPublicJSON(ctx, p.client, projects+"/"+p.seed.ID+"/languages", &shares)
+	if err == issues.ErrMissing {
 		// A public issue tracker can have a restricted repository.
 		return nil, nil
 	}

@@ -2,7 +2,7 @@
 
 > Tinder for open source issues - swipe to find your next open source contribution
 
-gitafix helps developers discover beginner-friendly issues from GitHub and optionally GitLab.com through a card-based swipe interface. Swipe right to save issues you want to tackle, left to skip. No decision paralysis - just quick binary choices.
+gitafix helps developers discover beginner-friendly issues from GitHub and optionally GitLab.com and Codeberg through a card-based swipe interface. Swipe right to save issues you want to tackle, left to skip. No decision paralysis - just quick binary choices.
 
 ## Features
 
@@ -21,7 +21,7 @@ gitafix helps developers discover beginner-friendly issues from GitHub and optio
 **Backend:**
 - Go with Chi router
 - SQLite database
-- GitHub and GitLab.com REST APIs
+- GitHub, GitLab.com and Codeberg REST APIs
 
 **Frontend:**
 - Svelte 5
@@ -230,6 +230,32 @@ seed while keeping GitLab enabled retires its recommendations on recheck
 without contacting that project. Disabling the whole source leaves the
 cache intact.
 
+#### Codeberg (opt-in)
+
+Keep GitHub and add one approved public Codeberg repository by replacing
+`example/tools` with its current owner and name. Reads are anonymous
+even if `CODEBERG_TOKEN` is set. Leave it empty.
+
+```dotenv
+ISSUE_SOURCES='[{"platform":"github"},{"platform":"codeberg","seeds":[{"id":"example/tools","language_hint":"Go"}]}]'
+```
+
+Each scan uses the [Forgejo repository API](https://codeberg.org/swagger.v1.json)
+for metadata and up to four pages of 25 open issues per seed. There is
+no site-wide search. The scan skips forks, archives, private, internal
+and externally tracked repositories, pull requests and issues without a
+matching beginner label. Older issues may fall outside the scan. Language,
+stars and forks come from one repository read per scan. Allow two calls
+per recheck. At one request per minute interactive checks are disabled.
+
+In a disposable trial, select Codeberg, save a matching card and compare
+its link after reload with `https://codeberg.org/OWNER/REPO/issues/NUMBER`.
+Rechecks use the numeric repository ID, then the local issue number.
+Update the approved seed after a rename. If the new path is configured,
+the same issue ID keeps its save and receives the new link on refresh.
+An unapproved path is retired on recheck. Disabling the platform leaves
+cached saves accessible.
+
 #### Other source settings
 
 The backend validates the following settings for future importers at
@@ -240,7 +266,6 @@ the two budget settings.
 
 | Platform | Service | Example seed ID | Credential policy |
 | --- | --- | --- | --- |
-| `codeberg` | [Codeberg](https://forgejo.org/docs/latest/user/api/usage/) | `example/tools` | `CODEBERG_TOKEN` |
 | `launchpad` | [Launchpad](https://api.launchpad.net/devel/) | `example` or `ubuntu/+source/example` | Anonymous only |
 | `sourcehut` | [todo.sr.ht](https://docs.sourcehut.org/todo.sr.ht/) | Tracker resource ID | This configuration requires `SOURCEHUT_TOKEN` |
 
@@ -559,7 +584,7 @@ updating a link. If an issue is missing, it checks the repository separately
 before hiding other issues from that repository. Saves and swipe history
 remain intact. Public search results can restore an issue that reappears.
 
-When serving a batch, the server checks older GitLab recommendations and,
+When serving a batch, the server checks older GitLab and Codeberg recommendations and,
 with a GitHub token, older GitHub recommendations. Interactive checks
 across all sources share a budget of 16 issues per minute and 1.5 seconds
 per request. A cached link may still
