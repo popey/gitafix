@@ -39,6 +39,41 @@ async function checkProjectLink(page, source, url) {
   assert.ok(await link.evaluate(el => el === document.activeElement));
 }
 
+async function checkCodeberg() {
+  await startApi(db, [{ platform: 'codeberg', seeds: [{ id: 'demo/tools' }] }]);
+  const url = 'https://codeberg.org/demo/tools/issues/8';
+  sql(`INSERT INTO issues (platform,host,external_id,project_id,namespace_id,namespace,repo,
+    project_url,lookup_key,title,language,description,repo_stars,tags,url,created_at)
+    VALUES ('codeberg','codeberg.org','301','12','3','demo','demo/tools',
+      'https://codeberg.org/demo/tools','8','Add a command line example','Go',
+      'Show how to run **tools** on a sample file.',0,'["starter"]','${url}',CURRENT_TIMESTAMP)`);
+  for (const width of [390, 1280]) {
+    const page = await browser.newPage({ locale: 'en-GB', serviceWorkers: 'block', viewport: { width, height: 844 } });
+    page.setDefaultTimeout(8000);
+    await page.route('**/*', route => new URL(route.request().url()).origin === 'http://127.0.0.1:18088'
+      ? route.continue() : route.abort());
+    await page.addInitScript(() => localStorage.setItem('gitafix_onboarding_complete', 'true'));
+    try {
+      await page.goto('http://127.0.0.1:18088/');
+      await page.locator('.card').filter({ hasText: 'Add a command line example' }).press('Enter');
+      await checkProjectLink(page, 'Codeberg', url);
+      assert.equal(await page.locator('.modal .source-host').innerText(), 'codeberg.org');
+      if (process.env.SCREENSHOT_DIR) {
+        await page.screenshot({ path: `${process.env.SCREENSHOT_DIR}/codeberg-${width}.png` });
+      }
+      await page.keyboard.press('Escape');
+      await Promise.all([page.waitForResponse('**/api/swipe'), page.keyboard.press('ArrowRight')]);
+      await page.reload();
+      await page.locator('nav [aria-label="Saved issues"]').click();
+      await page.locator('.saved-item .item-content').click();
+      assert.equal(await page.locator('.modal .issue-link').getAttribute('href'), url);
+      console.log(`Codeberg link, save and reload passed at ${width}px`);
+    } finally {
+      await page.close();
+    }
+  }
+}
+
 async function checkNativeDismissal(page, opener) {
   const dialog = page.locator('dialog');
   await dialog.evaluate(el => el.requestClose());
@@ -334,6 +369,7 @@ try {
     await page.close();
     console.log(`Preference failure, retry and reload passed at ${width}px`);
   }
+  await checkCodeberg();
   await checkMixedPlatforms(browser, join(dir, 'mixed.db'), startApi);
   await checkPlatforms(browser, join(dir, 'mixed.db'), startApi);
   await checkPreference(browser, join(dir, 'preference.db'), startApi);

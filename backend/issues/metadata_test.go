@@ -19,3 +19,13 @@ func TestBeginnerScore(t *testing.T) {
 		t.Errorf("source alias leaked, score %d", score)
 	}
 }
+
+func TestSameLabels(t *testing.T) {
+	tags := []string{"help wanted", "First steps"}
+	if !SameLabels(tags, []string{"first-steps", "HELP_WANTED", "help wanted"}) {
+		t.Fatal("order, repetition and spelling should not change the label set")
+	}
+	if SameLabels(tags, []string{"help wanted", "beginner"}) {
+		t.Fatal("changed labels must not compare equal")
+	}
+}

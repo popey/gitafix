@@ -43,7 +43,7 @@ func TestPrivateSourceSettings(t *testing.T) {
 	}
 }
 
-func TestServeOnlyAndUnimplementedSources(t *testing.T) {
+func TestServeOnlyAndDisabledGitHub(t *testing.T) {
 	clients, err := sources.Load(func(name string) string {
 		switch name {
 		case "ISSUE_SOURCES":
@@ -61,6 +61,7 @@ func TestServeOnlyAndUnimplementedSources(t *testing.T) {
 		if !serveOnly {
 			delete(clients, "github")
 			delete(clients, "gitlab")
+			delete(clients, "codeberg")
 		}
 		jobs := issueWorkers(clients, serveOnly)
 		if err := jobs.RecheckURL(t.Context(), "https://github.com/example/demo/issues/1"); err != sources.ErrDisabled {

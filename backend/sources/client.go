@@ -202,9 +202,9 @@ func (c *Client) GetAnonymous(ctx context.Context, raw string) (*http.Response, 
 	if c.settings.Platform == "github" {
 		anon.pause = nil
 	}
-	// Numeric project and issue reads must stay within the configured
+	// Anonymous project and issue reads must stay within the configured
 	// project and keep the archive and visibility filters intact.
-	if c.settings.Platform == "gitlab" {
+	if c.settings.Platform == "gitlab" || c.settings.Platform == "codeberg" {
 		anon.http.CheckRedirect = func(*http.Request, []*http.Request) error { return ErrDestination }
 	}
 	if c.Authenticated() {

@@ -2,7 +2,7 @@
 
 > Tinder for open source issues - swipe to find your next open source contribution
 
-gitafix helps developers discover beginner-friendly issues from GitHub and optionally GitLab.com through a card-based swipe interface. Swipe right to save issues you want to tackle, left to skip. No decision paralysis - just quick binary choices.
+gitafix helps developers discover beginner-friendly issues from GitHub and optionally GitLab.com and Codeberg through a card-based swipe interface. Swipe right to save issues you want to tackle, left to skip. No decision paralysis - just quick binary choices.
 
 ## Features
 
@@ -21,7 +21,7 @@ gitafix helps developers discover beginner-friendly issues from GitHub and optio
 **Backend:**
 - Go with Chi router
 - SQLite database
-- GitHub and GitLab.com REST APIs
+- GitHub, GitLab.com and Codeberg REST APIs
 
 **Frontend:**
 - Svelte 5
@@ -230,6 +230,32 @@ seed while keeping GitLab enabled retires its recommendations on recheck
 without contacting that project. Disabling the whole source leaves the
 cache intact.
 
+#### Codeberg (opt-in)
+
+Keep GitHub and add one approved public Codeberg repository by replacing
+`example/tools` with its current owner and name. Reads are anonymous
+even if `CODEBERG_TOKEN` is set. Leave it empty.
+
+```dotenv
+ISSUE_SOURCES='[{"platform":"github"},{"platform":"codeberg","seeds":[{"id":"example/tools","language_hint":"Go"}]}]'
+```
+
+Each scan uses the [Forgejo repository API](https://codeberg.org/swagger.v1.json)
+for metadata and up to four pages of 25 open issues per seed. There is
+no site-wide search. The scan skips forks, archives, private, internal
+and externally tracked repositories, pull requests and issues without a
+matching beginner label. Older issues may fall outside the scan. Language,
+stars and forks come from one repository read per scan. Allow two calls
+per recheck. At one request per minute interactive checks are disabled.
+
+In a disposable trial, select Codeberg, save a matching card and compare
+its link after reload with `https://codeberg.org/OWNER/REPO/issues/NUMBER`.
+Rechecks use the numeric repository ID, then the local issue number.
+Update the approved seed after a rename. If the new path is configured,
+the same issue ID keeps its save and receives the new link on refresh.
+An unapproved path is retired on recheck. Disabling the platform leaves
+cached saves accessible.
+
 #### Other source settings
 
 The backend validates the following settings for future importers at
@@ -240,7 +266,6 @@ the two budget settings.
 
 | Platform | Service | Example seed ID | Credential policy |
 | --- | --- | --- | --- |
-| `codeberg` | [Codeberg](https://forgejo.org/docs/latest/user/api/usage/) | `example/tools` | `CODEBERG_TOKEN` |
 | `launchpad` | [Launchpad](https://api.launchpad.net/devel/) | `example` or `ubuntu/+source/example` | Anonymous only |
 | `sourcehut` | [todo.sr.ht](https://docs.sourcehut.org/todo.sr.ht/) | Tracker resource ID | This configuration requires `SOURCEHUT_TOKEN` |
 
@@ -250,6 +275,136 @@ Clients check HTTPS destinations for API calls, pagination and redirects.
 Use anonymous access wherever possible and a distinct read-only credential
 for each service that needs one. Leave credentials out of URLs and the
 JSON settings. A credential never makes a private project eligible.
+
+### Rehearse a source rollout
+
+GitHub.com is the default. For each configured language, a scheduled sweep
+requests one page of up to 30 newest public open issues labelled
+`good first issue` and one of up to 20 labelled `help wanted`. Known
+repository searches are separate. GitLab.com is opt-in and scans up to
+100 labelled issues per approved project. See [source settings](#private-issue-source-settings)
+for both examples, limits and visibility checks. Use only public targets.
+A configured client or a name in Settings alone does not prove import works.
+
+**Offline checks.** CI uses synthetic responses and temporary SQLite
+databases for GitHub discovery, GitLab imports and rechecks, mixed feeds,
+saves, blocks and worker monitoring. Chromium tests the built UI at 390
+and 1280 px. Container smoke checks use `-serve-only`. None of these checks
+proves current provider access, quota or label quality. To repeat the
+core checks locally, start in a clean checkout and run the
+[testing commands](#testing), then run the following.
+
+```sh
+bash scripts/test-backup.sh
+python3 -B scripts/test_monitor.py
+docker compose build
+sh scripts/smoke.sh
+```
+
+**Disposable walkthrough.** Use a separate Compose project on free
+loopback ports, a clean environment without credentials or a local
+`.env`, and a synthetic database. Use a fresh browser profile. Keep the
+following shell open. The override prevents provider calls.
+
+```sh
+export APP_UID=$(id -u) APP_GID=$(id -g)
+trial=$(mktemp -d)
+export DATA_DIR="$trial/data" API_PORT=15015 WEB_PORT=18088 BIND_IP=127.0.0.1
+mkdir "$DATA_DIR"
+go test -C backend -run '^TestMixedPlatformDiscovery$' -count=1 . \
+  -args -mixed-db "$DATA_DIR/gitafix.db"
+echo 'services: {backend: {command: ["-serve-only"]}}' > "$trial/offline.yml"
+trial_stack() {
+  docker compose -p "trial-$$" -f docker-compose.yml -f "$trial/offline.yml" "$@"
+}
+export ISSUE_SOURCES='[{"platform":"github"}]'
+trial_stack up -d --no-build --wait
+curl -fsS http://127.0.0.1:18088/api/config
+```
+
+1. Confirm GitHub alone in config and check `/api/health`. In Chromium
+   at http://127.0.0.1:18088 choose Go and English. Save one GitHub
+   card, reload and inspect its link without visiting the synthetic URL.
+   Keep the same browser profile throughout this offline trial. Stop with
+   `trial_stack down`. Back up and restore into a **new** directory.
+   Expect `ok`, no foreign key errors and matching counts.
+
+   ```sh
+   sh scripts/backup.sh "$DATA_DIR/gitafix.db" "$trial/snapshots"
+   mkdir "$trial/restored"
+   snapshot=$(find "$trial/snapshots" -name '*.db' -print -quit)
+   sqlite3 "$trial/restored/gitafix.db" ".restore $snapshot"
+   for db in "$DATA_DIR/gitafix.db" "$trial/restored/gitafix.db"; do
+     sqlite3 -readonly "$db" 'PRAGMA integrity_check; PRAGMA foreign_key_check;
+       SELECT count(*) FROM users; SELECT count(*) FROM saved_issues;
+       SELECT count(*) FROM issues;'
+   done
+   export DATA_DIR="$trial/restored"
+   ```
+
+2. Add GitLab to the restore. Run the following and reload. Expect
+   both names in config, no seeds or secrets. Serve-only skips workers
+   but still runs migrations. Disabling a platform clears its ranking
+   preference (`preferred_platform`) while retaining the discovery filter
+   (`platforms`).
+
+   ```sh
+   export ISSUE_SOURCES='[{"platform":"github"},{"platform":"gitlab","seeds":[{"id":"42"}]}]'
+   trial_stack up -d --no-build --wait
+   curl -fsS http://127.0.0.1:18088/api/config
+   ```
+
+3. Select GitLab alone in Settings, remove star and age minimums and
+   save a GitLab example. Check host, language, label and link on reload.
+   Follow all platforms, block GitLab's `example/api` and verify GitHub's
+   namesake remains. Unblock and restrict discovery to GitLab again.
+4. Run `export ISSUE_SOURCES='[{"platform":"github"}]'` and
+   `trial_stack up -d --no-build --wait`. Reload. The restricted feed stays
+   empty. Both saves and swipe history retain cached links, which may go
+   stale while disabled. Reset to all platforms and verify GitHub returns.
+5. Run `trial_stack down`, `export DATA_DIR="$trial/data"`, then
+   `trial_stack up -d --no-build --wait`. Check health, original counts
+   and only the pre-snapshot GitHub save. Finish with `trial_stack down`.
+   For a real rollback restore matching images and configuration too,
+   following the [upgrade procedure](#upgrading-issue-storage). Preserve
+   and reconcile later writes.
+
+**Explicit live smoke test, outside CI.** Only with permission, after
+stopping the offline stack, use a fresh directory and browser profile.
+Keep the same loopback and GitHub-only settings. This starts workers.
+
+```sh
+export DATA_DIR="$trial/live"
+mkdir "$DATA_DIR"
+live_stack() {
+  docker compose -p "live-$$" -f docker-compose.yml "$@"
+}
+live_stack up -d --no-build --wait
+```
+
+- Verify GitHub, then add one approved public GitLab.com project using
+  the GitLab example above. Repeat `live_stack up -d --no-build --wait`.
+  After worker registration run the following. Expect an enabled row for
+  GitHub and one for GitLab.com. Check discovery success and validation
+  progress for both sources. Allow for quotas and
+  the six-hour schedule on populated sources. See [monitoring](#monitoring-and-off-site-copies).
+
+  ```sh
+  sqlite3 -readonly "$DATA_DIR/gitafix.db" \
+    'SELECT platform,host,enabled,discovery_success,validation_progress FROM source_worker_status;'
+  ```
+
+- Check actual labels, language and public destinations. An empty poll
+  cannot demonstrate card quality. Repeat the save and block checks
+  across platforms, saving one issue from each. Set `url` to the exact
+  open saved link and run
+  `live_stack exec -T backend ./gitafix -recheck "$url"`. This writes
+  to the trial database. Verify `last_checked_at`, state, link and save.
+- Select GitLab alone. Remove GitLab from the configuration, repeat
+  startup and rerun the query. Only GitHub should remain. Check that
+  the restricted feed is empty and both saves are still available.
+  Run `live_stack down`. Remove only the disposable files after checking
+  their paths.
 
 ## Usage
 
@@ -429,7 +584,7 @@ updating a link. If an issue is missing, it checks the repository separately
 before hiding other issues from that repository. Saves and swipe history
 remain intact. Public search results can restore an issue that reappears.
 
-When serving a batch, the server checks older GitLab recommendations and,
+When serving a batch, the server checks older GitLab and Codeberg recommendations and,
 with a GitHub token, older GitHub recommendations. Interactive checks
 across all sources share a budget of 16 issues per minute and 1.5 seconds
 per request. A cached link may still
