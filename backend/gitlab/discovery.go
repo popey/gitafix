@@ -58,7 +58,7 @@ func (p provider) Discover(ctx context.Context, q issues.Discovery) ([]issues.Is
 		return nil, issues.ErrIncomplete
 	}
 	m, err := p.metadata(ctx, p.seed.ID)
-	if err == errMissing {
+	if err == issues.ErrMissing {
 		return nil, nil
 	}
 	if err != nil {
@@ -79,7 +79,7 @@ func (p provider) Discover(ctx context.Context, q issues.Discovery) ([]issues.Is
 	var partial error
 	for page := 1; page <= min(4, q.Limit/size); page++ {
 		var rows []json.RawMessage
-		headers, err := p.get(ctx, fmt.Sprintf(query, projects, p.seed.ID, page, size), &rows)
+		headers, err := issues.GetPublicJSON(ctx, p.client, fmt.Sprintf(query, projects, p.seed.ID, page, size), &rows)
 		if err != nil {
 			partial = err
 			break
@@ -103,7 +103,7 @@ func (p provider) Discover(ctx context.Context, q issues.Discovery) ([]issues.Is
 			} else {
 				var err error
 				item, match, err = p.convert(m, hit)
-				if err != nil && err != errMissing {
+				if err != nil && err != issues.ErrMissing {
 					partial = err
 				}
 			}

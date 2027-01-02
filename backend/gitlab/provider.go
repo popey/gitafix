@@ -67,7 +67,7 @@ func (p provider) convert(m project, hit issue) (issues.Issue, bool, error) {
 	// A move creates another issue. Never copy its contents or attach
 	// an existing user's history to that new ID.
 	if *hit.Confidential || hit.Type != "issue" || hit.MovedTo != nil {
-		return issues.Issue{}, false, errMissing
+		return issues.Issue{}, false, issues.ErrMissing
 	}
 	var body string
 	if !issueURL(m.URL, decimal(hit.IID), hit.URL) || hit.Created.IsZero() || strings.TrimSpace(hit.Title) == "" ||
@@ -117,7 +117,7 @@ func (p provider) Lookup(ctx context.Context, ref issues.Reference) (issues.Issu
 		return issues.Issue{Reference: ref, State: issues.ProjectUnavailable}, nil
 	}
 	m, err := p.metadata(ctx, ref.Project.ID)
-	if err == errMissing {
+	if err == issues.ErrMissing {
 		return issues.Issue{Reference: ref, State: issues.ProjectUnavailable}, nil
 	}
 	if err != nil {
@@ -125,8 +125,8 @@ func (p provider) Lookup(ctx context.Context, ref issues.Reference) (issues.Issu
 	}
 	missing := issues.Issue{Reference: ref, State: issues.Unavailable}
 	var hit issue
-	_, err = p.get(ctx, projects+"/"+ref.Project.ID+"/issues/"+ref.LookupKey, &hit)
-	if err == errMissing {
+	_, err = issues.GetPublicJSON(ctx, p.client, projects+"/"+ref.Project.ID+"/issues/"+ref.LookupKey, &hit)
+	if err == issues.ErrMissing {
 		return missing, nil
 	}
 	if err != nil {
@@ -136,7 +136,7 @@ func (p provider) Lookup(ctx context.Context, ref issues.Reference) (issues.Issu
 		return issues.Issue{}, issues.ErrIncomplete
 	}
 	item, _, err := p.convert(m, hit)
-	if err == errMissing || (err == nil && hit.ID != id) {
+	if err == issues.ErrMissing || (err == nil && hit.ID != id) {
 		return missing, nil
 	}
 	return item, err
